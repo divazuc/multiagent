@@ -1503,6 +1503,11 @@ import('./lib/daily-scheduler.js').then(m => m.startDailyScheduler())
 import('./lib/client-mode/shadow.js').then(m => m.startClientDailySummary())
   .catch(e => console.error('[client-shadow] daily summary failed to start:', e.message));
 
+// Client-mode status updates from the portal queue (lib/client-mode/updates.js)
+// — every 2 minutes, inert while no business has client mode on.
+import('./lib/client-mode/updates.js').then(m => m.startClientUpdates())
+  .catch(e => console.error('[client-updates] failed to start:', e.message));
+
 const PORT = process.env.PORT ?? 8080;
 loadAgents().then(() => {
   app.listen(PORT, () => console.log(`[server] listening on :${PORT}`));
