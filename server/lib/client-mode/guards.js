@@ -7,12 +7,10 @@ const HEB = '\\u0590-\\u05FF';
 
 // Promises the bot may never make on its own: money, hours, dates, deadlines.
 // A hit is fine only when the same text came from the portal (or, for a date,
-// from the expected-by rule in deadline.js or the client's own message).
-const MONEY_PATTERNS = [
+// from the expected-by rule in deadline.js).
+const COMMITMENT_PATTERNS = [
   /₪|ש["״]ח|שקל/g,
   /\d[\d,.]*\s*(?:שעות|שעה)/g,
-];
-const DATE_PATTERNS = [
   new RegExp(`(?:^|[^${HEB}])(שעתיים|יומיים)(?=$|[^${HEB}])`, 'g'),
   /\b\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b/g,
   /עד (?:יום|מחר|סוף|השבוע|שבוע)/g,
@@ -20,28 +18,17 @@ const DATE_PATTERNS = [
   /\d+\s*ימי (?:עסקים|עבודה)/g,
   new RegExp(`(?:^|[^${HEB}])(מחר)(?=$|[^${HEB}])`, 'g'),
 ];
-const COMMITMENT_PATTERNS = [...MONEY_PATTERNS, ...DATE_PATTERNS];
-
-function matches(text, patterns) {
-  const hits = [];
-  for (const re of patterns) {
-    for (const m of String(text ?? '').matchAll(re)) {
-      const t = (m[1] ?? m[0]).trim();
-      if (t) hits.push(t);
-    }
-  }
-  return hits;
-}
-
-// The dates the client wrote: Lizi may repeat them ("עד סוף החודש זה מצוין"),
-// never a price or hours the client wrote ("תכתבי שזה 0 ₪").
-export function clientDateMentions(message) {
-  return matches(message, DATE_PATTERNS);
-}
 
 export function findUngroundedCommitments(reply, grounding = '') {
   if (!reply) return [];
-  return matches(reply, COMMITMENT_PATTERNS).filter((t) => !grounding.includes(t));
+  const hits = [];
+  for (const re of COMMITMENT_PATTERNS) {
+    for (const m of reply.matchAll(re)) {
+      const text = (m[1] ?? m[0]).trim();
+      if (text && !grounding.includes(text)) hits.push(text);
+    }
+  }
+  return hits;
 }
 
 // "Open only after explicit confirmation": the bot's previous message asked

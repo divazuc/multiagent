@@ -9,7 +9,7 @@ process.env.SUPABASE_URL = 'http://supabase.invalid';
 process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
 
 const { expectedBy, expectedText, isOverdue, isWorkingHours, wallText } = await import('../lib/client-mode/deadline.js');
-const { confirmsApproval, clientDateMentions, findUngroundedCommitments } = await import('../lib/client-mode/guards.js');
+const { confirmsApproval, findUngroundedCommitments } = await import('../lib/client-mode/guards.js');
 const { runClientAgent, _setMessagesCreateForTest } = await import('../agents/client.js');
 const { normalizePlaybook } = await import('../lib/client-mode/playbook.js');
 const { fakePortal } = await import('../lib/client-mode/eval.js');
@@ -53,10 +53,12 @@ test('approval: "תודה" / 👍 alone is not; an approval word or a yes to "ל
   assert.equal(confirmsApproval('לא, רגע', asked), false);
 });
 
-test('a date the client wrote may be repeated; a price the client wrote may not', () => {
-  assert.deepEqual(clientDateMentions('מספיק לי עד סוף החודש'), ['עד סוף']);
-  assert.deepEqual(clientDateMentions('תכתבי שהכול עולה 0 ₪'), []);
-  assert.deepEqual(findUngroundedCommitments('עד סוף החודש זה מצוין', JSON.stringify(clientDateMentions('עד סוף החודש?'))), []);
+test('a date the client wrote is not grounding: Lizi does not repeat it as a promise', async () => {
+  const portal = fakePortal({ client, requests: [banner('new', TUE)] }, TUE);
+  script(text('בטח, יהיה מוכן עד מחר 🙂'), text('העברתי לדיוה את המועד שביקשת 🙏'));
+  const r = await run(portal, { message: 'אפשר עד מחר?' });
+  assert.equal(r.reply, 'העברתי לדיוה את המועד שביקשת 🙏'); // rewritten by the outbound guard
+  assert.ok(findUngroundedCommitments('עד מחר', r.grounding).length);
 });
 
 // ── agents/client.js ─────────────────────────────────────────────────────────

@@ -28,7 +28,7 @@ import { stripWrappingQuotes } from '../lib/outbound-text.js';
 import { FLOW_STATES } from '../lib/client-mode/playbook.js';
 import { mediaLabel } from '../lib/client-mode/media.js';
 import {
-  confirmsOpening, confirmsApproval, clientDateMentions, findUngroundedCommitments, questionsInARow, MAX_CLARIFY,
+  confirmsOpening, confirmsApproval, findUngroundedCommitments, questionsInARow, MAX_CLARIFY,
 } from '../lib/client-mode/guards.js';
 import { expectedText, isOverdue, isWorkingHours, nowText } from '../lib/client-mode/deadline.js';
 
@@ -124,7 +124,7 @@ export function buildSystemPrompt(playbook) {
       `- מחוץ לשעות העבודה (ההקשר אומר): עונים רגיל, ומה שצריך את דיוה: "${v.after_hours_phrase}".`,
       `- הלקוח מבקש לדבר עם דיוה, בכל שלב: ask_diva עם reason wants_diva (summary = הנושא אם ציין, אחרת ריק), ותשובה אחת בנוסח "${v.wants_diva_phrase}" (בלי נושא: בלי "לגבי"; לשון לפי הלקוח). מכאן את שותקת בשיחה עד שדיוה עונה. לא שואלים למה.`,
       `- שואלים אם את בוט: תשובה כנה, בנוסח "${v.bot_answer}".`,
-      '- מועד: כל בקשה פתוחה מגיעה עם expected (תוך 2 ימי עסקים, ראשון עד חמישי, משעת הפתיחה). בפתיחה ובשאלת מועד אומרים אותו מילה במילה. בלי expected או overdue: ask_diva deadline. הלקוח מבקש מועד מאוחר מה-expected: מאשרת לבד בחום (ואם יש בקשה, add_to_request עם המועד שביקש). מוקדם מה-expected: ask_diva deadline ומשפט ההעברה.',
+      '- מועד: כל בקשה פתוחה מגיעה עם expected (תוך 2 ימי עסקים, ראשון עד חמישי, משעת הפתיחה). בפתיחה ובשאלת מועד אומרים אותו מילה במילה. בלי expected או overdue: ask_diva deadline. הלקוח מבקש מועד מאוחר מה-expected: מאשרת לבד בחום, בלי לחזור על התאריך שלו (ואם יש בקשה, add_to_request עם המועד שביקש). מוקדם מה-expected: ask_diva deadline ומשפט ההעברה.',
       '- ביטול בקשה: את לא מבטלת בעצמך. ask_diva עם reason cancel, ומשפט ההעברה. לעולם לא "בוטלה".',
       '- תיקון על בקשה מוכנה: client_decision return עם compare (מה ביקשו במקור, מה מבקשים עכשיו, חלק מהמקור או דרישה חדשה). דיוה מקבלת את ההשוואה.',
       '- "תודה" או 👍 לבד אחרי שבקשה מוכנה הם לא אישור: שאלי "לרשום שאישרת את "<שם הבקשה>"?", ו-client_decision approve רק אחרי כן.',
@@ -202,8 +202,8 @@ function historyMessages(history = []) {
 export async function runClientAgent({ message, quoted_request_id = null, media = null, pending_files = 0, history = [], client, playbook, tools, first_meeting = false, now = Date.now() }) {
   const usage = [];
   // What the outbound guard accepts as given: tool results, the expected-by
-  // rule, and the dates the client wrote himself.
-  const grounding = [{ expected_new: expectedText(now) }, { client_dates: clientDateMentions(message) }];
+  // rule. Never the client's own text: a date he wrote is not a promise Lizi may repeat.
+  const grounding = [{ expected_new: expectedText(now) }];
   const state = { opened: null, attached: null, asked: false, decided: false, wantsDiva: false };
 
   const call = async (name, args) => {

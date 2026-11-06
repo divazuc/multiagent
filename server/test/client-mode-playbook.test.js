@@ -41,10 +41,8 @@ test('default playbook: Lizi of the decisions 06.11, do/dont, examples for every
 
 test('the default examples break none of the reply guards they teach', async () => {
   const { findUngroundedCommitments } = await import('../lib/client-mode/eval.js');
-  const { clientDateMentions } = await import('../lib/client-mode/guards.js');
   for (const [id, list] of Object.entries(DEFAULT_PLAYBOOK.examples)) {
-    // a date the client wrote may be repeated back, nothing else
-    for (const e of list) assert.deepEqual(findUngroundedCommitments(e.assistant, JSON.stringify(clientDateMentions(e.client))), [], `${id}: ${e.assistant}`);
+    for (const e of list) assert.deepEqual(findUngroundedCommitments(e.assistant), [], `${id}: ${e.assistant}`);
   }
 });
 
