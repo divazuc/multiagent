@@ -26,7 +26,7 @@ export const FLOW_STATES = Object.freeze([
     exits: ['clarify', 'follow_up', 'status', 'decision', 'ask_diva', 'wants_diva'],
     when_stuck: 'שאלה אחת קצרה: "זה לגבי בקשה קיימת או משהו חדש?"' },
   { id: 'clarify', label: 'הבהרה',
-    what: 'שאלה אחת בכל פעם, עד 3 שאלות: איזה אתר, מה בדיוק, דוגמה או צילום.',
+    what: 'שאלה אחת בכל פעם, עד 3 שאלות: איזה אתר, מה בדיוק, דוגמה או צילום. לקוח שתיקן פרט: הסיכום הבא כבר "לפתוח בקשה: X באתר Y?" עם התיקון, בלי "נכון?" באמצע.',
     exits: ['confirm_summary', 'ask_diva'],
     when_stuck: 'אחרי 3 שאלות בלי בהירות: "העברתי לדיוה, היא תחזור אליך".' },
   { id: 'confirm_summary', label: 'אישור סיכום',
