@@ -106,6 +106,48 @@ test('client_decision only on a done request; never twice', async () => {
   assert.equal(done.calls.filter((c) => c.tool === 'client_decision' && c.result.ok).length, 1);
 });
 
+// Decisions 06.11 §6: Lizi cancels a request not started yet, after a yes;
+// a request in work goes to Diva.
+const askedCancel = [{ role: 'user', content: 'את הבאנר אפשר לבטל' }, { role: 'assistant', content: 'לבטל את "באנר מבצע"?' }];
+const cancels = (p) => p.calls.filter((c) => c.tool === 'cancel_request');
+
+test('cancel_request without "לבטל?" + yes is refused in code, the portal is never called', async () => {
+  const portal = fakePortal({ client, requests: [banner('new')] });
+  const seen = script(toolUse('cancel_request', { request_id: 'REQ-101' }), text('לבטל את "באנר מבצע"?'));
+  const r = await run(portal, { message: 'את הבאנר אפשר לבטל' });
+  assert.equal(cancels(portal).length, 0);
+  assert.match(seen[1].messages.at(-1).content[0].content, /not_confirmed/);
+  assert.equal(r.escalated, false);
+});
+
+test('cancel_request after "לבטל?" + "כן" on a new request cancels once, no hand-off', async () => {
+  const portal = fakePortal({ client, requests: [banner('new')] });
+  script(toolUse('cancel_request', { request_id: 'REQ-101' }), toolUse('cancel_request', { request_id: 'REQ-101' }, 'tu2'), text('בוטלה ✅'));
+  const r = await run(portal, { message: 'כן', history: askedCancel });
+  assert.equal(cancels(portal).filter((c) => c.result.ok).length, 1);
+  assert.equal(cancels(portal).length, 1);
+  assert.equal(r.escalated, false);
+});
+
+test('cancel_request on a request in work never reaches the portal; Diva gets it', async () => {
+  const portal = fakePortal({ client, requests: [banner('in_work')] });
+  const seen = script(toolUse('cancel_request', { request_id: 'REQ-101' }), text('העברתי לדיוה 🙏'));
+  const r = await run(portal, { message: 'כן', history: askedCancel });
+  assert.equal(cancels(portal).length, 0);
+  const asked = portal.calls.filter((c) => c.tool === 'ask_diva');
+  assert.deepEqual(asked.map((c) => c.args.reason), ['cancel']);
+  assert.match(asked[0].args.summary, /באנר מבצע/);
+  assert.match(seen[1].messages.at(-1).content[0].content, /not_cancellable/);
+  assert.equal(r.escalated, true);
+});
+
+test('cancel confirmation: a yes after "לבטל?" only; "לא" / "רגע" never', () => {
+  assert.equal(confirmsCancel('כן', askedCancel), true);
+  assert.equal(confirmsCancel('כן תבטלי', askedCancel), true);
+  assert.equal(confirmsCancel('לא, רגע', askedCancel), false);
+  assert.equal(confirmsCancel('כן', [{ role: 'assistant', content: 'לפתוח בקשה: "באנר"?' }]), false);
+});
+
 test('a request id that is not this client\'s never reaches the portal', async () => {
   const portal = fakePortal({ client, requests: [banner('in_work')], others: [other] });
   script(toolUse('get_status', { request_id: 'REQ-OTHER-9' }), toolUse('add_to_request', { request_id: 'REQ-OTHER-9', text: 'x' }, 'tu2'), text('אין לי גישה לזה 🙏'));
