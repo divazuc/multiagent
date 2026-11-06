@@ -10,8 +10,12 @@
 //
 // Never throws to the caller. Timers live in memory: a restart inside the 30s
 // drops that pending answer (the messages stay stored; Diva sees them).
-// Not yet: shadow-week drafts (stage 5) and attaching media files (stage 4).
+// Media (stage 4, media.js): the burst's photos, files and voice notes are
+// fetched and checked before the agent runs (a voice note is transcribed, so
+// it is part of the message), and go with the next open_request /
+// add_to_request. Not yet: shadow-week drafts (stage 5).
 import { normalizeIlPhone } from '../booster-client.js';
+import { mediaLabel, prepareMedia, turnAttachments, pendingMedia } from './media.js';
 
 export const QUIET_MS = 30_000;
 export const BURST_WINDOW_MS = 10 * 60 * 1000;
@@ -40,6 +44,10 @@ export function _realDbWith(supabase) {
         .eq('business_id', businessId).eq('wa_message_id', waMessageId).eq('direction', 'out').maybeSingle();
       if (error) return null; // request_id column not migrated yet
       return data?.request_id ?? null;
+    },
+    async saveMedia(id, media) {
+      const { error } = await supabase.from('client_messages').update({ media }).eq('id', id);
+      if (error) throw error;
     },
     async saveOut(row) {
       let { error } = await supabase.from('client_messages').insert(row);
@@ -94,7 +102,7 @@ async function fire(key, businessId, from) {
 
 const rowText = (r) => {
   if (r.direction === 'out') return r.sent_text ?? r.text ?? '';
-  const media = (r.media ?? []).map((m) => `[${m.type}${m.caption ? `: ${m.caption}` : ''}]`).join(' ');
+  const media = (r.media ?? []).map(mediaLabel).join(' ');
   return [media, r.text && r.text !== r.media?.[0]?.caption ? r.text : ''].filter(Boolean).join(' ');
 };
 
@@ -118,6 +126,14 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   const isStoodDown = deps.standdown ?? (await import('../coexistence.js')).standdownActive;
   if (await isStoodDown(from, { businessId })) return null; // Diva took over meanwhile
 
+  // Before the agent reads the burst: check and transcribe its media (saved on the rows).
+  const saveMedia = store.saveMedia?.bind(store);
+  const mediaDeps = { businessId, saveMedia, ...(deps.media ?? {}) };
+  const cache = await prepareMedia(burst, mediaDeps).catch((e) => {
+    console.error('[client-mode] media check failed:', e.message);
+    return new Map();
+  });
+
   const send = deps.send ?? (await import('../wa-send.js')).sendWhatsAppMessage;
   const sendTelegram = deps.sendTelegram ?? (await import('../approvals.js')).sendTelegramText;
   const clients = contact?.clients ?? [];
@@ -137,12 +153,14 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
       import('./playbook.js'), deps.agent ? { runClientAgent: deps.agent } : import('../../agents/client.js'), import('./portal-tools.js'),
     ]);
     const quoted = quotedWaId ? await store.requestOfSent(businessId, quotedWaId) : null;
+    const attachments = turnAttachments(rows, { ...mediaDeps, cache, now });
     const tools = deps.tools ?? makePortalTools({
-      phone: normalizeIlPhone(from), clientRef: c.client_ref, who: `${who} (${c.client_name ?? c.client_ref})`, sendTelegram,
+      phone: normalizeIlPhone(from), clientRef: c.client_ref, who: `${who} (${c.client_name ?? c.client_ref})`, sendTelegram, attachments,
     });
     const res = await runClientAgent({
       message, quoted_request_id: quoted,
       media: burst.flatMap((r) => r.media ?? []),
+      pending_files: pendingMedia(rows, now).length,
       history, client: { name: who, client_ref: c.client_ref },
       playbook: deps.playbook ?? await loadPlaybook(businessId), tools,
     });

@@ -81,8 +81,9 @@ async function getDb() {
 // with BOT_SECRET (separate from the Booster bridge secret), hex.
 export function signBotRequest(body, secret, now = Date.now(), nonce = crypto.randomUUID()) {
   const timestamp = String(Math.floor(now / 1000));
+  // `body` may be bytes (a multipart upload): signed as bytes, like the portal checks it.
   const signature = crypto.createHmac('sha256', secret)
-    .update(`${timestamp}.${nonce}.${body}`).digest('hex');
+    .update(`${timestamp}.${nonce}.`).update(body).digest('hex');
   return {
     'x-bridge-timestamp': timestamp,
     'x-bridge-nonce': nonce,
@@ -127,7 +128,11 @@ async function cachedLookup(phone, now) {
 function messageRow({ businessId, from, message, contact, handled }) {
   const type = message?.type ?? 'text';
   const media = message?.[type]?.id
-    ? { type, id: message[type].id, mime: message[type].mime_type ?? null, caption: message[type].caption ?? null }
+    ? {
+      type, id: message[type].id, mime: message[type].mime_type ?? null, caption: message[type].caption ?? null,
+      ...(message[type].filename ? { filename: message[type].filename } : {}),
+      ...(message[type].voice ? { voice: true } : {}),
+    }
     : null;
   return {
     business_id: businessId,

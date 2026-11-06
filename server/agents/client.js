@@ -22,6 +22,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { extractUsage, sumUsage } from '../lib/model-usage.js';
 import { stripWrappingQuotes } from '../lib/outbound-text.js';
 import { FLOW_STATES } from '../lib/client-mode/playbook.js';
+import { mediaLabel } from '../lib/client-mode/media.js';
 import {
   confirmsOpening, findUngroundedCommitments, questionsInARow, MAX_CLARIFY,
 } from '../lib/client-mode/guards.js';
@@ -108,6 +109,8 @@ export function buildSystemPrompt(playbook) {
       '- נשאלת על מחיר, מועד, שעות, היקף, ביטול, פרויקט חדש, תלונה: ask_diva, ואז משפט ההחזקה. אפשר באותה תשובה גם להמשיך את הבקשה עצמה.',
       `- משפט ההחזקה: "${v.hold_phrase}". משפט ההעברה: "${v.escalation_phrase}".`,
       `- עד ${MAX_CLARIFY} שאלות הבהרה ברצף. אחרי זה ask_diva.`,
+      '- תמונות, קבצים והקלטות שהלקוח שלח מצורפים לבד לבקשה ב-open_request או ב-add_to_request הבא. אין צורך לבקש אותם שוב. הקלטה מגיעה אלייך כתמלול.',
+      '- קובץ שמסומן "גדול מדי" או "סוג קובץ שאי אפשר לצרף": בקשי קישור (גוגל דרייב, וי-טרנספר) או PDF/תמונה. "לא נקלט": בקשי לשלוח שוב.',
       '- כלי החזיר שגיאה: אל תנסי לעקוף. אמרי בפשטות מה קורה, ואם צריך ask_diva.',
     ].join('\n'),
     [
@@ -120,7 +123,7 @@ export function buildSystemPrompt(playbook) {
 
 const STATUS_HE = { new: 'התקבלה', in_work: 'בעבודה', done: 'מוכנה, מחכה לאישור הלקוח', closed: 'אושרה' };
 
-function contextBlock({ client, requests, quoted_request_id, media, questions }) {
+function contextBlock({ client, requests, quoted_request_id, media, pending_files, questions }) {
   const lines = [
     `לקוח: ${client?.name ?? 'לא ידוע'}`,
     `אתרים: ${(client?.sites ?? []).join(', ') || 'לא ידוע'}`,
@@ -128,7 +131,8 @@ function contextBlock({ client, requests, quoted_request_id, media, questions })
     ...requests.map((r) => `  - ${r.id} · "${r.title}" · ${r.site ?? ''} · ${STATUS_HE[r.status] ?? r.status}`),
   ];
   if (quoted_request_id) lines.push(`הלקוח ציטט הודעה על הבקשה ${quoted_request_id}.`);
-  if (media?.length) lines.push(`צורף: ${media.map((m) => m.filename ?? m.caption ?? m.type).join(', ')}`);
+  if (media?.length) lines.push(`צורף בהודעה הזו: ${media.map(mediaLabel).join(' ')}`);
+  if (pending_files) lines.push(`קבצים שממתינים לצירוף לבקשה: ${pending_files}`);
   if (questions >= MAX_CLARIFY) lines.push(`כבר נשאלו ${questions} שאלות הבהרה ברצף: לא לשאול עוד. ask_diva.`);
   return lines.join('\n');
 }
@@ -149,7 +153,7 @@ function historyMessages(history = []) {
 
 // ── the run ──────────────────────────────────────────────────────────────────
 
-export async function runClientAgent({ message, quoted_request_id = null, media = null, history = [], client, playbook, tools }) {
+export async function runClientAgent({ message, quoted_request_id = null, media = null, pending_files = 0, history = [], client, playbook, tools }) {
   const usage = [];
   const grounding = [];
   const state = { opened: null, attached: null, asked: false, decided: false };
@@ -218,7 +222,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
 
   const questions = questionsInARow(history);
   const userText = [
-    `<context>\n${contextBlock({ client: { ...client, sites }, requests, quoted_request_id, media, questions })}\n</context>`,
+    `<context>\n${contextBlock({ client: { ...client, sites }, requests, quoted_request_id, media, pending_files, questions })}\n</context>`,
     `<client_message>\n${message ?? ''}\n</client_message>`,
   ].join('\n');
   const messages = [...historyMessages(history), { role: 'user', content: userText }];

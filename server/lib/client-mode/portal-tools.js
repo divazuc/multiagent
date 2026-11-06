@@ -8,7 +8,15 @@
 // fake portal uses:  new · in_work (in_work, returned) · done (ready) · closed (approved).
 // Hours are not passed to the agent: what the client hears about hours comes
 // from the status updates (stage 6), after Diva set them.
+//
+// Files (stage 4): `attachments` (media.js turnAttachments) holds the client's
+// photos, files and voice notes not yet attached. The first open_request /
+// add_to_request of a turn takes them: multipart (JSON in `data`, files in
+// `files`), at most 5 files a call, the rest as further notes on the same
+// request. The portal refused the files → the call is sent again without them,
+// so the request itself is never lost, and the agent is told.
 import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
+import { partsOf } from './media.js';
 
 const STATUS = { new: 'new', in_work: 'in_work', returned: 'in_work', ready: 'done', approved: 'closed' };
 export const agentStatus = (s) => STATUS[s] ?? s;
@@ -24,17 +32,29 @@ export function matchSite(sites, wanted) {
     ?? null;
 }
 
-export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegram, fetchFn = fetch, env = process.env }) {
+const FILE_ERRORS = new Set(['too_many_files', 'file_too_large', 'file_type', 'empty_file', 'payload_too_large', 'http_413']);
+const transcriptOf = (files) => files.filter((f) => f.transcript).map((f) => f.transcript).join('\n\n');
+
+export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegram, attachments = null, fetchFn = fetch, env = process.env }) {
   const base = (env.PORTAL_URL || 'https://portal.divdev.co').replace(/\/+$/, '');
 
-  async function bot(method, path, body) {
+  async function bot(method, path, body, files = []) {
     if (!env.BOT_SECRET) throw new Error('BOT_SECRET is not configured');
-    const raw = body ? JSON.stringify(body) : '';
+    let raw = body ? JSON.stringify(body) : '';
+    let type = body ? 'application/json' : null;
+    if (files.length) {
+      const form = new FormData();
+      form.set('data', raw);
+      for (const f of files) form.append('files', new Blob([f.bytes], { type: f.mime }), f.name);
+      const packed = new Request('http://form.invalid', { method: 'POST', body: form });
+      raw = Buffer.from(await packed.arrayBuffer());
+      type = packed.headers.get('content-type');
+    }
     const res = await fetchFn(`${base}/bot${path}`, {
       method,
-      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...signBotRequest(raw, env.BOT_SECRET) },
+      headers: { ...(type ? { 'content-type': type } : {}), ...signBotRequest(raw, env.BOT_SECRET) },
       ...(body ? { body: raw } : {}),
-      signal: AbortSignal.timeout(PORTAL_TIMEOUT_MS * 2),
+      signal: AbortSignal.timeout(PORTAL_TIMEOUT_MS * (files.length ? 10 : 2)),
     });
     const data = await res.json().catch(() => ({}));
     return res.ok ? { ok: true, ...data } : { ok: false, error: data?.error ?? `http_${res.status}`, status: res.status };
@@ -48,6 +68,30 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
     if (!res.ok) return res;
     sites = Array.isArray(res.sites) ? res.sites : [];
     return { ok: true, sites, requests: (res.requests ?? []).map(view) };
+  }
+
+  // One call with the turn's files: the first part goes with the call itself,
+  // the rest as notes on the request it made. Returns { res, files }.
+  async function withFiles(send, requestIdOf) {
+    const files = attachments ? (await attachments.take()) ?? [] : [];
+    if (!files.length) return { res: await send([]), files: null };
+    const [first, ...rest] = partsOf(files);
+    let res = await send(first);
+    if (!res.ok && FILE_ERRORS.has(res.error)) {
+      attachments.putBack();
+      const again = await send([]);
+      return { res: again, files: { attached: 0, refused: res.error } };
+    }
+    if (!res.ok) { attachments.putBack(); return { res, files: null }; }
+    const id = requestIdOf(res);
+    let attached = first.length;
+    for (const part of rest) {
+      const t = transcriptOf(part);
+      const more = await bot('POST', `/request/${encodeURIComponent(id)}/note`, { phone, client_ref: clientRef, text: t ? `תמלול ההקלטה: ${t}`.slice(0, 4000) : '' }, part).catch(() => ({ ok: false }));
+      if (more.ok) attached += part.length;
+    }
+    await attachments.done(id);
+    return { res, files: { attached, of: files.length } };
   }
 
   return {
@@ -64,20 +108,29 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
     async open_request({ title, details, site, kind } = {}) {
       if (!sites.length) await status();
       const match = matchSite(sites, site);
-      const res = await bot('POST', '/request', {
+      const body = {
         phone, client_ref: clientRef,
         kind: ['visual', 'fix', 'content', 'brief', 'other'].includes(kind) ? kind : 'other',
         title: String(title ?? '').trim().slice(0, 120),
         body: String(details ?? '').trim().slice(0, 4000),
         ...(match ? { site: match.id } : {}),
-      });
+      };
+      const { res, files } = await withFiles((part) => {
+        const transcript = transcriptOf(part).slice(0, 20_000);
+        return bot('POST', '/request', { ...body, ...(transcript ? { transcript } : {}) }, part);
+      }, (r) => r.id);
       if (!res.ok) return res.error === 'site_required' ? { ...res, sites: sites.map((x) => x.name) } : res;
-      return { ok: true, request_id: res.id, tracking_url: res.track_url };
+      return { ok: true, request_id: res.id, tracking_url: res.track_url, ...(files ? { files } : {}) };
     },
 
     async add_to_request({ request_id, text } = {}) {
-      const res = await bot('POST', `/request/${encodeURIComponent(request_id)}/note`, { phone, client_ref: clientRef, text: String(text ?? '') });
-      return res.ok ? { ok: true } : res;
+      const path = `/request/${encodeURIComponent(request_id)}/note`;
+      const { res, files } = await withFiles((part) => {
+        const transcript = transcriptOf(part);
+        const note = [String(text ?? '').trim(), transcript ? `תמלול ההקלטה: ${transcript}` : ''].filter(Boolean).join('\n\n');
+        return bot('POST', path, { phone, client_ref: clientRef, text: note.slice(0, 4000) }, part);
+      }, () => request_id);
+      return res.ok ? { ok: true, ...(files ? { files } : {}) } : res;
     },
 
     async client_decision({ request_id, decision, note } = {}) {

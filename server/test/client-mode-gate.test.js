@@ -119,6 +119,15 @@ test('media from a client → client mode, media id kept', async () => {
   assert.equal(s.saved[0].text, 'צילום');
 });
 
+test('a document keeps its file name, a voice note its voice flag; both go to the handler (same burst)', async () => {
+  const s = setup();
+  await run({ id: 'wamid.3', type: 'document', document: { id: 'media-10', mime_type: 'application/pdf', filename: 'תוכן.pdf' } });
+  await run({ id: 'wamid.4', type: 'audio', audio: { id: 'media-11', mime_type: 'audio/ogg; codecs=opus', voice: true } });
+  assert.deepEqual(s.saved[0].media, [{ type: 'document', id: 'media-10', mime: 'application/pdf', caption: null, filename: 'תוכן.pdf' }]);
+  assert.deepEqual(s.saved[1].media, [{ type: 'audio', id: 'media-11', mime: 'audio/ogg; codecs=opus', caption: null, voice: true }]);
+  assert.equal(s.handled.length, 2);
+});
+
 test('client during owner standdown → claimed and stored, but no handler (silence)', async () => {
   const s = setup({ stoodDown: true });
   assert.equal(await run(), true);
