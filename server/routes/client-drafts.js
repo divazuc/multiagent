@@ -52,7 +52,7 @@ router.get('/client-draft/:token/:action', async (req, res) => {
     }
     if (req.params.action === 'send') {
       return send(res, page('לשלוח את הטיוטה?', `${bubbles(row)}<label>התשובה:</label><div class="bubble">${esc(row.draft)}</div>`
-        + action(t, 'send', 'לשלוח ללקוח') + `<p><a href="/client-draft/${encodeURIComponent(t)}/edit">לערוך קודם</a></p>`));
+        + action(t, 'send', 'לשלוח ללקוח') + `<p><a href="/client-draft/${encodeURIComponent(t)}/edit">לערוך קודם</a> · <a href="/client-draft/${encodeURIComponent(t)}/mine">אני אענה בעצמי</a></p>`));
     }
     return send(res, NOT_VALID());
   } catch (e) {

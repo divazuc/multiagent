@@ -255,7 +255,10 @@ async function portal(method, path, body, env = process.env) {
 
 async function sender() {
   const wa = deps.send && deps.sendTemplate && deps.sendButtons ? null : await import('../wa-send.js');
-  const sendTelegram = deps.sendTelegram ?? (await import('../approvals.js')).sendTelegramText;
+  const telegram = deps.sendTelegram ?? (await import('../approvals.js')).sendTelegramText;
+  const { notifyDiva, KIND } = await import('./notify.js');
+  // To Diva: Booster first, Telegram as backup (notify.js). Each of these is something for her to handle.
+  const sendTelegram = (text) => notifyDiva({ kind: KIND.question, text }, { sendTelegram: telegram });
   const standdown = deps.standdown ?? (await import('../coexistence.js')).standdownActive;
   return {
     sendText: deps.send ?? wa.sendWhatsAppMessage,

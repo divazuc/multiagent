@@ -19,6 +19,7 @@
 // after 8 of the last 10 drafts went out unedited the bot suggests it once.
 // Once a day (19:00 Jerusalem) a short Telegram summary per client-mode business.
 import { hashToken, mintToken, TOKEN_RE, publicBaseUrl } from '../approvals.js';
+import { notifyDiva, KIND } from './notify.js';
 
 export const DRAFT_TTL_MS = 24 * 3600 * 1000;
 export const CORRECTION_EXAMPLES = 8;
@@ -118,6 +119,8 @@ async function getDb() {
 }
 
 const telegram = async () => deps.sendTelegram ?? (await import('../approvals.js')).sendTelegramText;
+// To Diva: Booster first, Telegram as backup (notify.js).
+const tell = async (kind, text, more = {}) => notifyDiva({ kind, text, ...more }, { sendTelegram: await telegram() });
 const clip = (s, n = CLIP) => { const t = String(s ?? '').trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
 const tail = (phone) => `…${String(phone ?? '').slice(-4)}`;
 
@@ -138,6 +141,19 @@ export async function isShadow(businessId) {
 // ── the draft and its Telegram message ──────────────────────────────────────
 
 export const draftUrl = (token, action) => `${publicBaseUrl()}/client-draft/${encodeURIComponent(token)}/${action}`;
+
+// The draft without its links: in Booster the tap opens the send page, which has edit and "I'll answer" too.
+export function draftNoticeText({ who, phone, message, draft }) {
+  return [
+    `✉️ טיוטה ללקוח · ${who} (${tail(phone)})`,
+    '',
+    'הלקוח כתב:',
+    clip(message, 400) || '(קובץ בלי טקסט)',
+    '',
+    'הבוט מציע לענות:',
+    clip(draft, 400),
+  ].join('\n');
+}
 
 export function draftTelegramText({ who, phone, message, draft, token }) {
   return [
@@ -160,7 +176,6 @@ export function draftTelegramText({ who, phone, message, draft, token }) {
 // Returns the raw token (only its hash is stored), or null when the draft could
 // not be stored — then Diva still gets the text, without links, and nothing is sent.
 export async function createDraft({ businessId, sessionId, message, history = [], draft, requestId = null, clients = [], who = 'לקוח' }) {
-  const sendTelegram = await telegram();
   const token = mintToken();
   try {
     const store = await getDb();
@@ -173,11 +188,12 @@ export async function createDraft({ businessId, sessionId, message, history = []
     });
   } catch (e) {
     console.error('[client-shadow] draft not stored — nothing sent:', e.message);
-    await sendTelegram(`⚠️ מצב לקוחות · ${who} (${tail(sessionId)}) כתב/ה, והטיוטה לא נשמרה. לא נשלח כלום, כדאי לענות בעצמך.\n\nהלקוח כתב:\n${clip(message)}\n\nהבוט הציע:\n${clip(draft)}`).catch(() => {});
+    await tell(KIND.question, `⚠️ מצב לקוחות · ${who} (${tail(sessionId)}) כתב/ה, והטיוטה לא נשמרה. לא נשלח כלום, כדאי לענות בעצמך.\n\nהלקוח כתב:\n${clip(message)}\n\nהבוט הציע:\n${clip(draft)}`, { client: who }).catch(() => {});
     return null;
   }
-  await sendTelegram(draftTelegramText({ who, phone: sessionId, message, draft, token }))
-    .catch((e) => console.error('[client-shadow] draft Telegram failed:', e.message));
+  await tell(KIND.draft, draftNoticeText({ who, phone: sessionId, message, draft }), {
+    client: who, url: draftUrl(token, 'send'), telegram: draftTelegramText({ who, phone: sessionId, message, draft, token }),
+  }).catch((e) => console.error('[client-shadow] draft Telegram failed:', e.message));
   return token;
 }
 
@@ -263,7 +279,7 @@ export async function maybeSuggestExit(businessId) {
     const now = unedited(statuses.slice(0, EXIT_WINDOW));
     const before = statuses.length > EXIT_WINDOW ? unedited(statuses.slice(1)) : 0;
     if (now < EXIT_UNEDITED || before >= EXIT_UNEDITED) return false;
-    await (await telegram())(`🎓 מצב לקוחות · ${now} מתוך ${EXIT_WINDOW} הטיוטות האחרונות נשלחו בלי עריכה.\nאפשר לעבור לשליחה לבד: הבוט יענה ללקוחות בעצמו, ואלייך יגיעו רק העברות וסיכום יומי. ההחלטה שלך: כדי לעבור, בקשי בצ'אט לכבות את שבוע הצל.`);
+    await tell(KIND.daily, `🎓 מצב לקוחות · ${now} מתוך ${EXIT_WINDOW} הטיוטות האחרונות נשלחו בלי עריכה.\nאפשר לעבור לשליחה לבד: הבוט יענה ללקוחות בעצמו, ואלייך יגיעו רק העברות וסיכום יומי. ההחלטה שלך: כדי לעבור, בקשי בצ'אט לכבות את שבוע הצל.`);
     return true;
   } catch (e) {
     console.error('[client-shadow] exit check failed:', e.message);
@@ -319,7 +335,6 @@ export function dailySummaryText({ inbound, drafts, requests, shadow, lastDecide
 
 export async function runDailySummary(now = new Date()) {
   const store = await getDb();
-  const sendTelegram = await telegram();
   const since = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
   let sent = 0;
   for (const b of await store.summaryBusinesses()) {
@@ -328,7 +343,7 @@ export async function runDailySummary(now = new Date()) {
       if (!a.inbound && !a.drafts.length) continue;
       const shadow = b.client_shadow !== false;
       const lastDecided = shadow ? await store.recentDecided(b.business_id, EXIT_WINDOW) : [];
-      await sendTelegram(dailySummaryText({ ...a, shadow, lastDecided }));
+      await tell(KIND.daily, dailySummaryText({ ...a, shadow, lastDecided }));
       sent++;
     } catch (e) {
       console.error(`[client-shadow] daily summary failed for ${b.business_id}:`, e.message);

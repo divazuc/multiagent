@@ -133,14 +133,16 @@ test('portal tools: open maps the site, asks for it when unclear; note and decis
     'POST /bot/request/r2/note': [200, { ok: true }],
     'POST /bot/request/r1/decision': [200, { ok: true, status: 'returned' }],
   });
-  const tools = makePortalTools({ phone: '0528250088', clientRef: 'c-1', fetchFn, env });
+  const texts = [];
+  const tools = makePortalTools({ phone: '0528250088', clientRef: 'c-1', fetchFn, env, sendTelegram: async (t) => { texts.push(t); return true; } });
   const opened = await tools.open_request({ title: 'באנר', details: 'באנר מבצע', site: 'michal.co.il', kind: 'visual' });
   assert.deepEqual(opened, { ok: true, request_id: 'new1', tracking_url: 'https://portal.test/t/abc', created_at: null });
   const body = seen.find((s) => s.path === '/bot/request').body;
   assert.deepEqual([body.site, body.kind, body.client_ref, body.phone], ['s1', 'visual', 'c-1', '0528250088']);
 
   await tools.add_to_request({ request_id: 'r2', text: 'עוד' });
-  assert.deepEqual(seen.at(-1).body, { phone: '0528250088', client_ref: 'c-1', text: 'עוד' });
+  assert.deepEqual(seen.find((x) => x.path === '/bot/request/r2/note').body, { phone: '0528250088', client_ref: 'c-1', text: 'עוד' });
+  assert.equal(texts.length, 1); // r2 is back in work → an addition notice
   const d = await tools.client_decision({ request_id: 'r1', decision: 'return', note: 'הכותרת קטנה' });
   assert.deepEqual(d, { ok: true, status: 'in_work' });
 

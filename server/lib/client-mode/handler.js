@@ -167,7 +167,11 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   let silence = false;
   if (clients.length !== 1) {
     // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).
-    await sendTelegram(`🙋 מצב לקוחות · ${who} (…${String(from).slice(-4)}) רשום אצל ${clients.length} לקוחות: ${clients.map((c) => c.client_name).join(', ')}\n"${message}"`).catch(() => {});
+    const { notifyDiva, KIND } = await import('./notify.js');
+    await notifyDiva({
+      kind: KIND.question, client: who,
+      text: `🙋 מצב לקוחות · ${who} (…${String(from).slice(-4)}) רשום אצל ${clients.length} לקוחות: ${clients.map((c) => c.client_name).join(', ')}\n"${message}"`,
+    }, { sendTelegram }).catch(() => {});
     const { normalizePlaybook } = await import('./playbook.js');
     reply = normalizePlaybook(null).voice.hold_phrase;
   } else {

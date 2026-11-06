@@ -206,3 +206,30 @@ export async function executeApproval({ kind, leadId }) {
     return { ok: false, error: timedOut ? 'timeout' : 'network' };
   }
 }
+
+// Lizi's messages to Diva (decisions 06.11 §7) — a Booster notification by her
+// settings per kind, Telegram as backup (lib/client-mode/notify.js decides):
+//   POST /api/bot/notify
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { kind: 'lizi_contact' | 'lizi_question' | 'lizi_urgent' | 'lizi_addition' | 'lizi_draft' | 'lizi_daily',
+//          text, client?, url?: a page on https://wagent.divdev.co }
+//   → 200 { ok: true, sent } · 401 / 400 { error }
+// NEVER throws — resolves { ok:true } | { ok:false, error }.
+export const NOTIFY_TIMEOUT_MS = 5000;
+
+export async function notifyBooster({ kind, text, client = null, url = null }) {
+  try {
+    const res = await fetch(`${BASE()}/api/bot/notify`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({ kind, text, ...(client ? { client } : {}), ...(url ? { url } : {}) }),
+      signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok === true) return { ok: true };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}

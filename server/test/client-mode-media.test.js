@@ -218,8 +218,7 @@ test('add_to_request with a voice note: the transcript is part of the note text'
   const portal = fakePortal();
   const res = await toolsWith(portal, att).add_to_request({ request_id: 'REQ-7', text: 'הלקוחה שלחה הקלטה' });
   assert.equal(res.ok, true);
-  const note = portal.calls.at(-1);
-  assert.equal(note.path, '/bot/request/REQ-7/note');
+  const note = portal.calls.find((c) => c.path === '/bot/request/REQ-7/note');
   assert.equal(note.data.text, 'הלקוחה שלחה הקלטה\n\nתמלול ההקלטה: גם להחליף את התמונה');
   assert.equal(note.files[0].type, 'audio/ogg');
 });

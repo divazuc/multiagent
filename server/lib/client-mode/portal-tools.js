@@ -1,6 +1,6 @@
 // The client agent's tools against the real portal (spec 2026-11-05 §6.2, stage 3):
 // get_status, open_request, add_to_request, client_decision, cancel_request → the portal's signed
-// /bot/* endpoints (portal_divdev src/bot.ts), ask_diva → Telegram.
+// /bot/* endpoints (portal_divdev src/bot.ts), ask_diva → Diva (notify.js: Booster, Telegram as backup).
 //
 // Every call carries the phone that wrote and the ONE client it acts for; the
 // portal refuses anything else (another client's request is "not_found"). The
@@ -17,6 +17,7 @@
 // so the request itself is never lost, and the agent is told.
 import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
 import { partsOf } from './media.js';
+import { notifyDiva, KIND } from './notify.js';
 
 const STATUS = { new: 'new', in_work: 'in_work', returned: 'in_work', ready: 'done', approved: 'closed' };
 export const agentStatus = (s) => STATUS[s] ?? s;
@@ -99,6 +100,23 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
     return { res, files: { attached, of: files.length } };
   }
 
+  // Decisions 06.11 §7: an addition to a request already in work (not a new one,
+  // not one waiting for the client) is a notice of its own. Never fails the tool.
+  async function tellAddition(requestId, text) {
+    try {
+      const s = await status();
+      const r = s.ok ? s.requests.find((x) => x.id === requestId) : null;
+      if (r?.status !== 'in_work') return;
+      const what = String(text ?? '').trim() || 'קובץ בלי טקסט';
+      await notifyDiva({
+        kind: KIND.addition, client: who,
+        text: `➕ ${who} (…${String(phone).slice(-4)}) הוסיף/ה לבקשה "${r.title}" שכבר בעבודה:\n${what}`,
+      }, { sendTelegram });
+    } catch (e) {
+      console.error('[client-mode] addition notice failed:', e.message);
+    }
+  }
+
   return {
     async get_status({ request_id } = {}) {
       const s = await status();
@@ -135,6 +153,7 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
         const note = [String(text ?? '').trim(), transcript ? `תמלול ההקלטה: ${transcript}` : ''].filter(Boolean).join('\n\n');
         return bot('POST', path, { phone, client_ref: clientRef, text: note.slice(0, 4000) }, part);
       }, () => request_id);
+      if (res.ok) await tellAddition(request_id, text);
       return res.ok ? { ok: true, ...(files ? { files } : {}) } : res;
     },
 
@@ -153,7 +172,6 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
     },
 
     async ask_diva({ reason, summary } = {}) {
-      const send = sendTelegram ?? (await import('../approvals.js')).sendTelegramText;
       const tail = `(…${String(phone).slice(-4)})`;
       const about = String(summary ?? '').trim();
       const text = reason === 'wants_diva'
@@ -161,7 +179,8 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
         : reason === 'urgent'
           ? `🚨 דחוף · מצב לקוחות · ${who} ${tail}\n${about}`
           : `🙋 מצב לקוחות · ${who} ${tail}\n${reason ?? ''}: ${about}`;
-      const sent = await send(text);
+      const kind = reason === 'wants_diva' ? KIND.contact : reason === 'urgent' ? KIND.urgent : KIND.question;
+      const sent = await notifyDiva({ kind, text, client: who }, { sendTelegram });
       return sent ? { ok: true } : { ok: false, error: 'telegram_failed' };
     },
   };
