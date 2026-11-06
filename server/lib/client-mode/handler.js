@@ -13,7 +13,10 @@
 // Media (stage 4, media.js): the burst's photos, files and voice notes are
 // fetched and checked before the agent runs (a voice note is transcribed, so
 // it is part of the message), and go with the next open_request /
-// add_to_request. Not yet: shadow-week drafts (stage 5).
+// add_to_request.
+// Shadow week (stage 5, shadow.js): while client_shadow is on, the answer is a
+// draft in Telegram for Diva, not a WhatsApp message; her corrections are
+// examples in the playbook the agent gets.
 import { normalizeIlPhone } from '../booster-client.js';
 import { mediaLabel, prepareMedia, turnAttachments, pendingMedia } from './media.js';
 
@@ -135,6 +138,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   });
 
   const send = deps.send ?? (await import('../wa-send.js')).sendWhatsAppMessage;
+  const shadow = deps.shadow ?? await import('./shadow.js');
   const sendTelegram = deps.sendTelegram ?? (await import('../approvals.js')).sendTelegramText;
   const clients = contact?.clients ?? [];
   const who = clients[0]?.contact_name ?? contact?.name ?? 'לקוח';
@@ -149,6 +153,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     reply = normalizePlaybook(null).voice.hold_phrase;
   } else {
     const c = clients[0];
+    const { withCorrections } = await import('./shadow.js');
     const [{ loadPlaybook }, { runClientAgent }, { makePortalTools }] = await Promise.all([
       import('./playbook.js'), deps.agent ? { runClientAgent: deps.agent } : import('../../agents/client.js'), import('./portal-tools.js'),
     ]);
@@ -162,7 +167,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
       media: burst.flatMap((r) => r.media ?? []),
       pending_files: pendingMedia(rows, now).length,
       history, client: { name: who, client_ref: c.client_ref },
-      playbook: deps.playbook ?? await loadPlaybook(businessId), tools,
+      playbook: deps.playbook ?? withCorrections(await loadPlaybook(businessId), await shadow.recentCorrections(businessId)), tools,
     });
     reply = res?.reply;
     requestId = res?.request_id ?? null;
@@ -171,6 +176,10 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
 
   // Diva may have answered from the app while the agent was thinking.
   if (await isStoodDown(from, { businessId })) return null;
+  if (await shadow.isShadow(businessId)) {
+    await shadow.createDraft({ businessId, sessionId: from, message, history, draft: reply, requestId, clients, who });
+    return reply;
+  }
   const sent = await send({ to: from, text: reply, businessId });
   await store.saveOut({
     business_id: businessId, session_id: from, direction: 'out',

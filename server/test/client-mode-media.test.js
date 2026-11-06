@@ -271,6 +271,7 @@ test('answerTurn: the voice note of the burst reaches the agent as text, and its
   const wa = fakeWa({ v: { bytes: OGG }, img: { bytes: JPG } });
   h._setDepsForTest({
     standdown: async () => false,
+    shadow: { isShadow: async () => false },
     send: async () => ({ messages: [{ id: 'wamid.X' }] }),
     sendTelegram: async () => true,
     tools: {},

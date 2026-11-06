@@ -29,6 +29,7 @@ function setup({ rows = [], standdown = false, quoted = null } = {}) {
   h._setDepsForTest({
     quietMs: 20,
     standdown: async () => standdown,
+    shadow: { isShadow: async () => false },
     send: async (m) => { sent.push(m); return { messages: [{ id: 'wamid.NEW' }] }; },
     sendTelegram: async () => true,
     tools: {},

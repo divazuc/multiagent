@@ -21,6 +21,7 @@ import oauthRouter from './routes/oauth.js';
 import boosterWebhookRouter from './routes/booster-webhook.js';
 import meetingApprovalRouter from './routes/meeting-approval.js';
 import processApprovalRouter from './routes/process-approval.js';
+import clientDraftsRouter from './routes/client-drafts.js';
 import onboardRouter from './routes/onboard.js';
 
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? 'https://multiagent.pages.dev')
@@ -79,6 +80,7 @@ app.use(oauthRouter);
 app.use(boosterWebhookRouter);
 app.use(meetingApprovalRouter);
 app.use(processApprovalRouter);
+app.use(clientDraftsRouter);
 app.use('/onboard', onboardRouter);
 
 // ── Health ────────────────────────────────────────────────────────────────────
@@ -1495,6 +1497,11 @@ warnOnIncompleteBoosterEnv();
 // same convention as loadAgents() below.
 import('./lib/daily-scheduler.js').then(m => m.startDailyScheduler())
   .catch(e => console.error('[daily-scheduler] failed to start:', e.message));
+
+// Client-mode daily Telegram summary (lib/client-mode/shadow.js) — 19:00
+// Jerusalem, only for businesses with client mode on, so inert until then.
+import('./lib/client-mode/shadow.js').then(m => m.startClientDailySummary())
+  .catch(e => console.error('[client-shadow] daily summary failed to start:', e.message));
 
 const PORT = process.env.PORT ?? 8080;
 loadAgents().then(() => {

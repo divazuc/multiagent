@@ -6,7 +6,8 @@
 //   node --env-file=.env.local scripts/eval-client-mode.mjs [--live-playbook] [--case <id>] [--out file.md]
 //
 //   --live-playbook  use the owner business's stored playbook (read-only) instead
-//                    of the code default.
+//                    of the code default, with Diva's shadow-week corrections
+//                    as prompt examples and as extra cases (lib/client-mode/shadow.js).
 //   --case <id>      run one conversation only.
 //   --out <file>     also write a Markdown transcript.
 //
@@ -32,10 +33,18 @@ if (typeof agent !== 'function') {
 }
 
 const { loadPlaybook, normalizePlaybook } = await import('../lib/client-mode/playbook.js');
-const playbook = argv.includes('--live-playbook') ? await loadPlaybook(OWNER_BIZ) : normalizePlaybook(null);
+let playbook = normalizePlaybook(null);
+let allCases = EVAL_CASES;
+if (argv.includes('--live-playbook')) {
+  // Diva's shadow-week corrections: examples in the prompt, and extra cases.
+  const { recentCorrections, withCorrections, correctionCase } = await import('../lib/client-mode/shadow.js');
+  const corrections = await recentCorrections(OWNER_BIZ, 50);
+  playbook = withCorrections(await loadPlaybook(OWNER_BIZ), corrections.slice(0, 8));
+  allCases = [...EVAL_CASES, ...corrections.map(correctionCase)];
+}
 
 const only = opt('--case');
-const cases = only ? EVAL_CASES.filter((c) => c.id === only) : EVAL_CASES;
+const cases = only ? allCases.filter((c) => c.id === only) : allCases;
 if (!cases.length) { console.error(`no case "${only}"`); process.exit(2); }
 
 const results = await runEval(agent, cases, playbook, {
@@ -61,6 +70,7 @@ if (out) {
       if (t.calls.length) lines.push(`<sub>כלים: ${t.calls.join(', ')}</sub>`);
       lines.push('');
     }
+    if (c.correction) lines.push(`**דיוה שלחה (במקום "${c.correction.draft}"):** ${c.correction.final}`, '');
     for (const f of r.failures) lines.push(`- ${f}`);
     lines.push('---');
   }
