@@ -32,8 +32,11 @@ function script(...responses) {
   return seen;
 }
 
+// Tuesday 10.11.2026 11:00 Israel: inside Diva's working hours.
+const NOW = Date.parse('2026-11-10T11:00:00+02:00');
+
 function run(portal, input) {
-  return runClientAgent({ client, playbook, tools: portal.tools, history: [], ...input });
+  return runClientAgent({ client, playbook, tools: portal.tools, history: [], now: NOW, ...input });
 }
 
 test('request shape: Sonnet 5.5, low effort, strict tools, no forced tool choice, cached system', async () => {

@@ -12,10 +12,14 @@
 //     give → one rewrite → else the playbook's holding line + ask_diva;
 //   - a 4th clarifying question in a row becomes a hand-off to Diva;
 //   - a refusal, a model error or a loop with no answer → holding line + ask_diva.
+// Lizi's book (decisions 06.11): the expected end of a request (deadline.js) is
+// computed here and given to the model as grounded text; approve only on an
+// explicit approval (not "תודה" / 👍); a fix sends Diva the comparison; a
+// client who asks for Diva → `silence` (handler.js arms the standdown).
 //
 // Contract (the eval harness, lib/client-mode/eval.js, drives it the same way):
-//   runClientAgent({ message, quoted_request_id, media, history, client, playbook, tools })
-//     → { reply, cost_usd, escalated, request_id }
+//   runClientAgent({ message, quoted_request_id, media, history, client, playbook, tools, first_meeting, now })
+//     → { reply, cost_usd, escalated, silence, grounding, request_id }
 // `tools` = { get_status, open_request, add_to_request, client_decision, ask_diva },
 // already scoped to the identified client (real: lib/client-mode/portal-tools.js).
 import Anthropic from '@anthropic-ai/sdk';
@@ -24,8 +28,9 @@ import { stripWrappingQuotes } from '../lib/outbound-text.js';
 import { FLOW_STATES } from '../lib/client-mode/playbook.js';
 import { mediaLabel } from '../lib/client-mode/media.js';
 import {
-  confirmsOpening, findUngroundedCommitments, questionsInARow, MAX_CLARIFY,
+  confirmsOpening, confirmsApproval, clientDateMentions, findUngroundedCommitments, questionsInARow, MAX_CLARIFY,
 } from '../lib/client-mode/guards.js';
+import { expectedText, isOverdue, isWorkingHours, nowText } from '../lib/client-mode/deadline.js';
 
 export const CLIENT_MODEL = 'claude-sonnet-5-5';
 export const MAX_STEPS = 6;
@@ -67,17 +72,18 @@ export const TOOL_DEFS = [
     description: 'מצרפת את ההודעה (טקסט ו/או מה שהלקוח שלח) לבקשה קיימת ופתוחה של הלקוח.',
     input_schema: obj({ request_id: { type: 'string' }, text: { type: 'string' } }, ['request_id', 'text']) },
   { name: 'client_decision',
-    description: 'רושמת החלטת לקוח על בקשה שמוכנה (done): approve = מאשר/ת, return = צריך תיקון, עם ההערה במילים של הלקוח.',
+    description: 'רושמת החלטת לקוח על בקשה שמוכנה (done): approve = מאשר/ת במפורש (תודה או 👍 לבד הם לא אישור), return = צריך תיקון, עם ההערה במילים של הלקוח. בתיקון: compare.',
     input_schema: obj({
       request_id: { type: 'string' },
       decision: { type: 'string', enum: ['approve', 'return'] },
       note: { type: 'string' },
+      compare: { type: 'string', description: 'בתיקון בלבד, משפט אחד לדיוה: מה ביקשו במקור ומה מבקשים עכשיו, והאם זה חלק מהבקשה המקורית (כנראה טעות שלנו) או דרישה חדשה (ייתכן חיוב)' },
     }, ['request_id', 'decision']) },
   { name: 'ask_diva',
-    description: 'מעבירה לדיוה בטלגרם: מחיר, מועד, שעות, היקף, תלונה, ביטול, פרויקט חדש, שינוי באתר החי, או כל ספק. אחר כך עונים ללקוח במשפט ההחזקה.',
+    description: 'מעבירה לדיוה בטלגרם: מחיר, עלות, שעות, מועד מוקדם מהצפוי, היקף, תלונה, ביטול, פרויקט חדש, שינוי באתר החי, תקלה דחופה (urgent), לקוח שמבקש את דיוה (wants_diva), או כל ספק. אחר כך עונים ללקוח במשפט ההעברה.',
     input_schema: obj({
-      reason: { type: 'string', enum: ['price', 'deadline', 'hours', 'scope', 'complaint', 'cancel', 'new_project', 'live_change', 'unclear', 'other'] },
-      summary: { type: 'string', description: 'משפט אחד לדיוה: מי, מה ביקש/ה, על איזו בקשה' },
+      reason: { type: 'string', enum: ['price', 'deadline', 'hours', 'scope', 'complaint', 'cancel', 'new_project', 'live_change', 'urgent', 'wants_diva', 'fix', 'unclear', 'other'] },
+      summary: { type: 'string', description: 'משפט אחד לדיוה: מי, מה ביקש/ה, על איזו בקשה. ב-wants_diva: רק הנושא שהלקוח ציין, או ריק' },
     }, ['reason', 'summary']) },
 ].map((t) => ({ ...t, strict: true }));
 
@@ -112,8 +118,17 @@ export function buildSystemPrompt(playbook) {
       '- כל מה שאת אומרת על בקשה (שם, מצב, קישור) מגיע מהכלים או מההקשר, לא מהדמיון.',
       '- בקשה חדשה: קודם הבהרה, אחר כך סיכום במשפט אחד "לפתוח בקשה: X באתר Y?". open_request רק אחרי "כן" על הסיכום הזה. ענו לך משהו אחר? אל תפתחי.',
       '- ברור מה צריך ואיפה, וחסר רק חומר (תמונה, טקסט, קובץ)? לא מחכים לו: מסכמים ושואלים לפתוח, והחומר יצורף לבקשה כשיגיע.',
-      '- נשאלת על מחיר, מועד, שעות, היקף, ביטול, פרויקט חדש, תלונה: ask_diva, ואז משפט ההחזקה. אפשר באותה תשובה גם להמשיך את הבקשה עצמה.',
-      `- משפט ההחזקה: "${v.hold_phrase}". משפט ההעברה: "${v.escalation_phrase}".`,
+      '- נשאלת על מחיר, עלות, שעות, היקף, ביטול, פרויקט חדש, תלונה: קודם שאלה אחת או שתיים לפירוט (מחיר: איזה עמוד ומה יהיה בו. פרויקט חדש: משפט על העסק). כשיש פירוט, או שהכול כבר ידוע: ask_diva, ואז משפט ההעברה. אפשר באותה תשובה גם להמשיך את הבקשה עצמה.',
+      '- תקלה דחופה (האתר לא עולה, האתר נפל, טופס שלא עובד ולקוחות לא מגיעים): ask_diva עם reason urgent מיד, בלי שאלות.',
+      `- משפט ההעברה: "${v.hold_phrase}" או "${v.escalation_phrase}". לעולם לא "בדקתי עם דיוה" או "אבדוק עם דיוה".`,
+      `- מחוץ לשעות העבודה (ההקשר אומר): עונים רגיל, ומה שצריך את דיוה: "${v.after_hours_phrase}".`,
+      `- הלקוח מבקש לדבר עם דיוה, בכל שלב: ask_diva עם reason wants_diva (summary = הנושא אם ציין, אחרת ריק), ותשובה אחת בנוסח "${v.wants_diva_phrase}" (בלי נושא: בלי "לגבי"; לשון לפי הלקוח). מכאן את שותקת בשיחה עד שדיוה עונה. לא שואלים למה.`,
+      `- שואלים אם את בוט: תשובה כנה, בנוסח "${v.bot_answer}".`,
+      '- מועד: כל בקשה פתוחה מגיעה עם expected (תוך 2 ימי עסקים, ראשון עד חמישי, משעת הפתיחה). בפתיחה ובשאלת מועד אומרים אותו מילה במילה. בלי expected או overdue: ask_diva deadline. הלקוח מבקש מועד מאוחר מה-expected: מאשרת לבד בחום (ואם יש בקשה, add_to_request עם המועד שביקש). מוקדם מה-expected: ask_diva deadline ומשפט ההעברה.',
+      '- ביטול בקשה: את לא מבטלת בעצמך. ask_diva עם reason cancel, ומשפט ההעברה. לעולם לא "בוטלה".',
+      '- תיקון על בקשה מוכנה: client_decision return עם compare (מה ביקשו במקור, מה מבקשים עכשיו, חלק מהמקור או דרישה חדשה). דיוה מקבלת את ההשוואה.',
+      '- "תודה" או 👍 לבד אחרי שבקשה מוכנה הם לא אישור: שאלי "לרשום שאישרת את "<שם הבקשה>"?", ו-client_decision approve רק אחרי כן.',
+      `- הקלטה שמסומנת "ארוכה מ-5 דקות": "${v.long_voice_phrase}"`,
       `- עד ${MAX_CLARIFY} שאלות הבהרה ברצף. אחרי זה ask_diva.`,
       '- תמונות, קבצים והקלטות שהלקוח שלח מצורפים לבד לבקשה ב-open_request או ב-add_to_request הבא. אין צורך לבקש אותם שוב. הקלטה מגיעה אלייך כתמלול.',
       '- קובץ שמסומן "גדול מדי" או "סוג קובץ שאי אפשר לצרף": בקשי קישור (גוגל דרייב, וי-טרנספר) או PDF/תמונה. "לא נקלט": בקשי לשלוח שוב.',
@@ -127,15 +142,40 @@ export function buildSystemPrompt(playbook) {
   ].filter(Boolean).join('\n\n');
 }
 
+// "היי {name} 🙂 …" with the client's first name, or without a name.
+const fillName = (text = '', name) => (name ? text.replaceAll('{name}', String(name).trim().split(/\s+/)[0]) : text.replaceAll(' {name}', ''));
+
 const STATUS_HE = { new: 'התקבלה', in_work: 'בעבודה', done: 'מוכנה, מחכה לאישור הלקוח', closed: 'אושרה' };
 
-function contextBlock({ client, requests, quoted_request_id, media, pending_files, questions }) {
+const expectedLine = (r) => {
+  if (r.status !== 'new' && r.status !== 'in_work') return '';
+  if (!r.expected) return ' · מועד צפוי לא ידוע';
+  return r.overdue ? ` · המועד הצפוי עבר (overdue)` : ` · expected: ${r.expected}`;
+};
+
+// Decisions 06.11 §5: the expected end of an open request, computed in code.
+// A request returned for a fix restarts the count, but the portal does not say
+// when it was returned, so its date is unknown (a deadline question → Diva).
+function withExpected(r, now) {
+  if (!r || (r.status !== 'new' && r.status !== 'in_work') || r.returned || !r.created_at) return r;
+  return { ...r, expected: expectedText(r.created_at), overdue: isOverdue(r.created_at, now) };
+}
+
+function contextBlock({ client, requests, quoted_request_id, media, pending_files, questions, now, first_meeting, intro, greeting }) {
+  const working = isWorkingHours(now);
   const lines = [
+    `עכשיו: ${nowText(now)}${working ? '' : ' · מחוץ לשעות העבודה של דיוה (ראשון עד חמישי 9:00-18:00)'}`,
+    `בקשה שתיפתח עכשיו צפויה להסתיים ${expectedText(now)}.`,
     `לקוח: ${client?.name ?? 'לא ידוע'}`,
     `אתרים: ${(client?.sites ?? []).join(', ') || 'לא ידוע'}`,
     `הבקשות שלו בפורטל: ${requests.length ? '' : 'אין בקשות פתוחות'}`,
-    ...requests.map((r) => `  - ${r.id} · "${r.title}" · ${r.site ?? ''} · ${STATUS_HE[r.status] ?? r.status}`),
+    ...requests.map((r) => `  - ${r.id} · "${r.title}" · ${r.site ?? ''} · ${STATUS_HE[r.status] ?? r.status}${expectedLine(r)}`),
   ];
+  if (first_meeting) {
+    lines.push(`זו הפעם הראשונה שהלקוח פוגש את ליזי. פתחי את התשובה בהצגה הזו, מילה במילה: "${intro}". אם ההודעה שלו צריכה פעולה מיד (תקלה דחופה, בקשה לדבר עם דיוה), עשי אותה והוסיפי משפט אחד.`);
+  } else {
+    lines.push(`הלקוח כבר מכיר את ליזי: לא חוזרים על ההצגה. בתחילת שיחה חדשה מספיק "${greeting}".`);
+  }
   if (quoted_request_id) lines.push(`הלקוח ציטט הודעה על הבקשה ${quoted_request_id}.`);
   if (media?.length) lines.push(`צורף בהודעה הזו: ${media.map(mediaLabel).join(' ')}`);
   if (pending_files) lines.push(`קבצים שממתינים לצירוף לבקשה: ${pending_files}`);
@@ -159,10 +199,12 @@ function historyMessages(history = []) {
 
 // ── the run ──────────────────────────────────────────────────────────────────
 
-export async function runClientAgent({ message, quoted_request_id = null, media = null, pending_files = 0, history = [], client, playbook, tools }) {
+export async function runClientAgent({ message, quoted_request_id = null, media = null, pending_files = 0, history = [], client, playbook, tools, first_meeting = false, now = Date.now() }) {
   const usage = [];
-  const grounding = [];
-  const state = { opened: null, attached: null, asked: false, decided: false };
+  // What the outbound guard accepts as given: tool results, the expected-by
+  // rule, and the dates the client wrote himself.
+  const grounding = [{ expected_new: expectedText(now) }, { client_dates: clientDateMentions(message) }];
+  const state = { opened: null, attached: null, asked: false, decided: false, wantsDiva: false };
 
   const call = async (name, args) => {
     const res = await tools[name](args);
@@ -176,13 +218,15 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
   let sites = client?.sites ?? [];
   try {
     const s = await call('get_status', {});
-    if (s?.ok && Array.isArray(s.requests)) requests = s.requests;
+    if (s?.ok && Array.isArray(s.requests)) requests = s.requests.map((r) => withExpected(r, now));
+    grounding.push(requests);
     if (!sites.length && Array.isArray(s?.sites)) sites = s.sites;
   } catch { /* the agent can still answer; ids just will not validate */ }
   const own = new Set(requests.map((r) => r.id));
   const notOwn = (id) => !id || !own.has(id);
 
   const askDiva = async (args) => {
+    if (args?.reason === 'wants_diva') state.wantsDiva = true;
     if (state.asked) return { ok: true, already_sent: true };
     state.asked = true;
     try { return await call('ask_diva', args); } catch (e) { return { ok: false, error: e.message }; }
@@ -192,7 +236,11 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
     async get_status({ request_id } = {}) {
       if (!request_id) return { ok: true, requests };
       if (notOwn(request_id)) return { ok: false, error: 'not_found' };
-      return call('get_status', { request_id });
+      const res = await call('get_status', { request_id });
+      if (!res?.ok || !res.request) return res;
+      const request = withExpected(res.request, now);
+      grounding.push(request);
+      return { ...res, request };
     },
     async open_request(args = {}) {
       if (state.opened) return { ok: false, error: 'already_opened', request_id: state.opened };
@@ -200,8 +248,11 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
         return { ok: false, error: 'not_confirmed', hint: 'קודם סיכום "לפתוח בקשה: ...?" ורק אחרי כן מפורש של הלקוח' };
       }
       const res = await call('open_request', args);
-      if (res?.ok) state.opened = res.request_id;
-      return res;
+      if (!res?.ok) return res;
+      state.opened = res.request_id;
+      const expected = expectedText(res.created_at ?? now);
+      grounding.push({ expected });
+      return { ...res, expected };
     },
     async add_to_request(args = {}) {
       if (notOwn(args.request_id)) return { ok: false, error: 'not_found' };
@@ -215,20 +266,34 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
       const s = await call('get_status', { request_id: args.request_id });
       const status = s?.request?.status;
       if (status !== 'done') return { ok: false, error: 'not_done', status: status ?? 'unknown' };
+      if (args.decision === 'approve' && !confirmsApproval(message, history)) {
+        return { ok: false, error: 'not_confirmed', hint: `תודה או 👍 לבד הם לא אישור. שאלי: "לרשום שאישרת את \\"${s.request.title ?? ''}\\"?"` };
+      }
       state.decided = true;
-      return call('client_decision', args);
+      const { compare, ...decision } = args;
+      const res = await call('client_decision', decision);
+      if (!res?.ok || args.decision !== 'return') return res;
+      // A fix restarts the count (§5), and Diva gets the comparison with the original (§6).
+      const title = s.request.title ?? args.request_id;
+      await askDiva({ reason: 'fix', summary: `${who}: תיקון על "${title}". מה צריך לתקן: "${args.note ?? ''}".${compare ? ` השוואה למקור: ${compare}` : ''}` });
+      const expected = expectedText(now);
+      grounding.push({ expected });
+      return { ...res, expected };
     },
     ask_diva: askDiva,
   };
 
   const hold = async (reason, summary) => {
     await askDiva({ reason, summary });
-    return playbook.voice.hold_phrase;
+    return isWorkingHours(now) ? playbook.voice.hold_phrase : playbook.voice.after_hours_phrase;
   };
 
   const questions = questionsInARow(history);
   const userText = [
-    `<context>\n${contextBlock({ client: { ...client, sites }, requests, quoted_request_id, media, pending_files, questions })}\n</context>`,
+    `<context>\n${contextBlock({
+    client: { ...client, sites }, requests, quoted_request_id, media, pending_files, questions, now, first_meeting,
+    intro: fillName(playbook.voice.intro, client?.name), greeting: fillName(playbook.voice.greeting, client?.name),
+  })}\n</context>`,
     `<client_message>\n${message ?? ''}\n</client_message>`,
   ].join('\n');
   const messages = [...historyMessages(history), { role: 'user', content: userText }];
@@ -291,13 +356,15 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
   // A 4th question in a row is a hand-off, not another question.
   if (questions >= MAX_CLARIFY && !state.asked && !state.opened && /\?\s*\S{0,3}\s*$/.test(reply)) {
     await askDiva({ reason: 'unclear', summary: `${who}: לא ברור מה צריך גם אחרי ${questions} שאלות. ההודעה האחרונה: "${message}"` });
-    reply = playbook.voice.escalation_phrase;
+    reply = isWorkingHours(now) ? playbook.voice.escalation_phrase : playbook.voice.after_hours_phrase;
   }
 
   return {
     reply: stripWrappingQuotes(reply),
     cost_usd: sumUsage(usage).cost_usd,
     escalated: state.asked,
+    silence: state.wantsDiva, // the client asked for Diva: the chat stays quiet until she answers
+    grounding: JSON.stringify(grounding),
     request_id: state.opened ?? state.attached ?? quoted_request_id ?? null,
   };
 }

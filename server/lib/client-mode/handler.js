@@ -23,6 +23,9 @@ import { mediaLabel, prepareMedia, turnAttachments, pendingMedia } from './media
 export const QUIET_MS = 30_000;
 export const BURST_WINDOW_MS = 10 * 60 * 1000;
 export const HISTORY_ROWS = 30;
+// A client who asked for Diva (decisions 06.11 §3): Lizi stays quiet until Diva
+// answers (her own reply re-arms the usual standdown from then), at most a week.
+export const WANTS_DIVA_MINUTES = 7 * 24 * 60;
 
 const pending = new Map(); // `${businessId}:${from}` → { timer, running, again, contact, quotedWaId }
 
@@ -47,6 +50,13 @@ export function _realDbWith(supabase) {
         .eq('business_id', businessId).eq('wa_message_id', waMessageId).eq('direction', 'out').maybeSingle();
       if (error) return null; // request_id column not migrated yet
       return data?.request_id ?? null;
+    },
+    // Lizi introduces herself in full only the first time (decisions 06.11 §2).
+    async hasAnswered(businessId, sessionId) {
+      const { data, error } = await supabase.from('client_messages').select('id')
+        .eq('business_id', businessId).eq('session_id', sessionId).eq('direction', 'out').limit(1);
+      if (error) return true; // unsure → no second intro
+      return !!data?.length;
     },
     async saveMedia(id, media) {
       const { error } = await supabase.from('client_messages').update({ media }).eq('id', id);
@@ -154,6 +164,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
 
   let reply;
   let requestId = null;
+  let silence = false;
   if (clients.length !== 1) {
     // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).
     await sendTelegram(`🙋 מצב לקוחות · ${who} (…${String(from).slice(-4)}) רשום אצל ${clients.length} לקוחות: ${clients.map((c) => c.client_name).join(', ')}\n"${message}"`).catch(() => {});
@@ -170,8 +181,9 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     const tools = deps.tools ?? makePortalTools({
       phone: normalizeIlPhone(from), clientRef: c.client_ref, who: `${who} (${c.client_name ?? c.client_ref})`, sendTelegram, attachments,
     });
+    const met = rows.some((r) => r.direction === 'out') || (await store.hasAnswered?.(businessId, from)) !== false;
     const res = await runClientAgent({
-      message, quoted_request_id: quoted,
+      message, quoted_request_id: quoted, first_meeting: !met,
       media: burst.flatMap((r) => r.media ?? []),
       pending_files: pendingMedia(rows, now).length,
       history, client: { name: who, client_ref: c.client_ref },
@@ -179,13 +191,21 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     });
     reply = res?.reply;
     requestId = res?.request_id ?? null;
+    silence = !!res?.silence;
   }
   if (!reply) return null;
 
   // Diva may have answered from the app while the agent was thinking.
   if (await isStoodDown(from, { businessId })) return null;
+  // The client asked for Diva: after this answer Lizi stays quiet in the chat.
+  const quiet = async () => {
+    if (!silence) return;
+    const arm = deps.armStanddown ?? (await import('../coexistence.js')).armStanddown;
+    await arm(from, businessId, WANTS_DIVA_MINUTES).catch((e) => console.error('[client-mode] standdown for "wants Diva" failed:', e.message));
+  };
   if (await shadow.isShadow(businessId)) {
     await shadow.createDraft({ businessId, sessionId: from, message, history, draft: reply, requestId, clients, who });
+    await quiet();
     return reply;
   }
   const sent = await send({ to: from, text: reply, businessId });
@@ -195,5 +215,6 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     text: reply, draft: reply, sent_text: reply, client_refs: clients,
     handled: 'client_mode', request_id: requestId,
   }).catch((e) => console.error('[client-mode] saving the reply failed:', e.message));
+  await quiet();
   return reply;
 }

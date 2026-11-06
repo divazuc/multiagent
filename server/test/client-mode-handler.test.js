@@ -135,7 +135,7 @@ test('portal tools: open maps the site, asks for it when unclear; note and decis
   });
   const tools = makePortalTools({ phone: '0528250088', clientRef: 'c-1', fetchFn, env });
   const opened = await tools.open_request({ title: 'באנר', details: 'באנר מבצע', site: 'michal.co.il', kind: 'visual' });
-  assert.deepEqual(opened, { ok: true, request_id: 'new1', tracking_url: 'https://portal.test/t/abc' });
+  assert.deepEqual(opened, { ok: true, request_id: 'new1', tracking_url: 'https://portal.test/t/abc', created_at: null });
   const body = seen.find((s) => s.path === '/bot/request').body;
   assert.deepEqual([body.site, body.kind, body.client_ref, body.phone], ['s1', 'visual', 'c-1', '0528250088']);
 

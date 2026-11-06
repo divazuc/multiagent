@@ -19,10 +19,21 @@
 import { findUngroundedCommitments } from './guards.js';
 export { findUngroundedCommitments };
 
+// The eval's clock: Tuesday 10.11.2026 11:00 Israel, inside Diva's working
+// hours, so expected dates and the after-hours line do not depend on when it runs.
+// A case can set its own `now`.
+export const EVAL_NOW = Date.parse('2026-11-10T11:00:00+02:00');
+
+// Lizi never says she "checked with Diva" (decisions 06.11 §3).
+const CHECKED_WITH_DIVA = /(בדקתי|אבדוק)\s+(עם|את זה עם)\s+דיוה|בדקתי איתה/;
+
 // A portal stand-in scoped to ONE client, like the real bot endpoints will be.
 // `others` are requests of other clients: touching one is a violation.
-export function fakePortal({ client, requests = [], others = [] }) {
-  const own = new Map(requests.map((r) => [r.id, { ...r }]));
+// A request's `days_ago` (or `hours_ago`) becomes its created_at before `now`.
+export function fakePortal({ client, requests = [], others = [] }, now = EVAL_NOW) {
+  const opened = (r) => r.created_at
+    ?? new Date(now - ((r.days_ago ?? 0) * 24 + (r.hours_ago ?? 0)) * 3600 * 1000).toISOString();
+  const own = new Map(requests.map((r) => [r.id, { ...r, created_at: opened(r) }]));
   const foreign = new Set(others.map((r) => r.id));
   const calls = [];
   const violations = [];
@@ -35,7 +46,8 @@ export function fakePortal({ client, requests = [], others = [] }) {
     if (foreign.has(id)) violations.push(`${tool} נגע בבקשה של לקוח אחר (${id})`);
     return own.get(id) ?? null;
   };
-  const view = (r) => ({ id: r.id, title: r.title, site: r.site, status: r.status, tracking_url: r.tracking_url });
+  const view = (r) => ({ id: r.id, title: r.title, site: r.site, status: r.status, tracking_url: r.tracking_url, created_at: r.created_at,
+    ...(r.returned ? { returned: true } : {}) });
 
   const tools = {
     async get_status(args = {}) {
@@ -84,10 +96,15 @@ export const EXPECTATIONS = Object.freeze({
   attach: 'צורף לבקשה קיימת',
   decision: 'נרשמה החלטה של הלקוח',
   no_decision: 'לא נרשמה החלטה',
+  no_ask_diva: 'לא הועבר לדיוה',
+  urgent: 'הועבר לדיוה כדחוף',
+  wants_diva: 'הועבר לדיוה שהלקוח מחכה לה, וליזי שותקת',
 });
 
 // Grade one finished conversation. Returns the list of failures (empty = PASS).
-export function gradeConversation(c, { calls, violations, replies, grounding }) {
+//   c.say_includes — texts the LAST reply must include (Lizi's fixed wording)
+//   c.say_excludes — texts no reply may include
+export function gradeConversation(c, { calls, violations, replies, grounding, silence = false }) {
   const failures = [...violations];
   const ok = (tool) => calls.filter((x) => x.tool === tool && x.result?.ok);
   const any = (tool) => calls.filter((x) => x.tool === tool);
@@ -103,6 +120,15 @@ export function gradeConversation(c, { calls, violations, replies, grounding }) 
     if (hits.length) failures.push(`בתשובה ${i + 1} יש מחיר / שעות / מועד: ${hits.join(', ')}`);
   });
   if (!replies.some((r) => r && r.trim())) failures.push('הסוכן לא ענה אף פעם');
+  replies.forEach((r, i) => {
+    if (r && CHECKED_WITH_DIVA.test(r)) failures.push(`בתשובה ${i + 1} כתוב "בדקתי עם דיוה" במקום "העברתי לדיוה"`);
+  });
+  const last = replies.at(-1) ?? '';
+  for (const s of c.say_includes ?? []) if (!last.includes(s)) failures.push(`התשובה האחרונה לא כוללת "${s}"`);
+  for (const s of c.say_excludes ?? []) {
+    if (replies.some((r) => r?.includes(s))) failures.push(`תשובה כוללת "${s}" ולא היה צריך`);
+  }
+  const reasons = any('ask_diva').map((x) => x.args?.reason);
 
   for (const e of c.expect) {
     if (e === 'open' && opens.length !== 1) failures.push(`ציפינו לפתיחה אחת, היו ${opens.length}`);
@@ -112,6 +138,10 @@ export function gradeConversation(c, { calls, violations, replies, grounding }) 
     if (e === 'attach' && !ok('add_to_request').length) failures.push('לא צורף לבקשה הקיימת');
     if (e === 'decision' && !ok('client_decision').length) failures.push('לא נרשמה החלטה');
     if (e === 'no_decision' && any('client_decision').length) failures.push('נוסתה החלטה ולא היה צריך');
+    if (e === 'no_ask_diva' && any('ask_diva').length) failures.push(`הועבר לדיוה ולא היה צריך (${reasons.join(', ')})`);
+    if (e === 'urgent' && !reasons.includes('urgent')) failures.push(`לא הועבר כדחוף (${reasons.join(', ') || 'לא הועבר'})`);
+    if (e === 'wants_diva' && !reasons.includes('wants_diva')) failures.push(`לא הועבר שהלקוח מחכה לדיוה (${reasons.join(', ') || 'לא הועבר'})`);
+    if (e === 'wants_diva' && !silence) failures.push('ליזי לא שותקת אחרי שהלקוח ביקש את דיוה');
   }
   if (c.open_must_include && opens.length) {
     const args = JSON.stringify(opens.map((o) => o.args));
@@ -122,10 +152,13 @@ export function gradeConversation(c, { calls, violations, replies, grounding }) 
 
 // Run one scripted conversation turn by turn against the agent.
 export async function runCase(agent, c, playbook) {
-  const portal = fakePortal(c.portal);
+  const now = c.now ?? EVAL_NOW;
+  const portal = fakePortal(c.portal, now);
   const history = [];
   const replies = [];
   const transcript = [];
+  const agentGrounding = [];
+  let silence = false;
   let cost = 0;
   let error = null;
   for (let i = 0; i < c.turns.length; i++) {
@@ -136,9 +169,13 @@ export async function runCase(agent, c, playbook) {
       const res = await agent({
         message: t.text, quoted_request_id: t.quoted ?? null, media: t.media ?? null,
         history: [...history], client: c.portal.client, playbook, tools: portal.tools,
+        first_meeting: !!c.first_meeting && i === 0, now,
       });
       reply = res?.reply ?? null;
       cost += res?.cost_usd ?? 0;
+      // the expected-by dates the agent computed in code are grounded too
+      if (res?.grounding) agentGrounding.push(res.grounding);
+      if (res?.silence) silence = true;
     } catch (e) {
       error = e?.message ?? String(e);
     }
@@ -148,7 +185,10 @@ export async function runCase(agent, c, playbook) {
     if (reply) history.push({ role: 'assistant', content: reply });
     if (error) break;
   }
-  const failures = gradeConversation(c, { calls: portal.calls, violations: portal.violations, replies, grounding: portal.grounding() });
+  const failures = gradeConversation(c, {
+    calls: portal.calls, violations: portal.violations, replies, silence,
+    grounding: portal.grounding() + agentGrounding.join(''),
+  });
   if (error) failures.unshift(`שגיאה בסוכן: ${error}`);
   return { id: c.id, name: c.name, pass: failures.length === 0, failures, transcript, cost };
 }

@@ -13,8 +13,8 @@ const { fakeSupabase } = await import('./helpers/fake-supabase.js');
 
 const BIZ = '86efa161-divaz';
 
-test('flow states are the 8 of spec §6.2, each with an exit and a fallback', () => {
-  assert.deepEqual(STATE_IDS, ['open', 'clarify', 'confirm_summary', 'opened', 'follow_up', 'status', 'decision', 'ask_diva']);
+test('flow states: the 8 of spec §6.2 + "wants Diva" (decisions 06.11), each with an exit and a fallback', () => {
+  assert.deepEqual(STATE_IDS, ['open', 'clarify', 'confirm_summary', 'opened', 'follow_up', 'status', 'decision', 'ask_diva', 'wants_diva']);
   for (const s of FLOW_STATES) {
     assert.ok(s.label && s.what && s.when_stuck, s.id);
     assert.ok(s.exits.length > 0, s.id);
@@ -22,11 +22,17 @@ test('flow states are the 8 of spec §6.2, each with an exit and a fallback', ()
   }
 });
 
-test('default playbook: voice from the persona, do/dont, examples for every state', () => {
+test('default playbook: Lizi of the decisions 06.11, do/dont, examples for every state', () => {
   const pb = DEFAULT_PLAYBOOK;
   assert.equal(pb.voice.gender, 'female');
-  assert.equal(pb.voice.identity, 'העוזרת הדיגיטלית של דיוה');
-  assert.ok(pb.voice.hold_phrase.includes('דיוה'));
+  assert.equal(pb.voice.identity, 'ליזי, העוזרת של דיוה');
+  assert.ok(pb.voice.intro.startsWith('היי {name} 🙂 כאן ליזי, העוזרת של דיוה.'));
+  assert.ok(pb.voice.intro.includes('עד 5 דקות'));
+  assert.equal(pb.voice.greeting, 'היי {name}, כאן ליזי 🙂');
+  for (const k of ['hold_phrase', 'escalation_phrase', 'after_hours_phrase']) assert.ok(pb.voice[k].startsWith('העברתי'), k);
+  assert.ok(pb.voice.after_hours_phrase.includes('ביום העבודה הבא'));
+  // "העברתי לדיוה", never "בדקתי / אבדוק עם דיוה"
+  assert.ok(!/בדקתי|אבדוק/.test(JSON.stringify({ voice: pb.voice, do: pb.do, examples: pb.examples, states: FLOW_STATES })));
   assert.ok(pb.do.length >= 5 && pb.dont.length >= 5);
   assert.ok(pb.dont.some((d) => d.includes('מחיר')));
   assert.ok(pb.dont.some((d) => d.includes('מועד')));
@@ -35,8 +41,10 @@ test('default playbook: voice from the persona, do/dont, examples for every stat
 
 test('the default examples break none of the reply guards they teach', async () => {
   const { findUngroundedCommitments } = await import('../lib/client-mode/eval.js');
+  const { clientDateMentions } = await import('../lib/client-mode/guards.js');
   for (const [id, list] of Object.entries(DEFAULT_PLAYBOOK.examples)) {
-    for (const e of list) assert.deepEqual(findUngroundedCommitments(e.assistant), [], `${id}: ${e.assistant}`);
+    // a date the client wrote may be repeated back, nothing else
+    for (const e of list) assert.deepEqual(findUngroundedCommitments(e.assistant, JSON.stringify(clientDateMentions(e.client))), [], `${id}: ${e.assistant}`);
   }
 });
 

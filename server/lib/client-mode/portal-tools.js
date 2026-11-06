@@ -61,7 +61,12 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
   }
 
   let sites = [];
-  const view = (r) => ({ id: r.id, title: r.title, status: agentStatus(r.status), ready_note: r.ready_note ?? null, ready_url: r.ready_url ?? null });
+  // created_at → the expected end (agents/client.js, deadline.js); a returned
+  // request restarts the count from a time the portal does not give.
+  const view = (r) => ({
+    id: r.id, title: r.title, status: agentStatus(r.status), ready_note: r.ready_note ?? null, ready_url: r.ready_url ?? null,
+    created_at: r.created_at ?? null, ...(r.status === 'returned' ? { returned: true } : {}),
+  });
   async function status() {
     const q = new URLSearchParams({ phone, client_ref: clientRef });
     const res = await bot('GET', `/status?${q}`);
@@ -120,7 +125,7 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
         return bot('POST', '/request', { ...body, ...(transcript ? { transcript } : {}) }, part);
       }, (r) => r.id);
       if (!res.ok) return res.error === 'site_required' ? { ...res, sites: sites.map((x) => x.name) } : res;
-      return { ok: true, request_id: res.id, tracking_url: res.track_url, ...(files ? { files } : {}) };
+      return { ok: true, request_id: res.id, tracking_url: res.track_url, created_at: res.created_at ?? null, ...(files ? { files } : {}) };
     },
 
     async add_to_request({ request_id, text } = {}) {
@@ -142,7 +147,14 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
 
     async ask_diva({ reason, summary } = {}) {
       const send = sendTelegram ?? (await import('../approvals.js')).sendTelegramText;
-      const sent = await send(`🙋 מצב לקוחות · ${who} (…${String(phone).slice(-4)})\n${reason ?? ''}: ${summary ?? ''}`);
+      const tail = `(…${String(phone).slice(-4)})`;
+      const about = String(summary ?? '').trim();
+      const text = reason === 'wants_diva'
+        ? `🙋 ${who} ${tail} מחכה שתיצרי איתו/ה קשר${about ? ` · לגבי: ${about}` : ''}`
+        : reason === 'urgent'
+          ? `🚨 דחוף · מצב לקוחות · ${who} ${tail}\n${about}`
+          : `🙋 מצב לקוחות · ${who} ${tail}\n${reason ?? ''}: ${about}`;
+      const sent = await send(text);
       return sent ? { ok: true } : { ok: false, error: 'telegram_failed' };
     },
   };

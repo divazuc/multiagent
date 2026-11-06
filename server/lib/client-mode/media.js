@@ -73,6 +73,26 @@ export async function downloadMetaMediaReal(mediaId, token, { fetchFn = fetch, m
   return { bytes, size: bytes.length, mime: meta.mime_type ?? null };
 }
 
+// Voice notes up to 5 minutes (decisions 06.11 §6). WhatsApp gives no duration,
+// so it is read from the file: an Ogg/Opus voice note's last page holds its
+// length in 48kHz samples. Anything else (m4a): by size, ~64kbps.
+export const MAX_VOICE_SECONDS = 5 * 60;
+const M4A_BYTES_PER_SECOND = 8000;
+
+export function oggSeconds(bytes) {
+  const b = Buffer.from(bytes ?? []);
+  const at = b.lastIndexOf(Buffer.from('OggS'));
+  if (at < 0 || at + 14 > b.length) return null;
+  const samples = Number(b.readBigInt64LE(at + 6)); // -1 = no position on that page
+  return samples > 0 ? samples / 48_000 : null;
+}
+
+export function isLongVoice(bytes, mime) {
+  const secs = mime === 'audio/ogg' ? oggSeconds(bytes) : null;
+  if (secs != null) return secs > MAX_VOICE_SECONDS;
+  return (bytes?.length ?? 0) > MAX_VOICE_SECONDS * M4A_BYTES_PER_SECOND;
+}
+
 // null when transcription is not configured (CF_ACCOUNT_ID / CF_AI_TOKEN):
 // the voice note is still attached, just without a transcript.
 export async function transcribeReal(bytes, { fetchFn = fetch, env = process.env } = {}) {
@@ -128,7 +148,9 @@ export async function prepareMedia(rows, { businessId, saveMedia, download = dow
       m.mime = mime;
       m.name = fileName(m, mime, n);
       cache.set(m.id, { bytes: got.bytes, mime, name: m.name });
-      if (m.type === 'audio') {
+      if (m.type === 'audio' && isLongVoice(got.bytes, mime)) {
+        m.too_long = true; // still attached, not transcribed: Lizi asks for it shorter
+      } else if (m.type === 'audio') {
         try { m.transcript = await transcribe(got.bytes); } catch (e) {
           console.error('[client-media] transcription failed:', e.message);
           m.transcript = null;
@@ -150,6 +172,7 @@ export async function prepareMedia(rows, { businessId, saveMedia, download = dow
 export function mediaLabel(m) {
   const kind = NAME_HE[m.type] ?? 'קובץ';
   const what = m.type === 'document' && m.filename ? `${kind} ${m.filename}` : kind;
+  if (m.type === 'audio' && m.too_long) return `[${what} · ארוכה מ-5 דקות]`;
   if (m.type === 'audio' && m.transcript) return `[${what}: "${m.transcript}"]`;
   const note = {
     too_large: 'גדול מדי לצירוף (עד 16MB), צריך לבקש קישור',

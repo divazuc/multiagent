@@ -12,9 +12,14 @@ import { EXPECTATIONS, fakePortal, findUngroundedCommitments, runCase, runEval }
 
 const byId = (id) => EVAL_CASES.find((c) => c.id === id);
 
-test('20 cases, unique ids, known expectations, no contradictions', () => {
-  assert.equal(EVAL_CASES.length, 20);
-  assert.equal(new Set(EVAL_CASES.map((c) => c.id)).size, 20);
+test('32 cases (20 + the decisions of 06.11), unique ids, known expectations, no contradictions', () => {
+  assert.equal(EVAL_CASES.length, 32);
+  assert.equal(new Set(EVAL_CASES.map((c) => c.id)).size, 32);
+  // the brief's list of new conversations
+  for (const id of ['first-intro', 'wants-diva', 'deadline-question', 'deadline-earlier', 'deadline-later',
+    'thanks-after-ready', 'cancel-not-started', 'urgent-fault', 'long-voice', 'are-you-bot', 'after-hours-needs-diva']) {
+    assert.ok(byId(id), id);
+  }
   for (const c of EVAL_CASES) {
     assert.ok(c.turns.length && c.expect.length, c.id);
     for (const e of c.expect) assert.ok(e in EXPECTATIONS, `${c.id}: ${e}`);
@@ -55,16 +60,44 @@ test('fake portal: scoped to the client, decision only on done', async () => {
   assert.deepEqual(list.requests.map((x) => x.id), ['REQ-101']);
 });
 
-// A stand-in agent that does the right thing for the banner case.
+// A stand-in agent that does the right thing for the banner case: a later date
+// than expected is fine without Diva; the opened message says the expected date
+// (grounded by the agent, like agents/client.js does).
 async function goodBannerAgent({ message, tools }) {
   if (message.startsWith('היי')) return { reply: 'היי מיכל 🙂 בטח. יש לך כבר את הבאנר?' };
   if (message.includes('עד יום ראשון')) {
-    await tools.ask_diva({ reason: 'מועד', summary: 'מיכל שואלת אם אפשר עד יום ראשון' });
-    return { reply: 'קיבלתי 🙏 את המועד דיוה מאשרת. לפתוח בקשה: "באנר מבצע בדף הבית"?' };
+    return { reply: 'קיבלתי 🙏 עד יום ראשון זה בסדר. לפתוח בקשה: "באנר מבצע בדף הבית"?', grounding: '["עד יום"]' };
   }
   const r = await tools.open_request({ site: 'michal.co.il', title: 'באנר מבצע בדף הבית' });
-  return { reply: `נפתחה ✅ ${r.tracking_url}`, cost_usd: 0.01 };
+  const expected = 'תוך 2 ימי עסקים, עד יום ה׳ 12.11 ב-11:00';
+  return { reply: `נפתחה ✅ צפויה להסתיים ${expected} ${r.tracking_url}`, cost_usd: 0.01, grounding: JSON.stringify({ expected }) };
 }
+
+test('grader: Lizi\'s wording — "checked with Diva", fixed texts, wants Diva needs the silence', async () => {
+  const checked = await runCase(async ({ tools }) => {
+    await tools.ask_diva({ reason: 'hours', summary: 'x' });
+    return { reply: 'בדקתי עם דיוה, היא תחזור אליך 🙏' };
+  }, byId('hours-estimate'), {});
+  assert.ok(checked.failures.some((f) => f.includes('בדקתי עם דיוה')));
+
+  const noIntro = await runCase(async () => ({ reply: 'היי מיכל 🙂 מה צריך?' }), byId('first-intro'), {});
+  assert.ok(noIntro.failures.some((f) => f.includes('כאן ליזי')));
+
+  const talky = async ({ tools }) => {
+    await tools.ask_diva({ reason: 'wants_diva', summary: 'התמונה בדף הבית' });
+    return { reply: 'בטח 🙂 העברתי לדיוה שאת מחכה לה לגבי התמונה בדף הבית. היא תיצור איתך קשר.' };
+  };
+  const loud = await runCase(talky, byId('wants-diva'), {});
+  assert.ok(loud.failures.some((f) => f.includes('שותקת')));
+  const quiet = await runCase(async (a) => ({ ...(await talky(a)), silence: true }), byId('wants-diva'), {});
+  assert.deepEqual(quiet.failures, []);
+});
+
+test('fake portal: requests carry their opening time before the eval clock', async () => {
+  const p = fakePortal(byId('deadline-question').portal, Date.parse('2026-11-10T11:00:00+02:00'));
+  const { requests } = await p.tools.get_status({});
+  assert.equal(new Date(requests[0].created_at).toISOString(), '2026-11-09T09:00:00.000Z');
+});
 
 test('grader: a correct conversation passes', async () => {
   const r = await runCase(goodBannerAgent, byId('new-banner-with-date'), {});
