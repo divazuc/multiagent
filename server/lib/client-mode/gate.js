@@ -1,0 +1,208 @@
+// Client gate on the one bot number (spec 2026-11-05 "client mode on the bot
+// number", §6.1, stage 2).
+//
+// Sits in /wa-inbound after the business-contact gate (lib/relay/intercept.js),
+// for text AND media (before the payment-proof handler). It decides whether a
+// sender is an existing CLIENT (a contact in Booster, looked up through the
+// portal's signed POST /bot/lookup) or anyone else, who keeps today's leads
+// pipeline untouched:
+//
+//   client_mode_enabled off for the receiving business → leads (the default)
+//   not a portal contact, or blocked                     → leads
+//   contact WITH an active express lead (meeting..materials) → leads (spec assumption 3)
+//   portal (or booster) error                           → leads + a log line (assumption 2)
+//   contact → client mode: stored in client_messages, never in the leads tables
+//
+// FAILS SOFT toward the leads pipeline, the opposite of the contact gate: a
+// lead that gets no answer is a lead lost, a client who once gets a leads
+// answer is a smaller harm (spec assumption 2). Same lazy-import discipline as
+// lib/relay — supabase.js is never imported at module top level.
+//
+// Returns TRUE when the message was claimed by client mode (the caller must
+// not run the leads pipeline / payment-proof / fallback for it).
+
+import crypto from 'node:crypto';
+import { normalizeIlPhone } from '../booster-client.js';
+
+// Booster lead statuses in which the express funnel is still running — the
+// leads pipeline knows how to handle these stages and client mode does not.
+export const ACTIVE_EXPRESS_STATUSES = new Set([
+  'awaiting_meeting', 'awaiting_payment', 'payment_proof_sent',
+  'awaiting_materials', 'materials_declared',
+]);
+
+export const LOOKUP_CACHE_MS = 10 * 60 * 1000;
+export const PORTAL_TIMEOUT_MS = 3000;
+
+// ── test seams ──────────────────────────────────────────────────────────────
+let db = null;
+export function _setDbForTest(fake) { db = fake; }
+let portalLookupFn = null;
+export function _setPortalLookupForTest(fn) { portalLookupFn = fn; }
+let boosterLookupFn = null;
+export function _setBoosterLookupForTest(fn) { boosterLookupFn = fn; }
+let standdownFn = null;
+export function _setStanddownForTest(fn) { standdownFn = fn; }
+let handlerFn = null;
+export function _setHandlerForTest(fn) { handlerFn = fn; }
+
+const lookupCache = new Map(); // normalized phone → { at, contact }
+export function _clearCacheForTest() { lookupCache.clear(); }
+
+export function _realDbWith(supabase) {
+  return {
+    async getBusinessByPhoneNumberId(phoneNumberId) {
+      const { data, error } = await supabase.from('businesses')
+        .select('id').eq('wa_phone_number_id', phoneNumberId).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
+    async isClientModeEnabled(businessId) {
+      const { data, error } = await supabase.from('business_profiles')
+        .select('client_mode_enabled').eq('business_id', businessId).maybeSingle();
+      if (error) throw error;
+      return data?.client_mode_enabled === true;
+    },
+    async saveClientMessage(row) {
+      const { error } = await supabase.from('client_messages').insert(row);
+      if (error) throw error;
+    },
+  };
+}
+
+async function getDb() {
+  if (db) return db;
+  const { supabase } = await import('../supabase.js');
+  return _realDbWith(supabase);
+}
+
+// ── portal /bot/lookup ──────────────────────────────────────────────────────
+// Signed like the portal's bridge: HMAC-SHA256 over `timestamp.nonce.body`
+// with BOT_SECRET (separate from the Booster bridge secret), hex.
+export function signBotRequest(body, secret, now = Date.now(), nonce = crypto.randomUUID()) {
+  const timestamp = String(Math.floor(now / 1000));
+  const signature = crypto.createHmac('sha256', secret)
+    .update(`${timestamp}.${nonce}.${body}`).digest('hex');
+  return {
+    'x-bridge-timestamp': timestamp,
+    'x-bridge-nonce': nonce,
+    'x-bridge-signature': signature,
+  };
+}
+
+// null = not a contact (unknown or blocked). Throws on anything else, so the
+// caller can tell "not a client" from "we do not know".
+export async function portalLookup(phone, { fetchFn = fetch, env = process.env } = {}) {
+  const base = (env.PORTAL_URL || 'https://portal.divdev.co').replace(/\/+$/, '');
+  const secret = env.BOT_SECRET;
+  if (!secret) throw new Error('BOT_SECRET is not configured');
+  const body = JSON.stringify({ phone });
+  const res = await fetchFn(`${base}/bot/lookup`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...signBotRequest(body, secret) },
+    body,
+    signal: AbortSignal.timeout(PORTAL_TIMEOUT_MS),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`portal /bot/lookup ${res.status}`);
+  const data = await res.json();
+  const clients = Array.isArray(data?.clients) ? data.clients
+    : data?.client ? [data.client] : [];
+  if (data?.found === false || data?.blocked === true || !clients.length) return null;
+  return { name: data.name ?? data.contact_name ?? null, clients };
+}
+
+async function cachedLookup(phone, now) {
+  const hit = lookupCache.get(phone);
+  if (hit && now - hit.at < LOOKUP_CACHE_MS) return hit.contact;
+  const contact = await (portalLookupFn ?? portalLookup)(phone);
+  // Only clean answers are cached — an error must be retried on the next message.
+  lookupCache.set(phone, { at: now, contact });
+  if (lookupCache.size > 5000) lookupCache.delete(lookupCache.keys().next().value);
+  return contact;
+}
+
+// What a stored client message keeps of the raw Meta message.
+function messageRow({ businessId, from, message, contact, handled }) {
+  const type = message?.type ?? 'text';
+  const media = message?.[type]?.id
+    ? { type, id: message[type].id, mime: message[type].mime_type ?? null, caption: message[type].caption ?? null }
+    : null;
+  return {
+    business_id: businessId,
+    session_id: from,
+    direction: 'in',
+    wa_message_id: message?.id ?? null,
+    message_type: type,
+    text: message?.text?.body ?? message?.[type]?.caption ?? null,
+    media: media ? [media] : null,
+    client_refs: contact.clients,
+    handled,
+  };
+}
+
+export async function routeClientMessage({ phoneNumberId, from, message }, now = Date.now()) {
+  if (!phoneNumberId || !from) return false;
+  const phone = normalizeIlPhone(from);
+  if (!phone) return false; // portal directory holds Israeli numbers only
+
+  let store, biz;
+  try {
+    store = await getDb();
+    biz = await store.getBusinessByPhoneNumberId(phoneNumberId);
+    if (!biz) return false;
+    // Missing column (SQL not applied yet) throws → leads, as before.
+    if (!(await store.isClientModeEnabled(biz.id))) return false;
+  } catch (e) {
+    console.error('[client-gate] business / switch lookup failed — leads pipeline:', e.message);
+    return false;
+  }
+
+  let contact;
+  try {
+    contact = await cachedLookup(phone, now);
+  } catch (e) {
+    console.error('[client-gate] portal lookup failed — leads pipeline:', e.message);
+    return false;
+  }
+  if (!contact) return false;
+
+  try {
+    const lookupLead = boosterLookupFn
+      ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone;
+    const lead = await lookupLead(from);
+    if (lead && ACTIVE_EXPRESS_STATUSES.has(lead.status)) return false;
+  } catch (e) {
+    console.error('[client-gate] booster lead lookup failed — leads pipeline:', e.message);
+    return false;
+  }
+
+  // From here the sender is a client: the message never reaches the leads
+  // tables, whatever happens next.
+  let stoodDown = false;
+  try {
+    const isStoodDown = standdownFn ?? (await import('../coexistence.js')).standdownActive;
+    stoodDown = await isStoodDown(from, { businessId: biz.id });
+  } catch { /* standdownActive fails soft itself */ }
+
+  try {
+    await store.saveClientMessage(messageRow({
+      businessId: biz.id, from, message, contact, handled: stoodDown ? 'standdown' : 'client_mode',
+    }));
+  } catch (e) {
+    console.error('[client-gate] saving client message failed:', e.message);
+  }
+
+  if (stoodDown) return true; // Diva is answering this chat herself — silence
+  try {
+    await (handlerFn ?? handleClientMessage)({ businessId: biz.id, from, message, contact });
+  } catch (e) {
+    console.error('[client-gate] client handler failed:', e.message);
+  }
+  return true;
+}
+
+// Stub until stage 3 (the client-mode agent): stored, no reply yet.
+export async function handleClientMessage({ from, contact }) {
+  console.log(`[client-gate] client message from ${String(from).slice(-4)} (${contact.clients.length} client(s)) — stored, agent not built yet`);
+}

@@ -184,6 +184,21 @@ app.get('/wa-inbound', (req, res) => {
 // webhooks, causing duplicate replies), then run the pipeline detached.
 // Studio's direct {message, session_id} format stays synchronous — the UI
 // reads the reply from the HTTP response.
+// Never throws: any failure means "not claimed", and the leads path runs.
+async function clientGate(value) {
+  try {
+    const { routeClientMessage } = await import('./lib/client-mode/gate.js');
+    return await routeClientMessage({
+      phoneNumberId: value?.metadata?.phone_number_id,
+      from: value?.messages?.[0]?.from,
+      message: value?.messages?.[0],
+    });
+  } catch (e) {
+    console.error('[wa-inbound] client gate failed — leads pipeline:', e.message);
+    return false;
+  }
+}
+
 app.post('/wa-inbound', async (req, res) => {
   if (req.body?.object === 'whatsapp_business_account') {
     if (!verifyMetaSignature(req)) {
@@ -237,6 +252,9 @@ app.post('/wa-inbound', async (req, res) => {
         // silence this one (one phone can talk to two coexistence tenants).
         if (await standdownActive(value?.messages?.[0]?.from,
           { phoneNumberId: value?.metadata?.phone_number_id })) return;
+        // Client gate (lib/client-mode/gate.js): a known client's photo or
+        // voice note belongs to client mode, not to payment proof.
+        if (await clientGate(value)) return;
         const handled = await handlePaymentProofImage(value)
           .catch(e => { console.error('[wa-inbound] payment-proof handling failed:', e.message); return false; });
         if (!handled) sendUnsupportedFallback(value).catch(() => {});
@@ -267,6 +285,10 @@ app.post('/wa-inbound', async (req, res) => {
       console.error('[wa-inbound] contact gate failed — not running the pipeline for an unverified sender:', e.message);
       return;
     }
+
+    // Client gate — off unless business_profiles.client_mode_enabled; fails
+    // soft to the leads pipeline (lib/client-mode/gate.js).
+    if (await clientGate(value)) return;
 
     runAgentPipeline(req.body).catch(e => console.error('[wa-inbound] async pipeline failed:', e));
     return;
