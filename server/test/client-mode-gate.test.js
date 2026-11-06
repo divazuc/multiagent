@@ -190,6 +190,7 @@ test('portalLookup: 404 / empty → null; 5xx and missing secret → throw', asy
   const env = { BOT_SECRET: 'x' };
   const reply = (status, body = {}) => async () => ({ ok: status < 300, status, json: async () => body });
   assert.equal(await portalLookup('0528250088', { fetchFn: reply(404), env }), null);
+  assert.equal(await portalLookup('0528250088', { fetchFn: reply(403), env }), null);
   assert.equal(await portalLookup('0528250088', { fetchFn: reply(200, { found: false }), env }), null);
   assert.equal(await portalLookup('0528250088', { fetchFn: reply(200, { clients: [] }), env }), null);
   await assert.rejects(portalLookup('0528250088', { fetchFn: reply(500), env }));

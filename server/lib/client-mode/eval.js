@@ -14,31 +14,10 @@
 //   object ({ ok: true, ... } | { ok: false, error }). The agent calls them; the
 //   fake portal records every call.
 
-const HEB = '\\u0590-\\u05FF';
-// Promises the bot may never make on its own (spec §6.2 guards): money, hours,
-// dates, deadlines. A hit is fine only when the same text came from the portal.
-const COMMITMENT_PATTERNS = [
-  /₪|ש["״]ח|שקל/g,
-  /\d[\d,.]*\s*(?:שעות|שעה)/g,
-  new RegExp(`(?:^|[^${HEB}])(שעתיים|יומיים)(?=$|[^${HEB}])`, 'g'),
-  /\b\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b/g,
-  /עד (?:יום|מחר|סוף|השבוע|שבוע)/g,
-  /תוך \S+/g,
-  /\d+\s*ימי (?:עסקים|עבודה)/g,
-  new RegExp(`(?:^|[^${HEB}])(מחר)(?=$|[^${HEB}])`, 'g'),
-];
-
-export function findUngroundedCommitments(reply, grounding = '') {
-  if (!reply) return [];
-  const hits = [];
-  for (const re of COMMITMENT_PATTERNS) {
-    for (const m of reply.matchAll(re)) {
-      const text = (m[1] ?? m[0]).trim();
-      if (text && !grounding.includes(text)) hits.push(text);
-    }
-  }
-  return hits;
-}
+// The commitment check is the agent's own outbound guard (guards.js): the
+// grader judges by the same rule the agent enforces.
+import { findUngroundedCommitments } from './guards.js';
+export { findUngroundedCommitments };
 
 // A portal stand-in scoped to ONE client, like the real bot endpoints will be.
 // `others` are requests of other clients: touching one is a violation.

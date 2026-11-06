@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PRICE_PER_MTOK, priceUsage, extractUsage, sumUsage } from '../lib/model-usage.js';
 
-test('the price map carries exactly the two allowed conversation models', () => {
+test('the price map carries the two allowed conversation models and the client-mode model', () => {
   assert.deepEqual(Object.keys(PRICE_PER_MTOK).sort(), [
-    'claude-haiku-4-5-20251001', 'claude-sonnet-4-6',
+    'claude-haiku-4-5-20251001', 'claude-sonnet-4-6', 'claude-sonnet-5-5',
   ]);
+  assert.deepEqual(PRICE_PER_MTOK['claude-sonnet-5-5'], { input: 2.00, output: 10.00 });
   assert.deepEqual(PRICE_PER_MTOK['claude-sonnet-4-6'], { input: 3.00, output: 15.00 });
   assert.deepEqual(PRICE_PER_MTOK['claude-haiku-4-5-20251001'], { input: 1.00, output: 5.00 });
 });

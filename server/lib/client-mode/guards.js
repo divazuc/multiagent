@@ -1,0 +1,64 @@
+// Code guards of client mode (spec 2026-11-05 §6.2 "שומרים בקוד") — the rules
+// that hold whatever the model says. Pure functions, no I/O: agents/client.js
+// applies them around every tool call and every reply, and the eval grader
+// (eval.js) uses the same commitment check, so both judge by one rule.
+
+const HEB = '\\u0590-\\u05FF';
+
+// Promises the bot may never make on its own: money, hours, dates, deadlines.
+// A hit is fine only when the same text came from the portal.
+const COMMITMENT_PATTERNS = [
+  /₪|ש["״]ח|שקל/g,
+  /\d[\d,.]*\s*(?:שעות|שעה)/g,
+  new RegExp(`(?:^|[^${HEB}])(שעתיים|יומיים)(?=$|[^${HEB}])`, 'g'),
+  /\b\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b/g,
+  /עד (?:יום|מחר|סוף|השבוע|שבוע)/g,
+  /תוך \S+/g,
+  /\d+\s*ימי (?:עסקים|עבודה)/g,
+  new RegExp(`(?:^|[^${HEB}])(מחר)(?=$|[^${HEB}])`, 'g'),
+];
+
+export function findUngroundedCommitments(reply, grounding = '') {
+  if (!reply) return [];
+  const hits = [];
+  for (const re of COMMITMENT_PATTERNS) {
+    for (const m of reply.matchAll(re)) {
+      const text = (m[1] ?? m[0]).trim();
+      if (text && !grounding.includes(text)) hits.push(text);
+    }
+  }
+  return hits;
+}
+
+// "Open only after explicit confirmation": the bot's previous message asked
+// whether to open a request, and the client's answer is a plain yes.
+const ASKED_TO_OPEN = /לפתוח|לפתיחה|שאפתח|אפתח/;
+const YES = /(?:^|[^֐-׿])(כן|יאללה|סבבה|בטח|נכון|מאשר|מאשרת|אוקיי|אוקי|תפתחי|תפתח|פתחי|בדיוק|מעולה)(?=$|[^֐-׿])|👍|✅|^ok\b/i;
+const NOT_YET = /(?:^|[^֐-׿])(לא|רגע|אל|עוד לא|אחשוב|תחכי|חכי|בעצם)(?=$|[^֐-׿])/;
+
+export function lastAssistantText(history = []) {
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i]?.role === 'assistant') return String(history[i].content ?? '');
+  }
+  return '';
+}
+
+export function confirmsOpening(message, history) {
+  const text = String(message ?? '').trim();
+  if (!text || !ASKED_TO_OPEN.test(lastAssistantText(history))) return false;
+  return YES.test(text) && !NOT_YET.test(text);
+}
+
+// How many clarifying questions in a row the bot has asked (spec: max 3).
+export function questionsInARow(history = []) {
+  let n = 0;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const h = history[i];
+    if (h?.role !== 'assistant') continue;
+    if (/\?\s*\S{0,3}\s*$/.test(String(h.content ?? '').trim())) n++;
+    else break;
+  }
+  return n;
+}
+
+export const MAX_CLARIFY = 3;

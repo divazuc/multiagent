@@ -13,6 +13,8 @@
 export const PRICE_PER_MTOK = Object.freeze({
   'claude-sonnet-4-6': Object.freeze({ input: 3.00, output: 15.00 }),
   'claude-haiku-4-5-20251001': Object.freeze({ input: 1.00, output: 5.00 }),
+  // Client mode (agents/client.js) — not a conversation-model option.
+  'claude-sonnet-5-5': Object.freeze({ input: 2.00, output: 10.00 }),
 });
 
 // Cache economics (Anthropic docs): a write at the default 5-minute ephemeral

@@ -1,0 +1,164 @@
+// Client-mode turn (spec 2026-11-05 §6.2, stage 3): what happens to a client's
+// message after the gate (gate.js) stored it in client_messages.
+//
+//   ~30s quiet window (spec assumption 6): every new message of the chat resets
+//   the timer, so a burst (text, photo, another line) gets ONE answer. Messages
+//   of the last 10 minutes since the bot last answered are one turn.
+//   Then: the agent (agents/client.js) with the portal tools of this client,
+//   one WhatsApp reply, stored as an 'out' row with the request it was about
+//   (so a later quote of that reply attaches to the right request).
+//
+// Never throws to the caller. Timers live in memory: a restart inside the 30s
+// drops that pending answer (the messages stay stored; Diva sees them).
+// Not yet: shadow-week drafts (stage 5) and attaching media files (stage 4).
+import { normalizeIlPhone } from '../booster-client.js';
+
+export const QUIET_MS = 30_000;
+export const BURST_WINDOW_MS = 10 * 60 * 1000;
+export const HISTORY_ROWS = 30;
+
+const pending = new Map(); // `${businessId}:${from}` → { timer, running, again, contact, quotedWaId }
+
+// ── seams ────────────────────────────────────────────────────────────────────
+let db = null;
+export function _setDbForTest(fake) { db = fake; }
+let deps = {};
+export function _setDepsForTest(d) { deps = d ?? {}; }
+export function _pendingForTest() { return pending; }
+
+export function _realDbWith(supabase) {
+  return {
+    async recentRows(businessId, sessionId) {
+      const { data, error } = await supabase.from('client_messages').select('*')
+        .eq('business_id', businessId).eq('session_id', sessionId)
+        .order('created_at', { ascending: false }).limit(HISTORY_ROWS);
+      if (error) throw error;
+      return (data ?? []).reverse();
+    },
+    async requestOfSent(businessId, waMessageId) {
+      const { data, error } = await supabase.from('client_messages').select('request_id')
+        .eq('business_id', businessId).eq('wa_message_id', waMessageId).eq('direction', 'out').maybeSingle();
+      if (error) return null; // request_id column not migrated yet
+      return data?.request_id ?? null;
+    },
+    async saveOut(row) {
+      let { error } = await supabase.from('client_messages').insert(row);
+      if (error && row.request_id !== undefined) {
+        const { request_id: _drop, ...rest } = row; // column not migrated yet
+        ({ error } = await supabase.from('client_messages').insert(rest));
+      }
+      if (error) throw error;
+    },
+  };
+}
+
+async function getDb() {
+  if (db) return db;
+  const { supabase } = await import('../supabase.js');
+  return _realDbWith(supabase);
+}
+
+// ── the quiet window ─────────────────────────────────────────────────────────
+
+// Called by the gate for every stored client message (not stood down).
+export function scheduleClientReply({ businessId, from, message, contact }, quietMs = deps.quietMs ?? QUIET_MS) {
+  const key = `${businessId}:${from}`;
+  const p = pending.get(key) ?? { timer: null, running: false, again: false };
+  p.contact = contact;
+  if (message?.context?.id) p.quotedWaId = message.context.id;
+  clearTimeout(p.timer);
+  pending.set(key, p);
+  if (p.running) { p.again = true; return; }
+  p.timer = setTimeout(() => fire(key, businessId, from), quietMs);
+  p.timer.unref?.();
+}
+
+async function fire(key, businessId, from) {
+  const p = pending.get(key);
+  if (!p) return;
+  p.running = true;
+  p.again = false;
+  const { contact, quotedWaId } = p;
+  p.quotedWaId = null;
+  try {
+    await answerTurn({ businessId, from, contact, quotedWaId });
+  } catch (e) {
+    console.error('[client-mode] turn failed:', e.message);
+  }
+  p.running = false;
+  if (p.again) scheduleClientReply({ businessId, from, contact: p.contact });
+  else pending.delete(key);
+}
+
+// ── one turn ─────────────────────────────────────────────────────────────────
+
+const rowText = (r) => {
+  if (r.direction === 'out') return r.sent_text ?? r.text ?? '';
+  const media = (r.media ?? []).map((m) => `[${m.type}${m.caption ? `: ${m.caption}` : ''}]`).join(' ');
+  return [media, r.text && r.text !== r.media?.[0]?.caption ? r.text : ''].filter(Boolean).join(' ');
+};
+
+// The rows of this turn: the client's messages after the bot's last answer,
+// inside the burst window. Everything before them is history.
+export function splitTurn(rows, now = Date.now()) {
+  let lastOut = -1;
+  rows.forEach((r, i) => { if (r.direction === 'out') lastOut = i; });
+  const after = rows.slice(lastOut + 1).filter((r) => r.direction === 'in' && r.handled === 'client_mode');
+  const burst = after.filter((r) => now - new Date(r.created_at).getTime() <= BURST_WINDOW_MS);
+  const history = rows.slice(0, lastOut + 1).map((r) => ({ role: r.direction === 'out' ? 'assistant' : 'user', content: rowText(r) }));
+  return { burst, history };
+}
+
+export async function answerTurn({ businessId, from, contact, quotedWaId = null }, now = Date.now()) {
+  const store = await getDb();
+  const rows = await store.recentRows(businessId, from);
+  const { burst, history } = splitTurn(rows, now);
+  if (!burst.length) return null;
+
+  const isStoodDown = deps.standdown ?? (await import('../coexistence.js')).standdownActive;
+  if (await isStoodDown(from, { businessId })) return null; // Diva took over meanwhile
+
+  const send = deps.send ?? (await import('../wa-send.js')).sendWhatsAppMessage;
+  const sendTelegram = deps.sendTelegram ?? (await import('../approvals.js')).sendTelegramText;
+  const clients = contact?.clients ?? [];
+  const who = clients[0]?.contact_name ?? contact?.name ?? 'לקוח';
+  const message = burst.map(rowText).filter(Boolean).join('\n');
+
+  let reply;
+  let requestId = null;
+  if (clients.length !== 1) {
+    // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).
+    await sendTelegram(`🙋 מצב לקוחות · ${who} (…${String(from).slice(-4)}) רשום אצל ${clients.length} לקוחות: ${clients.map((c) => c.client_name).join(', ')}\n"${message}"`).catch(() => {});
+    const { normalizePlaybook } = await import('./playbook.js');
+    reply = normalizePlaybook(null).voice.hold_phrase;
+  } else {
+    const c = clients[0];
+    const [{ loadPlaybook }, { runClientAgent }, { makePortalTools }] = await Promise.all([
+      import('./playbook.js'), deps.agent ? { runClientAgent: deps.agent } : import('../../agents/client.js'), import('./portal-tools.js'),
+    ]);
+    const quoted = quotedWaId ? await store.requestOfSent(businessId, quotedWaId) : null;
+    const tools = deps.tools ?? makePortalTools({
+      phone: normalizeIlPhone(from), clientRef: c.client_ref, who: `${who} (${c.client_name ?? c.client_ref})`, sendTelegram,
+    });
+    const res = await runClientAgent({
+      message, quoted_request_id: quoted,
+      media: burst.flatMap((r) => r.media ?? []),
+      history, client: { name: who, client_ref: c.client_ref },
+      playbook: deps.playbook ?? await loadPlaybook(businessId), tools,
+    });
+    reply = res?.reply;
+    requestId = res?.request_id ?? null;
+  }
+  if (!reply) return null;
+
+  // Diva may have answered from the app while the agent was thinking.
+  if (await isStoodDown(from, { businessId })) return null;
+  const sent = await send({ to: from, text: reply, businessId });
+  await store.saveOut({
+    business_id: businessId, session_id: from, direction: 'out',
+    wa_message_id: sent?.messages?.[0]?.id ?? null, message_type: 'text',
+    text: reply, draft: reply, sent_text: reply, client_refs: clients,
+    handled: 'client_mode', request_id: requestId,
+  }).catch((e) => console.error('[client-mode] saving the reply failed:', e.message));
+  return reply;
+}

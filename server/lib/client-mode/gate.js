@@ -103,7 +103,8 @@ export async function portalLookup(phone, { fetchFn = fetch, env = process.env }
     body,
     signal: AbortSignal.timeout(PORTAL_TIMEOUT_MS),
   });
-  if (res.status === 404) return null;
+  // The portal answers an unknown (or blocked) phone with 403 not_allowed.
+  if (res.status === 404 || res.status === 403) return null;
   if (!res.ok) throw new Error(`portal /bot/lookup ${res.status}`);
   const data = await res.json();
   const clients = Array.isArray(data?.clients) ? data.clients
@@ -202,7 +203,8 @@ export async function routeClientMessage({ phoneNumberId, from, message }, now =
   return true;
 }
 
-// Stub until stage 3 (the client-mode agent): stored, no reply yet.
-export async function handleClientMessage({ from, contact }) {
-  console.log(`[client-gate] client message from ${String(from).slice(-4)} (${contact.clients.length} client(s)) — stored, agent not built yet`);
+// Stage 3: the client agent answers after a ~30s quiet window (handler.js).
+export async function handleClientMessage(args) {
+  const { scheduleClientReply } = await import('./handler.js');
+  scheduleClientReply(args);
 }
