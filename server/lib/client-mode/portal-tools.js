@@ -1,5 +1,5 @@
 // The client agent's tools against the real portal (spec 2026-11-05 §6.2, stage 3):
-// get_status, open_request, add_to_request, client_decision → the portal's signed
+// get_status, open_request, add_to_request, client_decision, cancel_request → the portal's signed
 // /bot/* endpoints (portal_divdev src/bot.ts), ask_diva → Telegram.
 //
 // Every call carries the phone that wrote and the ONE client it acts for; the
@@ -143,6 +143,13 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
         phone, client_ref: clientRef, decision, ...(decision === 'return' ? { note: String(note ?? '') } : {}),
       });
       return res.ok ? { ok: true, status: agentStatus(res.status) } : res;
+    },
+
+    // Decisions 06.11 §6: the portal cancels only a request still "new"; any
+    // other status comes back not_cancellable and changes nothing.
+    async cancel_request({ request_id } = {}) {
+      const res = await bot('POST', `/request/${encodeURIComponent(request_id)}/cancel`, { phone, client_ref: clientRef });
+      return res.ok ? { ok: true, status: agentStatus(res.status ?? 'cancelled') } : res;
     },
 
     async ask_diva({ reason, summary } = {}) {

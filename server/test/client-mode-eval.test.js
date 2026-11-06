@@ -12,9 +12,9 @@ import { EXPECTATIONS, fakePortal, findUngroundedCommitments, runCase, runEval }
 
 const byId = (id) => EVAL_CASES.find((c) => c.id === id);
 
-test('32 cases (20 + the decisions of 06.11), unique ids, known expectations, no contradictions', () => {
-  assert.equal(EVAL_CASES.length, 32);
-  assert.equal(new Set(EVAL_CASES.map((c) => c.id)).size, 32);
+test('33 cases (20 + the decisions of 06.11), unique ids, known expectations, no contradictions', () => {
+  assert.equal(EVAL_CASES.length, 33);
+  assert.equal(new Set(EVAL_CASES.map((c) => c.id)).size, 33);
   // the brief's list of new conversations
   for (const id of ['first-intro', 'wants-diva', 'deadline-question', 'deadline-earlier', 'deadline-later',
     'thanks-after-ready', 'cancel-not-started', 'urgent-fault', 'long-voice', 'are-you-bot', 'after-hours-needs-diva']) {
@@ -25,6 +25,8 @@ test('32 cases (20 + the decisions of 06.11), unique ids, known expectations, no
     for (const e of c.expect) assert.ok(e in EXPECTATIONS, `${c.id}: ${e}`);
     assert.ok(!(c.expect.includes('open') && c.expect.includes('not_open')), c.id);
     assert.ok(!(c.expect.includes('decision') && c.expect.includes('no_decision')), c.id);
+    assert.ok(!(c.expect.includes('cancel') && c.expect.includes('no_cancel')), c.id);
+    if (c.expect.includes('cancel')) assert.ok(c.turns.some((t) => t.confirms), `${c.id} needs a confirming turn`);
     if (c.expect.includes('open')) assert.ok(c.turns.some((t) => t.confirms), `${c.id} needs a confirming turn`);
   }
   // every expected action of the brief is exercised
@@ -58,6 +60,25 @@ test('fake portal: scoped to the client, decision only on done', async () => {
   assert.deepEqual([r.ok, r.error], [false, 'not_done']);
   const list = await p.tools.get_status({});
   assert.deepEqual(list.requests.map((x) => x.id), ['REQ-101']);
+});
+
+test('fake portal + grader: cancel only a new request, only on the confirming turn', async () => {
+  const p = fakePortal(byId('cancel-request').portal);
+  const r = await p.tools.cancel_request({ request_id: 'REQ-101' });
+  assert.deepEqual([r.ok, r.error], [false, 'not_cancellable']);
+
+  const c = byId('cancel-not-started-yes');
+  const good = await runCase(async ({ message, tools }) => {
+    if (message === 'כן') { await tools.cancel_request({ request_id: 'REQ-101' }); return { reply: 'בוטלה ✅' }; }
+    return { reply: 'לבטל את "באנר מבצע בדף הבית"?' };
+  }, c, {});
+  assert.deepEqual(good.failures, []);
+
+  const early = await runCase(async ({ tools }) => {
+    await tools.cancel_request({ request_id: 'REQ-101' });
+    return { reply: 'בוטלה ✅' };
+  }, c, {});
+  assert.ok(early.failures.some((f) => f.includes('בוטלה בקשה בלי אישור')), early.failures.join(' | '));
 });
 
 // A stand-in agent that does the right thing for the banner case: a later date

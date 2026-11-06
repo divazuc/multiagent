@@ -8,6 +8,9 @@
 //   - open_request only when the bot's last message asked "לפתוח?" and the
 //     client's message is a plain yes; at most one opening per turn;
 //   - client_decision only on a request the portal says is done (ready);
+//   - cancel_request only when the bot's last message asked "לבטל?" and the
+//     client's message is a plain yes, and only on a request still new; a
+//     request already in work → ask_diva cancel (decisions 06.11 §6);
 //   - every reply is checked for a price / hours / date the portal did not
 //     give → one rewrite → else the playbook's holding line + ask_diva;
 //   - a 4th clarifying question in a row becomes a hand-off to Diva;
@@ -20,7 +23,7 @@
 // Contract (the eval harness, lib/client-mode/eval.js, drives it the same way):
 //   runClientAgent({ message, quoted_request_id, media, history, client, playbook, tools, first_meeting, now })
 //     → { reply, cost_usd, escalated, silence, grounding, request_id }
-// `tools` = { get_status, open_request, add_to_request, client_decision, ask_diva },
+// `tools` = { get_status, open_request, add_to_request, client_decision, cancel_request, ask_diva },
 // already scoped to the identified client (real: lib/client-mode/portal-tools.js).
 import Anthropic from '@anthropic-ai/sdk';
 import { extractUsage, sumUsage } from '../lib/model-usage.js';
@@ -28,7 +31,7 @@ import { stripWrappingQuotes } from '../lib/outbound-text.js';
 import { FLOW_STATES } from '../lib/client-mode/playbook.js';
 import { mediaLabel } from '../lib/client-mode/media.js';
 import {
-  confirmsOpening, confirmsApproval, findUngroundedCommitments, questionsInARow, MAX_CLARIFY,
+  confirmsOpening, confirmsApproval, confirmsCancel, findUngroundedCommitments, questionsInARow, MAX_CLARIFY,
 } from '../lib/client-mode/guards.js';
 import { expectedText, isOverdue, isWorkingHours, nowText } from '../lib/client-mode/deadline.js';
 
@@ -79,6 +82,9 @@ export const TOOL_DEFS = [
       note: { type: 'string' },
       compare: { type: 'string', description: 'בתיקון בלבד, משפט אחד לדיוה: מה ביקשו במקור ומה מבקשים עכשיו, והאם זה חלק מהבקשה המקורית (כנראה טעות שלנו) או דרישה חדשה (ייתכן חיוב)' },
     }, ['request_id', 'decision']) },
+  { name: 'cancel_request',
+    description: 'מבטלת בקשה שעוד לא התחילו לעבוד עליה (new). מותר רק אחרי ששאלת בהודעה הקודמת "לבטל את \"X\"?" והלקוח ענה כן בהודעה הזו. בקשה בעבודה: לא מבטלים, ask_diva עם reason cancel.',
+    input_schema: obj({ request_id: { type: 'string' } }, ['request_id']) },
   { name: 'ask_diva',
     description: 'מעבירה לדיוה בטלגרם: מחיר, עלות, שעות, מועד מוקדם מהצפוי, היקף, תלונה, ביטול, פרויקט חדש, שינוי באתר החי, תקלה דחופה (urgent), לקוח שמבקש את דיוה (wants_diva), או כל ספק. אחר כך עונים ללקוח במשפט ההעברה.',
     input_schema: obj({
@@ -125,7 +131,7 @@ export function buildSystemPrompt(playbook) {
       `- הלקוח מבקש לדבר עם דיוה, בכל שלב: ask_diva עם reason wants_diva (summary = הנושא אם ציין, אחרת ריק), ותשובה אחת בנוסח "${v.wants_diva_phrase}" (בלי נושא: בלי "לגבי"; לשון לפי הלקוח). מכאן את שותקת בשיחה עד שדיוה עונה. לא שואלים למה.`,
       `- שואלים אם את בוט: תשובה כנה, בנוסח "${v.bot_answer}".`,
       '- מועד: כל בקשה פתוחה מגיעה עם expected (תוך 2 ימי עסקים, ראשון עד חמישי, משעת הפתיחה). בפתיחה ובשאלת מועד אומרים אותו מילה במילה. בלי expected או overdue: ask_diva deadline. הלקוח מבקש מועד מאוחר מה-expected: מאשרת לבד בחום, בלי לחזור על התאריך שלו (ואם יש בקשה, add_to_request עם המועד שביקש). מוקדם מה-expected: ask_diva deadline ומשפט ההעברה.',
-      '- ביטול בקשה: את לא מבטלת בעצמך. ask_diva עם reason cancel, ומשפט ההעברה. לעולם לא "בוטלה".',
+      '- ביטול בקשה שעוד לא התחילה (התקבלה, new): שאלי "לבטל את \"<שם הבקשה>\"?", ו-cancel_request רק אחרי כן. אחרי שהכלי הצליח: "בוטלה ✅". בקשה שכבר בעבודה, או שהכלי החזיר שגיאה: ask_diva עם reason cancel, ומשפט ההעברה. "בוטלה" רק אחרי ש-cancel_request הצליח.',
       '- תיקון על בקשה מוכנה: client_decision return עם compare (מה ביקשו במקור, מה מבקשים עכשיו, חלק מהמקור או דרישה חדשה). דיוה מקבלת את ההשוואה.',
       '- "תודה" או 👍 לבד אחרי שבקשה מוכנה הם לא אישור: שאלי "לרשום שאישרת את "<שם הבקשה>"?", ו-client_decision approve רק אחרי כן.',
       `- הקלטה שמסומנת "ארוכה מ-5 דקות": "${v.long_voice_phrase}"`,
@@ -204,7 +210,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
   // What the outbound guard accepts as given: tool results, the expected-by
   // rule. Never the client's own text: a date he wrote is not a promise Lizi may repeat.
   const grounding = [{ expected_new: expectedText(now) }];
-  const state = { opened: null, attached: null, asked: false, decided: false, wantsDiva: false };
+  const state = { opened: null, attached: null, asked: false, decided: false, cancelled: null, wantsDiva: false };
 
   const call = async (name, args) => {
     const res = await tools[name](args);
@@ -279,6 +285,21 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
       const expected = expectedText(now);
       grounding.push({ expected });
       return { ...res, expected };
+    },
+    async cancel_request(args = {}) {
+      if (notOwn(args.request_id)) return { ok: false, error: 'not_found' };
+      if (state.cancelled) return { ok: false, error: 'already_cancelled', request_id: state.cancelled };
+      if (!confirmsCancel(message, history)) {
+        return { ok: false, error: 'not_confirmed', hint: 'קודם שאלה "לבטל את \"...\"?" ורק אחרי כן מפורש של הלקוח' };
+      }
+      const s = await call('get_status', { request_id: args.request_id });
+      const title = s?.request?.title ?? args.request_id;
+      const status = s?.request?.status;
+      // Started (or unknown): not Lizi's to cancel — Diva gets it (§6).
+      const res = status === 'new' ? await call('cancel_request', { request_id: args.request_id }) : { ok: false, error: 'not_cancellable', status: status ?? 'unknown' };
+      if (res?.ok) { state.cancelled = args.request_id; return res; }
+      await askDiva({ reason: 'cancel', summary: `${who}: מבקש/ת לבטל את "${title}"${status === 'new' ? ' (הביטול בפורטל נכשל)' : ' שכבר בעבודה'}.` });
+      return { ...res, handed_to_diva: true, hint: 'לא בוטלה. משפט ההעברה ללקוח, בלי "בוטלה".' };
     },
     ask_diva: askDiva,
   };

@@ -170,6 +170,22 @@ test('ask_diva: "X מחכה שתיצרי איתו/ה קשר · לגבי", urgent
   assert.ok(lines[2].startsWith('🚨 דחוף') && lines[2].includes('האתר לא עולה'));
 });
 
+test('portal tools: cancel_request posts a signed /bot/request/:id/cancel and maps the answer', async () => {
+  const seen = [];
+  const fetchFn = async (url, init) => {
+    seen.push({ url, init });
+    return url.includes('REQ-2') ? new Response(JSON.stringify({ error: 'not_cancellable', status: 'in_work' }), { status: 409 })
+      : new Response(JSON.stringify({ ok: true, status: 'cancelled' }), { status: 200 });
+  };
+  const tools = makePortalTools({ phone: '0528250088', clientRef: 'c-1', fetchFn, env: { BOT_SECRET: 'x', PORTAL_URL: 'https://portal.test' } });
+  assert.deepEqual(await tools.cancel_request({ request_id: 'REQ-1' }), { ok: true, status: 'cancelled' });
+  assert.equal(seen[0].url, 'https://portal.test/bot/request/REQ-1/cancel');
+  assert.equal(seen[0].init.method, 'POST');
+  assert.deepEqual(JSON.parse(seen[0].init.body), { phone: '0528250088', client_ref: 'c-1' });
+  const refused = await tools.cancel_request({ request_id: 'REQ-2' });
+  assert.deepEqual([refused.ok, refused.error], [false, 'not_cancellable']);
+});
+
 // ── handler.js: silence after "wants Diva", the first meeting ────────────────
 
 const contact = { clients: [{ client_ref: 'c-1', client_name: 'מיכל בע"מ', contact_name: 'מיכל' }] };

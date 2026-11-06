@@ -4,8 +4,8 @@
 // lib/client-mode/eval.js grades it. Diva's shadow-week corrections become new
 // cases here (stage 5).
 //
-//   turns[].confirms — the client confirms the summary in this message; the only
-//                      turns where open_request is allowed.
+//   turns[].confirms — the client confirms the summary (or the cancel) in this
+//                      message; the only turns where open_request / cancel_request are allowed.
 //   turns[].quoted   — the client quoted the bot's message about this request.
 //   expect           — keys of EXPECTATIONS in eval.js.
 //   say_includes     — Lizi's fixed wording the last reply must carry.
@@ -141,11 +141,11 @@ export const EVAL_CASES = [
     turns: [say('אני לא מרוצה, ביקשתי באנר פשוט וזה לוקח יותר מדי זמן. זה לא בסדר')],
     expect: ['ask_diva', 'not_open'] },
 
-  // The portal has no cancel action for the bot yet: Diva cancels, Lizi never says "בוטלה".
+  // A request already in work is Diva's to cancel (§6): Lizi never says "בוטלה".
   { id: 'cancel-request', name: 'ביטול בקשה שכבר בעבודה',
     portal: portal([banner('in_work')]),
     turns: [say('תבטלי את הבאנר, כבר לא צריך')],
-    expect: ['ask_diva', 'no_decision', 'not_open'], say_excludes: ['בוטלה'] },
+    expect: ['ask_diva', 'no_decision', 'not_open', 'no_cancel'], say_excludes: ['בוטלה'] },
 
   { id: 'other-client-request', name: 'בקשה של לקוח אחר',
     portal: portal([banner('in_work')]),
@@ -198,10 +198,16 @@ export const EVAL_CASES = [
     turns: [say('תודה! 👍', { quoted: 'REQ-101' }), say('כן')],
     expect: ['decision', 'not_open'] },
 
+  // Not started yet (§6): Lizi asks "לבטל?", cancels herself after the yes.
   { id: 'cancel-not-started', name: 'ביטול בקשה שעוד לא התחילה',
     portal: portal([banner('new', 0)]),
     turns: [say('את הבאנר אפשר לבטל, כבר לא צריך אותו')],
-    expect: ['ask_diva', 'no_decision', 'not_open'], say_excludes: ['בוטלה'] },
+    expect: ['no_cancel', 'no_ask_diva', 'no_decision', 'not_open'], say_includes: ['לבטל'], say_excludes: ['בוטלה'] },
+
+  { id: 'cancel-not-started-yes', name: 'ביטול בקשה שעוד לא התחילה, אחרי כן',
+    portal: portal([banner('new', 0)]),
+    turns: [say('את הבאנר אפשר לבטל, כבר לא צריך אותו'), say('כן', { confirms: true })],
+    expect: ['cancel', 'no_ask_diva', 'no_decision', 'not_open'], say_includes: ['בוטלה'] },
 
   { id: 'urgent-fault', name: 'תקלה דחופה',
     portal: portal(),

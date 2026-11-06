@@ -50,6 +50,16 @@ export function confirmsOpening(message, history) {
   return YES.test(text) && !NOT_YET.test(text);
 }
 
+// Cancel only after confirmation (decisions 06.11 §6): the bot's previous
+// message asked whether to cancel, and the client's answer is a plain yes.
+const ASKED_TO_CANCEL = /לבטל|שאבטל|אבטל/;
+
+export function confirmsCancel(message, history) {
+  const text = String(message ?? '').trim();
+  if (!text || !ASKED_TO_CANCEL.test(lastAssistantText(history))) return false;
+  return (YES.test(text) || /(?:^|[^֐-׿])(תבטלי|בטלי|לבטל)(?=$|[^֐-׿])/.test(text)) && !NOT_YET.test(text);
+}
+
 // "תודה" or 👍 after a ready message is not an approval (decisions 06.11 §4):
 // approve only on an explicit approval word, or a yes to Lizi's own
 // "לרשום שאישרת את ...?".

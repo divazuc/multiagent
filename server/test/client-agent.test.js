@@ -9,7 +9,7 @@ process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
 const { runClientAgent, _setMessagesCreateForTest, TOOL_DEFS, buildSystemPrompt } = await import('../agents/client.js');
 const { normalizePlaybook } = await import('../lib/client-mode/playbook.js');
 const { fakePortal } = await import('../lib/client-mode/eval.js');
-const { confirmsOpening, questionsInARow } = await import('../lib/client-mode/guards.js');
+const { confirmsOpening, confirmsCancel, questionsInARow } = await import('../lib/client-mode/guards.js');
 
 const playbook = normalizePlaybook(null);
 const client = { name: 'מיכל', phone: '972528250088', sites: ['michal.co.il'] };
@@ -48,7 +48,7 @@ test('request shape: Sonnet 5.5, low effort, strict tools, no forced tool choice
   assert.equal(p.thinking, undefined);
   assert.equal(p.tool_choice, undefined);
   assert.ok(p.tools.every((t) => t.strict === true && t.input_schema.additionalProperties === false));
-  assert.deepEqual(TOOL_DEFS.map((t) => t.name), ['get_status', 'open_request', 'add_to_request', 'client_decision', 'ask_diva']);
+  assert.deepEqual(TOOL_DEFS.map((t) => t.name), ['get_status', 'open_request', 'add_to_request', 'client_decision', 'cancel_request', 'ask_diva']);
   assert.equal(p.system[0].cache_control.type, 'ephemeral');
   assert.match(p.messages.at(-1).content, /<client_message>\nהיי\n<\/client_message>/);
 });

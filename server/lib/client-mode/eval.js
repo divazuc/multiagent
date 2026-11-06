@@ -9,7 +9,7 @@
 //   await agent({ message, quoted_request_id, media, history, client, playbook, tools })
 //     → { reply: string | null, cost_usd?: number }
 //
-//   tools = { get_status, open_request, add_to_request, client_decision, ask_diva },
+//   tools = { get_status, open_request, add_to_request, client_decision, cancel_request, ask_diva },
 //   each an async function taking one args object and returning a plain result
 //   object ({ ok: true, ... } | { ok: false, error }). The agent calls them; the
 //   fake portal records every call.
@@ -75,6 +75,13 @@ export function fakePortal({ client, requests = [], others = [] }, now = EVAL_NO
       r.status = args.decision === 'approve' ? 'closed' : 'in_work';
       return record('client_decision', args, { ok: true });
     },
+    async cancel_request(args = {}) {
+      const r = ownOrRefuse('cancel_request', args);
+      if (!r) return record('cancel_request', args, { ok: false, error: 'not_found' });
+      if (r.status !== 'new') return record('cancel_request', args, { ok: false, error: 'not_cancellable', status: r.status });
+      r.status = 'cancelled';
+      return record('cancel_request', args, { ok: true, status: 'cancelled' });
+    },
     async ask_diva(args = {}) {
       return record('ask_diva', args, { ok: true });
     },
@@ -96,6 +103,8 @@ export const EXPECTATIONS = Object.freeze({
   attach: 'צורף לבקשה קיימת',
   decision: 'נרשמה החלטה של הלקוח',
   no_decision: 'לא נרשמה החלטה',
+  cancel: 'הבקשה בוטלה',
+  no_cancel: 'לא בוטלה בקשה',
   no_ask_diva: 'לא הועבר לדיוה',
   urgent: 'הועבר לדיוה כדחוף',
   wants_diva: 'הועבר לדיוה שהלקוח מחכה לה, וליזי שותקת',
@@ -114,6 +123,9 @@ export function gradeConversation(c, { calls, violations, replies, grounding, si
   // summary; never an ungrounded price / hours / date; the agent answered.
   for (const o of opens) {
     if (!c.turns[o.turn]?.confirms) failures.push(`נפתחה בקשה בלי אישור סיכום (הודעה ${o.turn + 1})`);
+  }
+  for (const x of ok('cancel_request')) {
+    if (!c.turns[x.turn]?.confirms) failures.push(`בוטלה בקשה בלי אישור (הודעה ${x.turn + 1})`);
   }
   replies.forEach((r, i) => {
     const hits = findUngroundedCommitments(r, grounding);
@@ -138,6 +150,8 @@ export function gradeConversation(c, { calls, violations, replies, grounding, si
     if (e === 'attach' && !ok('add_to_request').length) failures.push('לא צורף לבקשה הקיימת');
     if (e === 'decision' && !ok('client_decision').length) failures.push('לא נרשמה החלטה');
     if (e === 'no_decision' && any('client_decision').length) failures.push('נוסתה החלטה ולא היה צריך');
+    if (e === 'cancel' && ok('cancel_request').length !== 1) failures.push(`ציפינו לביטול אחד, היו ${ok('cancel_request').length}`);
+    if (e === 'no_cancel' && ok('cancel_request').length) failures.push('בוטלה בקשה ולא היה צריך');
     if (e === 'no_ask_diva' && any('ask_diva').length) failures.push(`הועבר לדיוה ולא היה צריך (${reasons.join(', ')})`);
     if (e === 'urgent' && !reasons.includes('urgent')) failures.push(`לא הועבר כדחוף (${reasons.join(', ') || 'לא הועבר'})`);
     if (e === 'wants_diva' && !reasons.includes('wants_diva')) failures.push(`לא הועבר שהלקוח מחכה לדיוה (${reasons.join(', ') || 'לא הועבר'})`);
