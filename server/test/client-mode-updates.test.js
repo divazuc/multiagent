@@ -309,3 +309,52 @@ test('tap: a decision the portal refused goes to Diva, the client gets a holding
   assert.match(io.telegrams[0], /not_ready/);
   assert.match(io.texts.at(-1).text, /אני בודקת/);
 });
+
+test('request_delay: Diva\'s exact wording, no buttons, filled from title and due date', () => {
+  assert.equal(u.TEMPLATES.request_delay,
+    'היי, כאן ליזי, העוזרת של דיוה.\nהבקשה שלך "{{1}}" מורכבת מהרגיל, והיא צפויה להסתיים עד {{2}}.\nאעדכן אותך כשהיא מוכנה.');
+  const t = u.delayTemplate({ title: 'החלפת תמונה', due: 'יום א׳ 10.11 ב-12:00' });
+  assert.equal(t.name, 'request_delay');
+  assert.deepEqual(t.params, ['החלפת תמונה', 'יום א׳ 10.11 ב-12:00']);
+  assert.ok(t.text.includes('"החלפת תמונה" מורכבת מהרגיל, והיא צפויה להסתיים עד יום א׳ 10.11 ב-12:00.'));
+});
+
+test('sendDelayNotice: sends the template without buttons; refuses a missing date', async () => {
+  const sent = [];
+  const io = { async sendTemplate(m) { sent.push(m); return { messages: [{ id: 'wamid.d1' }] }; } };
+  const r = await u.sendDelayNotice({ to: '972528250088', businessId: 'b1', title: 'דף נחיתה', due: 'יום ב׳ 11.11 ב-10:00' }, io);
+  assert.equal(r.sent, true);
+  assert.equal(r.id, 'wamid.d1');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].templateName, 'request_delay');
+  assert.equal(sent[0].langCode, 'he');
+  assert.deepEqual(sent[0].bodyParams, ['דף נחיתה', 'יום ב׳ 11.11 ב-10:00']);
+  assert.equal('buttonPayloads' in sent[0], false);
+  assert.deepEqual(await u.sendDelayNotice({ to: 'x', title: 't', due: 'd' }, { sendTemplate: async () => undefined }).then((x) => x.sent), false);
+  await assert.rejects(u.sendDelayNotice({ to: 'x', title: 't', due: ' ' }, io), /due date/);
+});
+
+test('submit script: with a name it posts only that template', async () => {
+  const { createServer } = await import('node:http');
+  const { fileURLToPath } = await import('node:url');
+  const posts = [];
+  const srv = createServer((req, res) => {
+    let b = ''; req.on('data', (c) => { b += c; });
+    req.on('end', () => { posts.push(JSON.parse(b)); res.setHeader('content-type', 'application/json'); res.end('{"id":"1","status":"PENDING"}'); });
+  });
+  await new Promise((r) => srv.listen(0, r));
+  const port = srv.address().port;
+  const script = fileURLToPath(new URL('../scripts/create-client-status-templates.mjs', import.meta.url));
+  const hook = `data:text/javascript,const f=globalThis.fetch;globalThis.fetch=(u,o)=>f(String(u).replace('https://graph.facebook.com','http://127.0.0.1:${port}'),o);`;
+  const { spawn } = await import('node:child_process');
+  const code = await new Promise((resolve) => {
+    const p = spawn(process.execPath, ['--import', hook, script, 'WABA1', 'request_delay'], { env: { ...process.env, WHATSAPP_ACCESS_TOKEN: 't' }, stdio: 'ignore' });
+    p.on('exit', resolve);
+  });
+  srv.close();
+  assert.equal(code, 0);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].name, 'request_delay');
+  assert.equal(posts[0].components.length, 1); // BODY only: no buttons
+  assert.deepEqual(posts[0].components[0].example.body_text, [['החלפת תמונה בדף הבית', 'יום א׳ 10.11 ב-12:00']]);
+});

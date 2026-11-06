@@ -44,6 +44,10 @@ export const TEMPLATES = {
   request_in_work: `${LIZI}\nהבקשה שלך "{{1}}" בטיפול עכשיו.\nאפשר לעקוב אחרי המצב כאן: {{2}}\nאעדכן שוב כשהיא מוכנה.`,
   request_done: `${LIZI}\nהבקשה שלך "{{1}}" מוכנה.\nהפרטים כאן: {{2}}\n${CLOSE_QUESTION}`,
   request_reminder: `${LIZI}\nרציתי להזכיר שהבקשה שלך "{{1}}" מוכנה ומחכה לאישור שלך.\nהפרטים כאן: {{2}}\n${CLOSE_QUESTION}`,
+  // 4th template (06.11, סעיף 9.4): a complex request is late. {{2}} is the new due date as Lizi says it. No buttons.
+  request_delay: `${LIZI}
+הבקשה שלך "{{1}}" מורכבת מהרגיל, והיא צפויה להסתיים עד {{2}}.
+אעדכן אותך כשהיא מוכנה.`,
 };
 // The tap comes back as `close:<answer>:<request id>` (the reply id inside the
 // window, the button payload of a template outside it).
@@ -213,6 +217,21 @@ export function updateTemplate(kind, { title, track_url: url } = {}, env = proce
   if (!name) return null;
   const params = [oneLine(title) || 'הבקשה', url || (env.PORTAL_URL || 'https://portal.divdev.co')];
   return { name, params, text: TEMPLATES[name].replace('{{1}}', params[0]).replace('{{2}}', params[1]) };
+}
+
+// The delay template (no trigger wired yet — Booster plan cc64229c decides when it goes out).
+export function delayTemplate({ title, due } = {}) {
+  const params = [oneLine(title) || 'הבקשה', oneLine(due, 40)];
+  return { name: 'request_delay', params, text: TEMPLATES.request_delay.replace('{{1}}', params[0]).replace('{{2}}', params[1]) };
+}
+
+// Sends it as an approved template (the 24h window is the caller's concern). → { sent, id, text }
+export async function sendDelayNotice({ to, businessId, title, due }, io) {
+  if (!due || !String(due).trim()) throw new Error('delay notice needs the new due date');
+  const tpl = delayTemplate({ title, due });
+  const res = await io.sendTemplate({ to, templateName: tpl.name, langCode: 'he', bodyParams: tpl.params, businessId });
+  const id = res?.messages?.[0]?.id;
+  return id ? { sent: true, id, text: tpl.text } : { sent: false, text: tpl.text };
 }
 
 // ── portal ───────────────────────────────────────────────────────────────────
