@@ -159,3 +159,17 @@ test('portal tools: ask_diva goes to Telegram; no secret → throws (the agent h
   assert.match(texts[0], /מיכל.*0088/);
   await assert.rejects(tools.get_status({}));
 });
+
+test('answerTurn: the answer to "מה צריך לתקן?" is recorded as the fix, no agent (stage 6)', async () => {
+  const s = setup({ rows: [
+    { direction: 'out', sent_text: 'מה צריך לתקן?', message_type: 'fix_question', request_id: 'REQ-7', created_at: at(60_000) },
+    inRow('הלוגו קטן מדי', 1_000),
+  ] });
+  const fixes = [];
+  h._setDepsForTest({ standdown: async () => false, send: async (m) => { s.sent.push(m); }, updates: { FIX_TYPE: 'fix_question', recordFix: async (a) => { fixes.push(a); } } });
+  assert.equal(await h.answerTurn({ businessId: BIZ, from: FROM, contact }), null);
+  assert.equal(fixes.length, 1);
+  assert.equal(fixes[0].requestId, 'REQ-7');
+  assert.equal(fixes[0].note, 'הלוגו קטן מדי');
+  assert.deepEqual([s.agentCalls.length, s.sent.length], [0, 0]);
+});

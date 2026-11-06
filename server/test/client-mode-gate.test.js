@@ -212,3 +212,15 @@ test('signBotRequest is deterministic for a fixed time and nonce', () => {
   assert.equal(a['x-bridge-signature'],
     crypto.createHmac('sha256', 'k').update('1000.n.{}').digest('hex'));
 });
+
+test('a tap on the closing question gets the fixed answer, not an agent turn (stage 6)', async () => {
+  const { saved, handled } = setup();
+  const taps = [];
+  gate._setTapForTest(async (a) => { taps.push(a); });
+  const tap = { id: 'wamid.T', type: 'interactive', interactive: { type: 'button_reply', button_reply: { id: 'close:yes:req-1', title: 'כן, מאושר' } } };
+  assert.equal(await run(tap), true);
+  gate._setTapForTest(null);
+  assert.equal(handled.length, 0);
+  assert.deepEqual(taps[0].tap, { answer: 'yes', requestId: 'req-1' });
+  assert.equal(saved[0].text, 'כן, מאושר');
+});

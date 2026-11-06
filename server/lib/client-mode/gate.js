@@ -45,6 +45,8 @@ let standdownFn = null;
 export function _setStanddownForTest(fn) { standdownFn = fn; }
 let handlerFn = null;
 export function _setHandlerForTest(fn) { handlerFn = fn; }
+let tapFn = null;
+export function _setTapForTest(fn) { tapFn = fn; }
 
 const lookupCache = new Map(); // normalized phone → { at, contact }
 export function _clearCacheForTest() { lookupCache.clear(); }
@@ -140,7 +142,8 @@ function messageRow({ businessId, from, message, contact, handled }) {
     direction: 'in',
     wa_message_id: message?.id ?? null,
     message_type: type,
-    text: message?.text?.body ?? message?.[type]?.caption ?? null,
+    text: message?.text?.body ?? message?.[type]?.caption
+      ?? message?.interactive?.button_reply?.title ?? message?.button?.text ?? null,
     media: media ? [media] : null,
     client_refs: contact.clients,
     handled,
@@ -200,6 +203,21 @@ export async function routeClientMessage({ phoneNumberId, from, message }, now =
   }
 
   if (stoodDown) return true; // Diva is answering this chat herself — silence
+  // Stage 6: a tap on the closing question ("כן, מאושר" / "עוד לא, צריך תיקונים")
+  // gets a fixed answer, not an agent turn.
+  if (message?.type === 'interactive' || message?.type === 'button') {
+    try {
+      const updates = await import('./updates.js');
+      const tap = updates.closeTap(message);
+      if (tap) {
+        await (tapFn ?? updates.handleCloseTap)({ businessId: biz.id, from, contact, tap });
+        return true;
+      }
+    } catch (e) {
+      console.error('[client-gate] closing tap failed:', e.message);
+      return true;
+    }
+  }
   try {
     await (handlerFn ?? handleClientMessage)({ businessId: biz.id, from, message, contact });
   } catch (e) {

@@ -43,6 +43,11 @@ function fakeStore({ lastIn = null } = {}) {
       if (n.reminded_at) return false;
       n.reminded_at = at; return true;
     },
+    async tapAfterReady(requestId, kind) {
+      const rows = [...s.notices.values()].filter((n) => n.request_id === requestId);
+      const ready = rows.filter((n) => n.kind === 'ready').map((n) => n.created_at).sort().at(-1);
+      return rows.some((n) => n.kind === kind && String(n.notice_id).startsWith('tap:') && (!ready || n.created_at > ready));
+    },
     async saveOut(row) { s.outs.push(row); },
   };
   return s;
@@ -52,6 +57,7 @@ function fakeIo({ fail = false, stood = false } = {}) {
   const io = {
     texts: [], templates: [], telegrams: [], stood,
     async sendText(m) { if (fail) return undefined; io.texts.push(m); return { messages: [{ id: `wamid.t${io.texts.length}` }] }; },
+    async sendButtons(m) { if (fail) return undefined; io.texts.push(m); return { messages: [{ id: `wamid.b${io.texts.length}` }] }; },
     async sendTemplate(m) { if (fail) return undefined; io.templates.push(m); return { messages: [{ id: `wamid.p${io.templates.length}` }] }; },
     async sendTelegram(t) { io.telegrams.push(t); return true; },
     async standdown() { return io.stood; },
@@ -91,6 +97,10 @@ test('in the window: plain text with the title, hours on ready and the link', as
   assert.match(io.texts[0].text, /מוכנה/);
   assert.match(io.texts[0].text, /1\.5 שעות/);
   assert.match(io.texts[0].text, /portal\.divdev\.co\/t\/abc/);
+  assert.match(io.texts[0].text, /יש אישור לסגור את הבקשה\?$/);
+  assert.deepEqual(io.texts[0].buttons, [
+    { id: 'close:yes:req-1', title: 'כן, מאושר' }, { id: 'close:fix:req-1', title: 'עוד לא, צריך תיקונים' },
+  ]);
   assert.equal(store.notices.get('n1').status, 'sent');
   assert.equal(store.notices.get('n1').channel, 'text');
   assert.equal(store.outs[0].request_id, 'req-1');
@@ -104,6 +114,7 @@ test('outside the window: the utility template with title and link', async () =>
   assert.equal(io.texts.length, 0);
   assert.deepEqual(io.templates[0].bodyParams, ['החלפת תמונה בדף הבית', 'https://portal.divdev.co/t/abc']);
   assert.equal(io.templates[0].templateName, 'request_in_work');
+  assert.equal(io.templates[0].buttonPayloads, undefined); // buttons only on the closing question
   assert.equal(store.notices.get('n1').channel, 'template');
 });
 
@@ -191,6 +202,7 @@ test('reminder: once after 3 business days on an unanswered ready', async () => 
   assert.equal(await u.sendReminders({ store, io, businesses: [BIZ], now: Date.parse('2026-11-09T08:00:00Z') }), 0); // Mon: 2
   assert.equal(await u.sendReminders({ store, io, businesses: [BIZ], now: Date.parse('2026-11-10T08:00:00Z') }), 1); // Tue: 3
   assert.equal(io.templates.at(-1).templateName, 'request_reminder'); // the window closed long ago
+  assert.deepEqual(io.templates.at(-1).buttonPayloads, ['close:yes:req-1', 'close:fix:req-1']);
   assert.equal(await u.sendReminders({ store, io, businesses: [BIZ], now: Date.parse('2026-11-11T08:00:00Z') }), 0); // never twice
 });
 
@@ -214,7 +226,7 @@ test('poll: acks what was handled, keeps a stood-down notice, sends nothing twic
   let queue = [notice('a', 'in_work'), notice('b', 'ready')];
   u._setDbForTest(store);
   u._setDepsForTest({
-    send: io.sendText, sendTemplate: io.sendTemplate, sendTelegram: io.sendTelegram, standdown: io.standdown,
+    send: io.sendText, sendTemplate: io.sendTemplate, sendButtons: io.sendButtons, sendTelegram: io.sendTelegram, standdown: io.standdown,
     now: () => WED_10,
     async portal(method, path, body) {
       if (method === 'GET') return { updates: queue };
@@ -230,4 +242,70 @@ test('poll: acks what was handled, keeps a stood-down notice, sends nothing twic
   queue = [notice('b', 'ready')]; // the ack was lost on the portal side
   await u.pollUpdates();
   assert.equal(io.texts.length, 1);
+});
+
+test('templates: Diva\'s wording, Lizi in first person, buttons fit WhatsApp (20 characters)', () => {
+  for (const t of Object.values(u.TEMPLATES)) assert.ok(t.startsWith('היי, כאן ליזי, העוזרת של דיוה.\n'));
+  assert.ok(u.TEMPLATES.request_done.endsWith('יש אישור לסגור את הבקשה?'));
+  assert.ok(u.TEMPLATES.request_reminder.includes('\nרציתי להזכיר שהבקשה שלך "{{1}}" מוכנה ומחכה לאישור שלך.\n'));
+  assert.ok(u.CLOSE_BUTTONS.every((b) => b.title.length <= 20));
+  assert.equal(u.updateText('in_work', notice('x', 'in_work')).includes('יש אישור'), false);
+});
+
+test('tap: reads the id inside the window and the template payload outside it', () => {
+  assert.deepEqual(u.closeTap({ type: 'interactive', interactive: { type: 'button_reply', button_reply: { id: 'close:yes:req-1', title: 'כן, מאושר' } } }), { answer: 'yes', requestId: 'req-1' });
+  assert.deepEqual(u.closeTap({ type: 'button', button: { payload: 'close:fix:req-9', text: 'עוד לא, צריך תיקונים' } }), { answer: 'fix', requestId: 'req-9' });
+  assert.equal(u.closeTap({ type: 'button', button: { payload: 'something else' } }), null);
+  assert.equal(u.closeTap({ type: 'text', text: { body: 'close:yes:req-1' } }), null);
+});
+
+function tapDeps(io, decisions, result = { ok: true }) {
+  return {
+    send: io.sendText, sendTemplate: io.sendTemplate, sendButtons: io.sendButtons, sendTelegram: io.sendTelegram, standdown: io.standdown,
+    now: () => WED_10,
+    tools: ({ clientRef }) => ({ async client_decision(d) { decisions.push({ clientRef, ...d }); return result; } }),
+  };
+}
+const CONTACT = { name: 'מיכל', clients: [{ client_ref: 'c-1' }] };
+
+test('tap "כן, מאושר": the request is approved and the portal\'s "closed" is not told again', async () => {
+  const store = fakeStore({ lastIn: new Date(WED_10 - HOUR).toISOString() });
+  const io = fakeIo();
+  const decisions = [];
+  u._setDbForTest(store);
+  u._setDepsForTest(tapDeps(io, decisions));
+  await u.deliver(notice('n1', 'ready'), { store, io, businesses: [BIZ], now: WED_10 - 1000 });
+  assert.equal(await u.handleCloseTap({ businessId: BIZ, from: TO, contact: CONTACT, tap: { answer: 'yes', requestId: 'req-1' } }), 'approved');
+  assert.deepEqual(decisions, [{ clientRef: 'c-1', request_id: 'req-1', decision: 'approve' }]);
+  assert.match(io.texts.at(-1).text, /סגרתי את הבקשה/);
+  const before = io.texts.length;
+  await u.deliver(notice('n2', 'approved'), { store, io, businesses: [BIZ], now: WED_10 + 1000 });
+  assert.equal(io.texts.length, before);
+  assert.equal(store.notices.get('n2').status, 'skipped');
+});
+
+test('tap "עוד לא, צריך תיקונים": Lizi asks what to fix, the next message is the fix', async () => {
+  const store = fakeStore({ lastIn: new Date(WED_10 - HOUR).toISOString() });
+  const io = fakeIo();
+  const decisions = [];
+  u._setDbForTest(store);
+  u._setDepsForTest(tapDeps(io, decisions));
+  assert.equal(await u.handleCloseTap({ businessId: BIZ, from: TO, contact: CONTACT, tap: { answer: 'fix', requestId: 'req-1' } }), 'asked');
+  assert.equal(io.texts.at(-1).text, u.FIX_QUESTION);
+  assert.equal(io.texts.at(-1).buttons, undefined); // no buttons outside the closing question
+  assert.equal(store.outs.at(-1).message_type, u.FIX_TYPE);
+  assert.equal(decisions.length, 0);
+  assert.equal(await u.recordFix({ businessId: BIZ, from: TO, contact: CONTACT, requestId: 'req-1', note: 'הלוגו קטן מדי' }), 'returned');
+  assert.deepEqual(decisions, [{ clientRef: 'c-1', request_id: 'req-1', decision: 'return', note: 'הלוגו קטן מדי' }]);
+  assert.match(io.texts.at(-1).text, /רשמתי את התיקונים/);
+});
+
+test('tap: a decision the portal refused goes to Diva, the client gets a holding answer', async () => {
+  const store = fakeStore();
+  const io = fakeIo();
+  u._setDbForTest(store);
+  u._setDepsForTest(tapDeps(io, [], { ok: false, error: 'not_ready' }));
+  assert.equal(await u.handleCloseTap({ businessId: BIZ, from: TO, contact: CONTACT, tap: { answer: 'yes', requestId: 'req-1' } }), 'failed');
+  assert.match(io.telegrams[0], /not_ready/);
+  assert.match(io.texts.at(-1).text, /אני בודקת/);
 });

@@ -144,6 +144,14 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   const who = clients[0]?.contact_name ?? contact?.name ?? 'לקוח';
   const message = burst.map(rowText).filter(Boolean).join('\n');
 
+  // Stage 6: the answer to "מה צריך לתקן?" (after a tap on "עוד לא, צריך תיקונים") is the fix.
+  const lastOut = rows.filter((r) => r.direction === 'out').at(-1);
+  const { FIX_TYPE, recordFix } = deps.updates ?? await import('./updates.js');
+  if (lastOut?.message_type === FIX_TYPE && lastOut.request_id && message) {
+    await recordFix({ businessId, from, contact, requestId: lastOut.request_id, note: message.slice(0, 4000) });
+    return null;
+  }
+
   let reply;
   let requestId = null;
   if (clients.length !== 1) {

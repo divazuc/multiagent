@@ -49,7 +49,8 @@ export async function sendWhatsAppMessage({ to, text, businessId }) {
 // Template send — required for business-initiated messages outside the
 // 24-hour customer-service window (e.g. follow-ups). The template must be
 // approved in WhatsApp Manager; bodyParams fill {{1}}, {{2}}… in order.
-export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', bodyParams = [], businessId }) {
+// buttonPayloads: the payload each quick-reply button returns, by its index.
+export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', bodyParams = [], buttonPayloads = [], businessId }) {
   try {
     const { data: biz } = await supabase
       .from('businesses')
@@ -66,12 +67,18 @@ export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', 
     }
 
     const template = { name: templateName, language: { code: langCode } };
+    const components = [];
     if (bodyParams.length) {
-      template.components = [{
+      components.push({
         type: 'body',
         parameters: bodyParams.map(text => ({ type: 'text', text: String(text) })),
-      }];
+      });
     }
+    buttonPayloads.forEach((payload, index) => components.push({
+      type: 'button', sub_type: 'quick_reply', index: String(index),
+      parameters: [{ type: 'payload', payload: String(payload) }],
+    }));
+    if (components.length) template.components = components;
 
     const res = await fetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
       method: 'POST',
@@ -97,5 +104,51 @@ export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', 
     return data;
   } catch (e) {
     console.error('[wa-send] template fetch error:', e.message);
+  }
+}
+
+// Reply buttons inside the 24-hour window (up to 3, title up to 20 characters).
+// The tap comes back as an interactive button_reply carrying the button's id.
+export async function sendWhatsAppButtons({ to, text, buttons, businessId }) {
+  try {
+    const { data: biz } = await supabase
+      .from('businesses')
+      .select('wa_phone_number_id, wa_access_token')
+      .eq('id', businessId)
+      .maybeSingle();
+
+    const phoneNumberId = biz?.wa_phone_number_id ?? process.env.WHATSAPP_PHONE_NUMBER_ID;
+    const token         = biz?.wa_access_token     ?? process.env.WHATSAPP_ACCESS_TOKEN;
+
+    if (!phoneNumberId || !token) {
+      console.error('[wa-send] missing credentials for business', businessId);
+      return;
+    }
+
+    const res = await fetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization:  `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type:    'individual',
+        to,
+        type: 'interactive',
+        interactive: {
+          type: 'button',
+          body: { text },
+          action: { buttons: buttons.map(b => ({ type: 'reply', reply: { id: b.id, title: b.title } })) },
+        },
+      }),
+    });
+
+    const data = await res.json();
+    if (!res.ok) console.error('[wa-send] buttons API error:', JSON.stringify(data));
+    recordSentMessageId(data?.messages?.[0]?.id);
+    return data;
+  } catch (e) {
+    console.error('[wa-send] buttons fetch error:', e.message);
   }
 }
