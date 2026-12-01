@@ -49,6 +49,8 @@ let handlerFn = null;
 export function _setHandlerForTest(fn) { handlerFn = fn; }
 let tapFn = null;
 export function _setTapForTest(fn) { tapFn = fn; }
+let menuFn = null;
+export function _setMenuForTest(fn) { menuFn = fn; }
 let x2HandlerFn = null;
 export function _setX2HandlerForTest(fn) { x2HandlerFn = fn; }
 
@@ -147,7 +149,8 @@ function messageRow({ businessId, from, message, contact, handled }) {
     wa_message_id: message?.id ?? null,
     message_type: type,
     text: message?.text?.body ?? message?.[type]?.caption
-      ?? message?.interactive?.button_reply?.title ?? message?.button?.text ?? null,
+      ?? message?.interactive?.button_reply?.title ?? message?.interactive?.list_reply?.title
+      ?? message?.button?.text ?? null,
     media: media ? [media] : null,
     client_refs: contact.clients,
     handled,
@@ -233,6 +236,20 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   }
 
   if (stoodDown) return true; // Diva is answering this chat herself — silence
+  // E2 (LIZI_X2_MENUS=on): an express client's menu tap or "תפריט" gets the
+  // menu or its fixed answer. Cancel / 5 updates go on to the agent, which
+  // reads the row's title ("לבטל את המנוי") as the client's words.
+  try {
+    const menus = await import('./x2-menus.js');
+    if (menus.menusOn()) {
+      const r = await (menuFn ?? menus.handlePaidMenu)({
+        businessId: biz.id, from, contact, message, text: message?.text?.body ?? null,
+      }, now);
+      if (r?.handled) return true;
+    }
+  } catch (e) {
+    console.error('[client-gate] express menu failed — the agent answers:', e.message);
+  }
   // Stage 6: a tap on the closing question ("כן, מאושר" / "עוד לא, צריך תיקונים")
   // gets a fixed answer, not an agent turn.
   if (message?.type === 'interactive' || message?.type === 'button') {

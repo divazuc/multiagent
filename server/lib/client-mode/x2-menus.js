@@ -1,0 +1,182 @@
+// Lizi's menus and fixed answers for express clients (spec 2026-12-01 §10,
+// "ליזי (ה1, ה2)"; decisions 01.12 evening). Off unless LIZI_X2_MENUS=on.
+//
+//   before payment (x2-entry.js): "תפריט" or a message with nothing in it
+//     → the main menu (מצב ההזמנה · להמשיך בשאלון · יש לי שאלה)
+//     מצב ההזמנה → the stage and what is missing, from Booster's lead
+//   after payment (gate.js, a portal contact with an express state):
+//     "תפריט" or a menu tap → the main menu (מצב ההזמנה · לשלוח חומרים ·
+//     לבקש עדכון · חיוב וביטול); the fixed answers come from Booster's state
+//     for the personal area (x_state), read through the portal's signed
+//     GET /bot/x/state. Anything the state does not hold → Diva's "not sure"
+//     sentence and a line to her. Cancelling and the 5-updates pack go on to
+//     the client agent as the client's own words (their own steps build them).
+//
+// No row and no button ever offers Diva. A menu reply is fixed wording that
+// comes from Booster's data, so it goes out at once, also in the shadow week.
+import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
+import { normalizeIlPhone } from '../booster-client.js';
+import {
+  MENU_TEXT, MENU_BUTTON, MENU_PREPAID, MENU_PAID, MENU_MATERIALS, MENU_BILLING, MENU_BUTTONS,
+  X2_UNSURE, X2_MATERIALS_PROMPT, X2_REQUEST_PROMPT,
+  stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText,
+} from './x2-texts.js';
+
+export const menusOn = (env = process.env) => env.LIZI_X2_MENUS === 'on';
+export const STATE_CACHE_MS = 10 * 60 * 1000;
+
+// The id of a menu row or button the client tapped, or null.
+export function menuTap(message) {
+  const id = message?.interactive?.list_reply?.id ?? message?.interactive?.button_reply?.id ?? message?.button?.payload;
+  return /^x2m:[a-z:]+$/.test(String(id ?? '')) ? String(id) : null;
+}
+
+export const wantsMenu = (text) => /^\s*(התפריט|תפריט|תפריט ראשי|menu)\s*[.!?]*\s*$/i.test(String(text ?? ''));
+
+// A message with nothing to answer: a greeting, a sign, an emoji. A real
+// question is not "unclear" — it gets the "not sure" sentence and goes to Diva.
+export function isUnclear(text) {
+  const t = String(text ?? '').trim();
+  if (!t) return true;
+  if (!/[\p{L}\p{N}]/u.test(t)) return true; // only signs / emoji
+  return /^(היי|הי|שלום|אהלן|הלו|בוקר טוב|ערב טוב|hi|hello|hey)[\s!?.,]*$/i.test(t);
+}
+
+// ── test seams ──────────────────────────────────────────────────────────────
+let deps = {};
+export function _setDepsForTest(d) { deps = d ?? {}; stateCache.clear(); }
+
+const stateCache = new Map(); // phone → { at, state }
+
+// ── portal GET /bot/x/state?phone= → { lead_ref, state, updated_at } · 404 ──
+// The state Booster pushed for the personal area (PUT /bridge/x/state). null =
+// not an express client. Throws on anything else.
+export async function fetchXState(phone, { fetchFn = fetch, env = process.env } = {}) {
+  const base = (env.PORTAL_URL || 'https://portal.divdev.co').replace(/\/+$/, '');
+  if (!env.BOT_SECRET) throw new Error('BOT_SECRET is not configured');
+  const q = new URLSearchParams({ phone });
+  const res = await fetchFn(`${base}/bot/x/state?${q}`, {
+    method: 'GET',
+    headers: signBotRequest('', env.BOT_SECRET),
+    signal: AbortSignal.timeout(PORTAL_TIMEOUT_MS),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`portal /bot/x/state ${res.status}`);
+  const data = await res.json();
+  const state = data?.state;
+  return state && typeof state === 'object' && typeof state.status === 'string' ? state : null;
+}
+
+export async function expressState(from, now = Date.now()) {
+  const phone = normalizeIlPhone(from);
+  if (!phone) return null;
+  const hit = stateCache.get(phone);
+  if (hit && now - hit.at < STATE_CACHE_MS) return hit.state;
+  const state = await (deps.fetchXState ?? fetchXState)(phone);
+  stateCache.set(phone, { at: now, state });
+  if (stateCache.size > 5000) stateCache.delete(stateCache.keys().next().value);
+  return state;
+}
+
+// ── before payment (called from x2-entry.js) ────────────────────────────────
+// out = { sendText, sendButtons, sendList, notify }. Returns what was done, or
+// null when this message is not for the menus.
+// ("להמשיך בשאלון" and "יש לי שאלה" are the entry flow's own code and question steps.)
+export async function handlePrepaidMenu({ businessId, from, text, tap, who, link, lookupLead }, out) {
+  if (tap === 'x2m:status') {
+    let lead = null;
+    try {
+      lead = await (lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
+    } catch (e) { console.error('[x2-menus] lead lookup failed:', e.message); }
+    if (!lead || !stageOf(lead.status) || stageOf(lead.status) > 2) {
+      await out.sendText({ to: from, text: X2_UNSURE, businessId });
+      await out.notify('question', `${who} ביקש/ה מליזי את מצב ההזמנה, ובבוסטר אין ליד אקספרס לפני תשלום (${lead?.status ?? 'לא נמצא'}).`);
+      return 'unsure';
+    }
+    const text2 = prepaidStatusText({ status: lead.status, missing: lead.requiredMissing, link });
+    await out.sendButtons({ to: from, text: text2, buttons: [MENU_BUTTONS.resume, MENU_BUTTONS.menu], businessId });
+    return 'status';
+  }
+  if (tap === 'x2m:menu' || (!tap && (wantsMenu(text) || isUnclear(text))) || (tap && tap.startsWith('x2m:'))) {
+    await out.sendList({ to: from, text: MENU_TEXT, button: MENU_BUTTON, rows: MENU_PREPAID, businessId });
+    return 'menu';
+  }
+  return null;
+}
+
+// ── after payment (called from gate.js for a portal contact) ────────────────
+async function io() {
+  if (deps.io) return deps.io;
+  const wa = await import('../wa-send.js');
+  const { notifyDiva, KIND } = await import('./notify.js');
+  return {
+    sendText: wa.sendWhatsAppMessage,
+    sendButtons: wa.sendWhatsAppButtons,
+    sendList: wa.sendWhatsAppList,
+    notify: (kind, text) => notifyDiva({ kind: KIND[kind], text }),
+    // The answer joins the chat's history, so the agent's next turn sees it.
+    async saveOut(row) {
+      const { supabase } = await import('../supabase.js');
+      const { error } = await supabase.from('client_messages').insert(row);
+      if (error) throw error;
+    },
+  };
+}
+
+// Returns { handled: true } when the menu answered, { passOn: true } when the
+// client agent answers (the row's title is the client's words), or null when
+// the message is not for the menus (not an express client, or no trigger).
+export async function handlePaidMenu({ businessId, from, contact, message, text }, now = deps.now?.() ?? Date.now()) {
+  const tap = menuTap(message);
+  if (!tap && !wantsMenu(text)) return null;
+  const state = await expressState(from, now);
+  if (!state) return null;
+  const out = await io();
+  const who = `${contact?.clients?.[0]?.contact_name ?? contact?.name ?? 'לקוח'} (…${String(from).slice(-4)})`;
+  const record = (sent, t) => out.saveOut({
+    business_id: businessId, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
+    message_type: 'text', text: t, sent_text: t, client_refs: contact?.clients ?? null, handled: 'client_mode',
+  }).catch((e) => console.error('[x2-menus] saving the answer failed:', e.message));
+  const send = async (t, buttons) => {
+    const sent = await (buttons
+      ? out.sendButtons({ to: from, text: t, buttons, businessId })
+      : out.sendText({ to: from, text: t, businessId }));
+    await record(sent, t);
+  };
+  const unsure = async (what) => {
+    await send(X2_UNSURE);
+    await out.notify('question', `${who} ביקש/ה מליזי ${what}, והנתון לא נמצא במצב הלקוח שבוסטר שלח. כדאי לענות לו/ה בעצמך.`);
+    return { handled: true, done: 'unsure' };
+  };
+  const list = async (rows) => {
+    const sent = await out.sendList({ to: from, text: MENU_TEXT, button: MENU_BUTTON, rows, businessId });
+    await record(sent, [MENU_TEXT, ...rows.map((r) => `• ${r.title}`)].join('\n'));
+    return { handled: true, done: 'menu' };
+  };
+
+  switch (tap) {
+    case 'x2m:status':
+      if (!(state.stage ?? stageOf(state.status))) return unsure('את מצב ההזמנה');
+      await send(paidStatusText(state), [MENU_BUTTONS.menu, MENU_BUTTONS.request]);
+      return { handled: true, done: 'status' };
+    case 'x2m:materials': return list(MENU_MATERIALS);
+    case 'x2m:mat:logo': case 'x2m:mat:photos': case 'x2m:mat:texts': case 'x2m:mat:other':
+      await send(X2_MATERIALS_PROMPT[tap.split(':')[2]]);
+      return { handled: true, done: 'materials' };
+    case 'x2m:request':
+      await send(X2_REQUEST_PROMPT);
+      return { handled: true, done: 'request' };
+    case 'x2m:billing': return list(MENU_BILLING);
+    case 'x2m:bill:next':
+      if (!state.next_charge_at || !Number.isFinite(state.next_charge_ils)) return unsure('את מועד החיוב הבא');
+      await send(nextChargeText(state), [MENU_BUTTONS.menu]);
+      return { handled: true, done: 'next_charge' };
+    case 'x2m:bill:refund':
+      if (!state.refund_until || Number.isNaN(Date.parse(state.refund_until))) return unsure('עד מתי אפשר לקבל החזר מלא');
+      await send(refundText(state, now), [MENU_BUTTONS.menu]);
+      return { handled: true, done: 'refund' };
+    // Their own steps (cancel in the first 30 days, the add-ons price list) answer these.
+    case 'x2m:bill:cancel': case 'x2m:bill:pack': return { passOn: true };
+    default: return list(MENU_PAID); // "תפריט", "תפריט ראשי", or a row of the other menu
+  }
+}

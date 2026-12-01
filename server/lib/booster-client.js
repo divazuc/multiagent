@@ -126,7 +126,12 @@ export async function lookupBoosterLeadByPhone(phone) {
   // email is OPTIONAL on the wire: the booster is extending this response in
   // parallel (email + the real signer name after signing). Both shapes must
   // work, so absence normalizes to null and nothing downstream may require it.
-  return { leadId: data.lead_id, name: data.name, packageId: data.package_id, quoteUrl: data.quote_url, status: data.status, email: data.email ?? null };
+  // required_missing (express leads, spec 2026-12-01 §4) is optional too: Lizi's
+  // "מצב ההזמנה" lists it when Booster sends it, and points to the questionnaire when not.
+  return {
+    leadId: data.lead_id, name: data.name, packageId: data.package_id, quoteUrl: data.quote_url, status: data.status, email: data.email ?? null,
+    requiredMissing: Array.isArray(data.required_missing) ? data.required_missing.filter((k) => typeof k === 'string') : null,
+  };
 }
 
 // T5 (funnel track 1): the client said "סיימתי" in chat — tell the booster,

@@ -155,3 +155,134 @@ export const X2_FREE_TEXT = {
     VOICE_LINE,
   ].join('\n'),
 };
+
+// ── E2: Lizi's menus (spec §10) ─────────────────────────────────────────────
+// The structure is fixed here; the wording follows spec §10 until Diva's own
+// edited scripts replace it (same keys). WhatsApp limits: a list has up to 10
+// rows, 24 characters a row title and 20 for its button; reply buttons up to
+// 3, 20 characters each. No row and no button "לדבר עם דיוה" — ever.
+export const MENU_BUTTON = 'בחירה מהתפריט';
+export const MENU_TEXT = `במה אוכל לעזור? בחרו מהתפריט. ${VOICE_LINE}`;
+
+// Main menu of a lead before payment, and of a paying client.
+export const MENU_PREPAID = [
+  { id: 'x2m:status', title: 'מצב ההזמנה' },
+  { id: 'x2m:resume', title: 'להמשיך בשאלון' },
+  { id: 'x2m:question', title: 'יש לי שאלה' },
+];
+export const MENU_PAID = [
+  { id: 'x2m:status', title: 'מצב ההזמנה' },
+  { id: 'x2m:materials', title: 'לשלוח חומרים' },
+  { id: 'x2m:request', title: 'לבקש עדכון' },
+  { id: 'x2m:billing', title: 'חיוב וביטול' },
+];
+export const MENU_MATERIALS = [
+  { id: 'x2m:mat:logo', title: 'לוגו' },
+  { id: 'x2m:mat:photos', title: 'תמונות' },
+  { id: 'x2m:mat:texts', title: 'טקסטים', description: 'קישור לגוגל דרייב, לגוגל דוקס או PDF' },
+  { id: 'x2m:mat:other', title: 'משהו אחר' },
+];
+export const MENU_BILLING = [
+  { id: 'x2m:bill:next', title: 'מתי החיוב הבא' },
+  { id: 'x2m:bill:refund', title: 'עד מתי החזר מלא' },
+  { id: 'x2m:bill:cancel', title: 'לבטל את המנוי' },
+  { id: 'x2m:bill:pack', title: 'חבילת 5 עדכונים' },
+];
+
+// Reply buttons under a fixed answer.
+export const MENU_BUTTONS = {
+  menu: { id: 'x2m:menu', title: 'תפריט ראשי' },
+  request: { id: 'x2m:request', title: 'לבקש עדכון' },
+  resume: { id: 'x2m:resume', title: 'להמשיך בשאלון' },
+  question: { id: 'x2m:question', title: 'יש לי שאלה' },
+};
+
+// The six stages the client sees (spec §4 "מה הלקוח רואה"), by Booster status.
+export const STAGES = ['השאלון והחומרים', 'התשלום', 'הסקיצות בהכנה', 'בחירה ותיקונים', 'בניית האתר', 'האתר באוויר'];
+const STAGE_OF = {
+  x2_contacted: 1, x2_filling: 1, x2_materials_done: 2, x2_checkout: 2,
+  x2_paid: 3, x2_sketching: 3, x2_sketch_review: 3, x2_sketches_sent: 4, x2_revisions: 4,
+  x2_building: 5, x2_live: 6,
+};
+export const stageOf = (status) => STAGE_OF[status] ?? null;
+
+// The questionnaire's required keys (portal src/express/required.ts) in the client's words.
+const MISSING_LABEL = {
+  phoneVerified: 'כניסה עם הקוד מהוואטסאפ', contactName: 'השם שלכם', email: 'כתובת מייל',
+  'consents.privacy': 'אישור מדיניות הפרטיות', 'consents.site_terms': 'אישור התקנון',
+  businessName: 'שם העסק', what: 'במה העסק עוסק', pkg: 'בחירת החבילה', sections: 'החלקים באתר',
+  pages: 'העמודים באתר', audience: 'למי האתר פונה', where: 'איפה העסק פועל', services: 'השירותים',
+  why: 'למה לבחור בכם', theme: 'הסגנון', color: 'הצבעים', lang: 'השפה', contact: 'פרטי ההתקשרות באתר',
+};
+export function missingLabels(keys = []) {
+  const out = [];
+  for (const k of keys) {
+    const label = MISSING_LABEL[k] ?? 'עוד פרט בשאלון';
+    if (!out.includes(label)) out.push(label);
+  }
+  return out;
+}
+
+// Jerusalem time, e.g. "יום שני 14.12 בשעה 14:00".
+const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+export function dayText(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jerusalem', weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(d).map((x) => [x.type, x.value]));
+  const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday);
+  return `יום ${DAYS[wd]} ${Number(p.day)}.${Number(p.month)} בשעה ${p.hour}:${p.minute}`;
+}
+export function dateText(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', year: 'numeric' }).format(d);
+}
+
+// "מצב ההזמנה" before payment: the stage and what is missing, as bullet lines.
+export function prepaidStatusText({ status, missing = null, link }) {
+  const n = stageOf(status);
+  const lines = [`ההזמנה בשלב ${n} מתוך 6: ${STAGES[n - 1]}.`];
+  if (n === 1 && missing?.length) lines.push('מה עוד חסר:', bullets(missingLabels(missing)));
+  if (n === 1 && !missing?.length) lines.push(`מה עוד חסר אפשר לראות בשאלון: ${link}`);
+  if (n === 2) lines.push('החומרים מלאים. נשאר רק התשלום.');
+  lines.push(n === 2 ? 'להמשיך לתשלום?' : 'להמשיך בשאלון?', VOICE_LINE);
+  return lines.join('\n');
+}
+
+// "מצב ההזמנה" after payment, from Booster's state for the personal area (x_state).
+export function paidStatusText(state) {
+  const n = state.stage ?? stageOf(state.status);
+  const lines = [`ההזמנה בשלב ${n} מתוך 6: ${STAGES[n - 1]}.`];
+  const due = state.due_at ? dayText(state.due_at) : null;
+  if (n === 3 && due) lines.push(`שתי הסקיצות יגיעו אליכם עד ${due}.`);
+  if (n === 4 && state.round) lines.push(`סבב ${state.round} מתוך ${state.rounds_total ?? 3}.`);
+  const q = state.quota;
+  if (n === 6 && q && Number.isFinite(q.requests_month) && Number.isFinite(q.used)) {
+    const left = Math.max(0, q.requests_month - q.used) + (q.packs_left ?? 0);
+    lines.push(`נשארו לכם ${left} בקשות החודש.`);
+  }
+  lines.push('עוד משהו?', VOICE_LINE);
+  return lines.join('\n');
+}
+
+export const X2_MATERIALS_PROMPT = {
+  logo: `שלחו לי כאן את הלוגו, כתמונה או כקובץ. ${VOICE_LINE}`,
+  photos: `שלחו לי כאן את התמונות, כמה שרוצים. ${VOICE_LINE}`,
+  texts: `שלחו לי כאן קישור לגוגל דרייב, לגוגל דוקס או קובץ PDF. ${VOICE_LINE}`,
+  other: `מה תרצו לשלוח? כתבו או הקליטו לי הודעה קולית.`,
+};
+export const X2_REQUEST_PROMPT = 'מה לשנות? כתבו או הקליטו לי הודעה קולית.';
+
+// "חיוב וביטול", from the same state.
+export function nextChargeText({ next_charge_at, next_charge_ils }) {
+  return [`החיוב הבא: ${dateText(next_charge_at)}, ${priceText(next_charge_ils)}.`, 'עוד משהו?', VOICE_LINE].join('\n');
+}
+export function refundText({ refund_until }, now = Date.now()) {
+  const open = Date.parse(refund_until) >= now;
+  return [
+    open ? `אפשר לקבל החזר מלא עד ${dateText(refund_until)}.` : `תקופת ההחזר המלא הסתיימה ב-${dateText(refund_until)}.`,
+    'עוד משהו?', VOICE_LINE,
+  ].join('\n');
+}

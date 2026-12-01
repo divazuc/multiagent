@@ -113,6 +113,7 @@ async function io() {
     sendText: wa.sendWhatsAppMessage,
     sendButtons: wa.sendWhatsAppButtons,
     sendCode: wa.sendWhatsAppAuthCode,
+    sendList: wa.sendWhatsAppList,
     notify: (kind, text) => notifyDiva({ kind: KIND[kind], text }),
   };
 }
@@ -191,6 +192,9 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   const link = (deps.env ?? process.env).X2_QUESTIONNAIRE_URL || DEFAULT_QUESTIONNAIRE_URL;
   const text = messageText(message);
   const tap = tapId(message);
+  const menus = deps.menus ?? await import('./x2-menus.js');
+  const menusOn = menus.menusOn(deps.env ?? process.env);
+  const menuId = menusOn ? menus.menuTap(message) : null;
   const iso = new Date(now).toISOString();
   const row = {
     business_id: businessId, phone,
@@ -238,7 +242,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   }
 
   // 3. "יש לי שאלה"
-  if (tap === 'x2:question') {
+  if (tap === 'x2:question' || menuId === 'x2m:question') {
     await save();
     await out.sendText({ to: from, text: X2_ASK, businessId });
     return 'ask';
@@ -246,7 +250,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
 
   // 4. The code again: an X2 code, "קוד", "לשלוח קוד חדש", or "מתחילים" after the code expired.
   const lastCodeLive = row.last_code_at && now - Date.parse(row.last_code_at) < CODE_TTL_MS;
-  const wantsCode = tap === 'x2:code' || x2 || asksForCode(text) || (tap === 'x2:start' && !lastCodeLive);
+  const wantsCode = tap === 'x2:code' || menuId === 'x2m:resume' || x2 || asksForCode(text) || (tap === 'x2:start' && !lastCodeLive);
   if (tap === 'x2:start' && lastCodeLive) {
     await save();
     await out.sendButtons({ to: from, text: x2Resume({ link, newCode: false }), buttons: RESEND_BUTTONS, businessId });
@@ -259,7 +263,17 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     return r === 'sent' ? 'code' : r;
   }
 
-  // 5. Anything else: Diva's "not sure" sentence (once in 30 minutes) and a line to her.
+  // 5. The menus (E2, LIZI_X2_MENUS=on): a menu tap, "תפריט", or a message
+  //    with nothing in it → the menu or its fixed answer.
+  if (menusOn) {
+    const done = await menus.handlePrepaidMenu({
+      businessId, from, text, tap: menuId, who, link,
+      lookupLead: deps.lookupLead,
+    }, out);
+    if (done) { await save(); return done; }
+  }
+
+  // 6. Anything else: Diva's "not sure" sentence (once in 30 minutes) and a line to her.
   const said = row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS;
   if (!said) row.last_unsure_at = iso;
   await save();

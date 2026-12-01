@@ -156,6 +156,60 @@ export async function sendWhatsAppButtons({ to, text, buttons, businessId }) {
   }
 }
 
+// A list message inside the 24-hour window (Lizi's menus, spec 2026-12-01 §10):
+// one button that opens up to 10 rows; row title up to 24 characters, the
+// button up to 20. The tap comes back as an interactive list_reply with the row's id.
+export function listBody({ to, text, button, rows }) {
+  return {
+    messaging_product: 'whatsapp',
+    recipient_type:    'individual',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'list',
+      body: { text },
+      action: {
+        button,
+        sections: [{ rows: rows.map(r => ({ id: r.id, title: r.title, ...(r.description ? { description: r.description } : {}) })) }],
+      },
+    },
+  };
+}
+
+export async function sendWhatsAppList({ to, text, button, rows, businessId }) {
+  try {
+    const { data: biz } = await supabase
+      .from('businesses')
+      .select('wa_phone_number_id, wa_access_token')
+      .eq('id', businessId)
+      .maybeSingle();
+
+    const phoneNumberId = biz?.wa_phone_number_id ?? process.env.WHATSAPP_PHONE_NUMBER_ID;
+    const token         = biz?.wa_access_token     ?? process.env.WHATSAPP_ACCESS_TOKEN;
+
+    if (!phoneNumberId || !token) {
+      console.error('[wa-send] missing credentials for business', businessId);
+      return;
+    }
+
+    const res = await fetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization:  `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(listBody({ to, text, button, rows })),
+    });
+
+    const data = await res.json();
+    if (!res.ok) console.error('[wa-send] list API error:', JSON.stringify(data));
+    recordSentMessageId(data?.messages?.[0]?.id);
+    return data;
+  } catch (e) {
+    console.error('[wa-send] list fetch error:', e.message);
+  }
+}
+
 // The login code in the approved AUTHENTICATION template (login_code, Meta's
 // fixed wording, a copy-code button, 10 minutes). The code fills the body and
 // the button — Meta requires it in both. Allowed outside the 24-hour window.

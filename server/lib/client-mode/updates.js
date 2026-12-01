@@ -203,7 +203,7 @@ export function updateText(kind, { title, track_url: url, billed_hours: hours, c
   const spent = typeof hours === 'number' && hours > 0 ? `\nזמן העבודה: ${hoursText(hours)}` : '';
   switch (kind) {
     case 'in_work': return `${hi}הבקשה "${t}" בטיפול עכשיו.${link}\nאעדכן שוב כשהיא מוכנה.`;
-    case 'returned': return `${hi}קיבלתי את ההערות על "${t}", אנחנו חוזרים לעבוד על זה. אעדכן כשזה מוכן.`;
+    case 'returned': return `${hi}קיבלתי את ההערות על "${t}", והבקשה חוזרת לעבודה. אעדכן כשהיא מוכנה.`;
     case 'ready': return `${hi}הבקשה "${t}" מוכנה ✅${spent}${details}\n${CLOSE_QUESTION}`;
     case 'approved': return `תודה! הבקשה "${t}" סגורה 🙏`;
     case 'reminder': return `${hi}רציתי להזכיר שהבקשה "${t}" מוכנה ומחכה לאישור שלך.${details}\n${CLOSE_QUESTION}`;
