@@ -152,3 +152,57 @@ export async function sendWhatsAppButtons({ to, text, buttons, businessId }) {
     console.error('[wa-send] buttons fetch error:', e.message);
   }
 }
+
+// The login code in the approved AUTHENTICATION template (login_code, Meta's
+// fixed wording, a copy-code button, 10 minutes). The code fills the body and
+// the button — Meta requires it in both. Allowed outside the 24-hour window.
+export async function sendWhatsAppAuthCode({ to, code, businessId, templateName = 'login_code', langCode = 'he' }) {
+  try {
+    const { data: biz } = await supabase
+      .from('businesses')
+      .select('wa_phone_number_id, wa_access_token')
+      .eq('id', businessId)
+      .maybeSingle();
+
+    const phoneNumberId = biz?.wa_phone_number_id ?? process.env.WHATSAPP_PHONE_NUMBER_ID;
+    const token         = biz?.wa_access_token     ?? process.env.WHATSAPP_ACCESS_TOKEN;
+
+    if (!phoneNumberId || !token || !code) {
+      console.error('[wa-send] missing auth-template credentials/code for business', businessId);
+      return;
+    }
+
+    const res = await fetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization:  `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(authCodeBody({ to, code, templateName, langCode })),
+    });
+
+    const data = await res.json();
+    if (!res.ok) console.error('[wa-send] auth template API error:', JSON.stringify(data?.error ?? {}).replace(/\d{6}/g, '******'));
+    recordSentMessageId(data?.messages?.[0]?.id);
+    return data;
+  } catch (e) {
+    console.error('[wa-send] auth template fetch error:', e.message);
+  }
+}
+
+export function authCodeBody({ to, code, templateName = 'login_code', langCode = 'he' }) {
+  return {
+    messaging_product: 'whatsapp',
+    recipient_type:    'individual',
+    to,
+    type: 'template',
+    template: {
+      name: templateName,
+      language: { code: langCode },
+      components: [
+        { type: 'body', parameters: [{ type: 'text', text: String(code) }] },
+        { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: String(code) }] },
+      ],
+    },
+  };
+}

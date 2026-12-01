@@ -194,6 +194,7 @@ async function clientGate(value) {
       phoneNumberId: value?.metadata?.phone_number_id,
       from: value?.messages?.[0]?.from,
       message: value?.messages?.[0],
+      profileName: value?.contacts?.[0]?.profile?.name ?? null,
     });
   } catch (e) {
     console.error('[wa-inbound] client gate failed — leads pipeline:', e.message);

@@ -12,6 +12,7 @@
 //   contact WITH an active express lead (meeting..materials) → leads (spec assumption 3)
 //   portal (or booster) error                           → leads + a log line (assumption 2)
 //   contact → client mode: stored in client_messages, never in the leads tables
+//   not a contact, LIZI_X2=on, an express lead or a new number → x2-entry.js
 //
 // FAILS SOFT toward the leads pipeline, the opposite of the contact gate: a
 // lead that gets no answer is a lead lost, a client who once gets a leads
@@ -47,6 +48,8 @@ let handlerFn = null;
 export function _setHandlerForTest(fn) { handlerFn = fn; }
 let tapFn = null;
 export function _setTapForTest(fn) { tapFn = fn; }
+let x2HandlerFn = null;
+export function _setX2HandlerForTest(fn) { x2HandlerFn = fn; }
 
 const lookupCache = new Map(); // normalized phone → { at, contact }
 export function _clearCacheForTest() { lookupCache.clear(); }
@@ -150,22 +153,44 @@ function messageRow({ businessId, from, message, contact, handled }) {
   };
 }
 
-export async function routeClientMessage({ phoneNumberId, from, message }, now = Date.now()) {
+// Express leads (x2-entry.js, LIZI_X2=on): a sender who is not a portal
+// contact. A failure before the claim → leads; after it the message is ours.
+async function routeX2({ businessId, from, message, profileName }) {
+  let mod, claim;
+  try {
+    mod = await import('./x2-entry.js');
+    claim = await mod.claimsX2({ businessId, from, message }, { lookupLead: boosterLookupFn ?? undefined });
+  } catch (e) {
+    console.error('[client-gate] express check failed — leads pipeline:', e.message);
+    return false;
+  }
+  if (!claim) return false;
+  try {
+    await (x2HandlerFn ?? mod.handleX2Message)({ businessId, from, message, profileName, claim });
+  } catch (e) {
+    console.error('[client-gate] express handler failed:', e.message);
+  }
+  return true;
+}
+
+export async function routeClientMessage({ phoneNumberId, from, message, profileName = null }, now = Date.now()) {
   if (!phoneNumberId || !from) return false;
   const phone = normalizeIlPhone(from);
   if (!phone) return false; // portal directory holds Israeli numbers only
+  const x2 = process.env.LIZI_X2 === 'on';
 
-  let store, biz;
+  let store, biz, clientModeOn = false;
   try {
     store = await getDb();
     biz = await store.getBusinessByPhoneNumberId(phoneNumberId);
     if (!biz) return false;
     // Missing column (SQL not applied yet) throws → leads, as before.
-    if (!(await store.isClientModeEnabled(biz.id))) return false;
+    clientModeOn = await store.isClientModeEnabled(biz.id);
   } catch (e) {
     console.error('[client-gate] business / switch lookup failed — leads pipeline:', e.message);
-    return false;
+    if (!biz) return false;
   }
+  if (!clientModeOn && !x2) return false;
 
   let contact;
   try {
@@ -174,7 +199,8 @@ export async function routeClientMessage({ phoneNumberId, from, message }, now =
     console.error('[client-gate] portal lookup failed — leads pipeline:', e.message);
     return false;
   }
-  if (!contact) return false;
+  if (!contact) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
+  if (!clientModeOn) return false; // a client, but client mode is off: leads, as before
 
   try {
     const lookupLead = boosterLookupFn
