@@ -12,7 +12,8 @@
 //   contact WITH an active express lead (meeting..materials) → leads (spec assumption 3)
 //   portal (or booster) error                           → leads + a log line (assumption 2)
 //   contact → client mode: stored in client_messages, never in the leads tables
-//   not a contact, LIZI_X2=on, an express lead or a new number → x2-entry.js
+//   not a contact, LIZI_X2=on for this business (LIZI_X2_BUSINESS_ID), an express
+//   lead or a new number → x2-entry.js
 //
 // FAILS SOFT toward the leads pipeline, the opposite of the contact gate: a
 // lead that gets no answer is a lead lost, a client who once gets a leads
@@ -177,7 +178,6 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   if (!phoneNumberId || !from) return false;
   const phone = normalizeIlPhone(from);
   if (!phone) return false; // portal directory holds Israeli numbers only
-  const x2 = process.env.LIZI_X2 === 'on';
 
   let store, biz, clientModeOn = false;
   try {
@@ -190,6 +190,10 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     console.error('[client-gate] business / switch lookup failed — leads pipeline:', e.message);
     if (!biz) return false;
   }
+  // Express leads: only on the one business the switch names (other tenants'
+  // new numbers stay with their own leads bots, whatever LIZI_X2 says).
+  const x2 = process.env.LIZI_X2 === 'on' && Boolean(process.env.LIZI_X2_BUSINESS_ID)
+    && biz.id === process.env.LIZI_X2_BUSINESS_ID;
   if (!clientModeOn && !x2) return false;
 
   let contact;

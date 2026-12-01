@@ -28,6 +28,7 @@ const tap = (id, title) => ({ id: crypto.randomUUID(), type: 'interactive', inte
 function world({ x2On = true, clientMode = true, contact = null, lead = null, leadsBot = false,
   portal = 'ok', sessionErr = null } = {}) {
   process.env.LIZI_X2 = x2On ? 'on' : '';
+  process.env.LIZI_X2_BUSINESS_ID = BIZ;
   const sessions = new Map();
   const sent = [];       // { kind: text|buttons|code, to, text?, buttons?, code? }
   const notes = [];      // { kind, text }
@@ -273,4 +274,13 @@ test('a session older than 30 days starts over with the welcome', async () => {
   w.tick(31 * 24 * 3600 * 1000);
   await w.say(txt('שלום שוב'));
   assert.equal(w.sent.filter((s) => s.kind === 'buttons' && /כיף שכתבתם/.test(s.text)).length, 2);
+});
+
+test('another business on the same server: LIZI_X2=on never takes its new numbers', async () => {
+  const w = world();
+  process.env.LIZI_X2_BUSINESS_ID = 'some-other-business';
+  assert.equal(await w.say(txt('X2-L')), false);
+  delete process.env.LIZI_X2_BUSINESS_ID;
+  assert.equal(await w.say(txt('X2-L')), false);
+  assert.equal(w.sent.length, 0);
 });

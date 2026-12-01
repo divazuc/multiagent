@@ -4,7 +4,8 @@
 // approved authentication template.
 //
 // Called from the client gate (gate.js) for a sender who is NOT a portal
-// contact — existing clients keep client mode. Off unless LIZI_X2=on.
+// contact — existing clients keep client mode. Off unless LIZI_X2=on, and only
+// for the business in LIZI_X2_BUSINESS_ID (the 055 number; other tenants never).
 //
 //   the text carries X2-L / X2-S (also with a campaign suffix, X2-L-fb1)  → X2
 //   a Booster lead in a pre-payment x2_* status, or an open X2 session    → X2
@@ -32,8 +33,6 @@ import {
   x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
   WELCOME_BUTTONS, RESEND_BUTTONS,
 } from './x2-texts.js';
-
-export const x2On = (env = process.env) => env.LIZI_X2 === 'on';
 
 export const CODE_GAP_MS = 60 * 1000;           // at most one code request a minute
 export const CODE_TTL_MS = 10 * 60 * 1000;      // the template says 10 minutes
