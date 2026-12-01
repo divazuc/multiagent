@@ -1,0 +1,243 @@
+// Booster's messages to express leads, sent by Lizi (lib/client-mode/x2-outbox.js,
+// step E1b): free text inside the 24h window, the approved template outside it,
+// a ready message to Diva while the template is not approved, never two
+// reminders a day. Fake log, fake WhatsApp — nothing is sent.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+
+process.env.SUPABASE_URL = 'http://supabase.invalid';
+process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
+process.env.BOT_WEBHOOK_SECRET = 'test-secret-0123456789abcdef';
+
+const ob = await import('../lib/client-mode/x2-outbox.js');
+const texts = await import('../lib/client-mode/x2-texts.js');
+const { default: router } = await import('../routes/booster-webhook.js');
+
+const BIZ = '86efa161-divaz';
+const PHONE = '0528250088'; // Diva's own number — the only phone tests may use
+const TO = '972528250088';
+const T0 = Date.parse('2026-12-02T10:00:00+02:00');
+const HOUR = 3600 * 1000;
+
+const PARAMS = {
+  x2_materials_daily: { business: 'סטודיו בדיקה', missing: ['צבע ראשי', 'תיאור השירותים'], link: 'https://divazuc.com/express/q' },
+  x2_pay_reminder: { business: 'סטודיו בדיקה', pay_url: 'https://divazuc.com/express/start?t=tok1', pay_token: 'tok1' },
+  x2_purge_d7: { business: 'סטודיו בדיקה', date: 'יום ראשון 28.12', missing: ['צבע ראשי'], link: 'https://divazuc.com/express/q' },
+  x2_purge_d5: { business: 'סטודיו בדיקה', date: 'יום ראשון 28.12', missing: [], link: 'https://divazuc.com/express/q' },
+  x2_purge_d1: { business: 'סטודיו בדיקה', link: 'https://divazuc.com/express/q' },
+  x2_materials_done: { business: 'סטודיו בדיקה', package_name: 'דף נחיתה', price: 199, pay_url: 'https://divazuc.com/express/start?t=tok1', pay_token: 'tok1', later: ['לוגו'] },
+  x2_paid: { business: 'סטודיו בדיקה', due: 'יום רביעי 17.12, 14:00' },
+  x2_sketches_ready: { business: 'סטודיו בדיקה', url: 'https://portal.divdev.co/x/abc' },
+  x2_change_ready: { title: 'החלפת תמונה', url: 'https://portal.divdev.co/x/abc' },
+  x2_change_live: { title: 'החלפת תמונה', url: 'https://example.com' },
+};
+
+function world({ on = true, approved = '', lastInbound = null, standdown = false, logDown = false, sendOk = true } = {}) {
+  const rows = new Map();
+  const sent = [];
+  const notes = [];
+  let now = T0;
+  let n = 0;
+  const msg = () => (sendOk ? { messages: [{ id: `wamid.${++n}` }] } : { error: { code: 131047 } });
+  ob._setDepsForTest({
+    now: () => now,
+    env: { LIZI_X2_REMINDERS: on ? 'on' : '', LIZI_X2_BUSINESS_ID: BIZ, LIZI_X2_TEMPLATES: approved },
+    db: {
+      async getEvent(id) { if (logDown) throw new Error('down'); return rows.get(id) ?? null; },
+      async countToday(b, p, day) {
+        return [...rows.values()].filter((r) => r.business_id === b && r.phone === p && r.day === day && ['sending', 'sent', 'held'].includes(r.status)).length;
+      },
+      async claim(row) { if (rows.has(row.event_id)) return false; rows.set(row.event_id, { ...row }); return true; },
+      async mark(id, patch) { rows.set(id, { ...rows.get(id), ...patch }); },
+      async lastInbound() { return lastInbound; },
+    },
+    io: {
+      async sendText(a) { sent.push({ via: 'text', ...a }); return msg(); },
+      async sendButtons(a) { sent.push({ via: 'buttons', ...a }); return msg(); },
+      async sendTemplate(a) { sent.push({ via: 'template', ...a }); return msg(); },
+      async notify(text) { notes.push(text); return true; },
+      async standdown() { return standdown; },
+    },
+  });
+  let ev = 0;
+  const push = (key, { params = PARAMS[key], lead = {}, id = `ev-${++ev}` } = {}) =>
+    ob.deliverX2Message({ eventId: id, payload: { key, params }, lead: { phone: PHONE, name: 'דיוה', status: 'x2_filling', ...lead } });
+  return { rows, sent, notes, push, setNow: (t) => { now = t; } };
+}
+
+test('off by default: 409 off, nothing sent — Booster keeps its ready message', async () => {
+  const w = world({ on: false });
+  const r = await w.push('x2_materials_daily');
+  assert.equal(r.http, 409);
+  assert.equal(r.body.status, 'off');
+  assert.equal(w.sent.length, 0);
+});
+
+test('inside the 24h window: the free text with bullet lines and reply buttons', async () => {
+  const w = world({ lastInbound: new Date(T0 - 2 * HOUR).toISOString() });
+  const r = await w.push('x2_materials_daily');
+  assert.equal(r.http, 200);
+  assert.deepEqual([r.body.status, r.body.channel], ['sent', 'text']);
+  assert.equal(w.sent[0].via, 'buttons');
+  assert.equal(w.sent[0].to, TO);
+  assert.match(w.sent[0].text, /^שלום דיוה, כאן ליזי\./);
+  assert.match(w.sent[0].text, /\n• צבע ראשי\n• תיאור השירותים\n/);
+  assert.deepEqual(w.sent[0].buttons.map((b) => b.title), ['להשלים עכשיו', 'יש לי שאלה', 'לא מעוניינים']);
+  assert.equal(w.rows.get('ev-1').status, 'sent');
+});
+
+test('Booster\'s lead time counts for the window too', async () => {
+  const w = world();
+  const r = await w.push('x2_paid', { lead: { status: 'x2_paid', last_inbound_at: new Date(T0 - HOUR).toISOString() } });
+  assert.equal(r.body.channel, 'text');
+});
+
+test('outside the window, template not approved: a ready message to Diva, held', async () => {
+  const w = world({ lastInbound: new Date(T0 - 30 * HOUR).toISOString() });
+  const r = await w.push('x2_pay_reminder');
+  assert.deepEqual([r.http, r.body.status, r.body.channel, r.body.reason], [200, 'held', 'diva', 'template_not_approved']);
+  assert.equal(w.sent.length, 0);
+  assert.equal(w.notes.length, 1);
+  assert.match(w.notes[0], /אפשר לשלוח בעצמך/);
+  assert.match(w.notes[0], /https:\/\/divazuc\.com\/express\/start\?t=tok1/);
+  // A held message is the day's message.
+  const again = await w.push('x2_purge_d7');
+  assert.equal(again.body.reason, 'already_today');
+});
+
+test('outside the window, template approved: the template with its params and buttons', async () => {
+  const w = world({ approved: 'x2_pay_reminder,x2_materials_reminder_2' });
+  const r = await w.push('x2_pay_reminder');
+  assert.deepEqual([r.body.status, r.body.channel], ['sent', 'template']);
+  const t = w.sent[0];
+  assert.equal(t.templateName, 'x2_pay_reminder');
+  assert.deepEqual(t.bodyParams, ['דיוה', 'סטודיו בדיקה']);
+  assert.deepEqual(t.buttonParams, [
+    { sub_type: 'url', value: 'tok1' },
+    { sub_type: 'quick_reply', value: 'x2:question' },
+    { sub_type: 'quick_reply', value: 'x2:optout' },
+  ]);
+  w.setNow(T0 + 24 * HOUR);
+  await w.push('x2_materials_daily', { params: { ...PARAMS.x2_materials_daily, variant: 2 } });
+  assert.equal(w.sent[1].templateName, 'x2_materials_reminder_2');
+  assert.deepEqual(w.sent[1].bodyParams, ['דיוה', 'סטודיו בדיקה', '2 פרטים', 'https://divazuc.com/express/q']);
+});
+
+test('"all" approves every template; purge warnings say "רק התשלום" when nothing is missing', async () => {
+  const w = world({ approved: 'all' });
+  await w.push('x2_purge_d5');
+  assert.deepEqual(w.sent[0].bodyParams, ['דיוה', '5', 'יום ראשון 28.12', 'סטודיו בדיקה', 'רק התשלום', 'https://divazuc.com/express/q']);
+});
+
+test('never two reminders a day; the next day it goes', async () => {
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+  assert.equal((await w.push('x2_materials_daily')).body.status, 'sent');
+  const second = await w.push('x2_purge_d7');
+  assert.deepEqual([second.http, second.body.status, second.body.reason], [200, 'skipped', 'already_today']);
+  assert.equal(w.sent.length, 1);
+  w.setNow(T0 + 24 * HOUR);
+  assert.equal((await w.push('x2_purge_d7', { lead: { last_inbound_at: new Date(T0 + 23 * HOUR).toISOString() } })).body.status, 'sent');
+});
+
+test('a response to the lead\'s own step goes out even after the day\'s reminder', async () => {
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+  await w.push('x2_materials_daily');
+  const r = await w.push('x2_materials_done', { lead: { status: 'x2_materials_done' } });
+  assert.equal(r.body.status, 'sent');
+  assert.match(w.sent[1].text, /• דף נחיתה: 199 ₪ \+ מע"מ לחודש/);
+  // …and after it, no reminder that day.
+  assert.equal((await w.push('x2_pay_reminder')).body.reason, 'already_today');
+});
+
+test('the same event twice: one message; a failed send is tried again; "sending" never resends', async () => {
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+  await w.push('x2_paid', { id: 'e1' });
+  const again = await w.push('x2_paid', { id: 'e1' });
+  assert.deepEqual([again.body.status, again.body.deduped], ['sent', true]);
+  assert.equal(w.sent.length, 1);
+
+  w.rows.set('e2', { event_id: 'e2', status: 'sending' });
+  assert.equal((await w.push('x2_paid', { id: 'e2' })).body.reason, 'maybe_sent');
+  assert.equal(w.sent.length, 1);
+
+  const f = world({ lastInbound: new Date(T0 - HOUR).toISOString(), sendOk: false });
+  const r1 = await f.push('x2_materials_daily', { id: 'e3' });
+  assert.deepEqual([r1.http, r1.body.status], [502, 'failed']);
+  assert.equal(f.rows.get('e3').status, 'failed');
+  // A failed row does not block the retry of the same reminder that day.
+  const r2 = await f.push('x2_materials_daily', { id: 'e3' });
+  assert.equal(r2.http, 502);
+  assert.equal(f.sent.length, 2);
+  assert.equal(f.rows.get('e3').attempts, 2);
+});
+
+test('guards: missing params, unknown key, bad phone, paid lead, Diva in the chat, log down', async () => {
+  const w = world();
+  const a = await w.push('x2_pay_reminder', { params: { pay_url: 'x' } });
+  assert.deepEqual([a.body.reason, a.body.missing], ['missing_params', ['pay_token']]);
+  assert.equal((await w.push('x2_nope')).body.reason, 'unknown_key');
+  assert.equal((await w.push('x2_paid', { lead: { phone: '12' } })).body.reason, 'bad_phone');
+  assert.equal((await w.push('x2_materials_daily', { lead: { status: 'x2_paid' } })).body.reason, 'not_prepaid');
+  assert.equal((await w.push('x2_materials_daily', { params: { ...PARAMS.x2_materials_daily, missing: [] } })).body.reason, 'missing_params');
+
+  const s = world({ standdown: true, lastInbound: new Date(T0 - HOUR).toISOString() });
+  assert.equal((await s.push('x2_materials_daily')).body.reason, 'diva_in_chat');
+  assert.equal((await s.push('x2_paid')).body.status, 'sent'); // a response still goes
+
+  const d = world({ logDown: true, lastInbound: new Date(T0 - HOUR).toISOString() });
+  const r = await d.push('x2_materials_daily');
+  assert.deepEqual([r.http, r.body.reason], [502, 'log_unavailable']);
+  assert.equal(d.sent.length, 0);
+});
+
+test('Booster\'s own wording (its text bank) is used inside the window when it sends one', async () => {
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+  await ob.deliverX2Message({ eventId: 'b1', payload: { key: 'x2_paid', params: PARAMS.x2_paid, text: 'נוסח מהמאגר. רוצים להוסיף משהו?' }, lead: { phone: PHONE } });
+  assert.equal(w.sent[0].text, 'נוסח מהמאגר. רוצים להוסיף משהו?');
+});
+
+test('every wording: plural voice rules, ends with a question, buttons fit WhatsApp', () => {
+  for (const [key, def] of Object.entries(ob.X2_MESSAGES)) {
+    const params = { name: 'דיוה', ...PARAMS[key] };
+    const text = texts.X2_FREE_TEXT[key](params);
+    assert.doesNotMatch(text, /אנחנו|חבילות אקספרס|חבילת אקספרס/, key);
+    assert.match(text, /\?/, `${key} asks a question`);
+    assert.ok(text.length <= 1024, `${key} fits an interactive body`);
+    assert.ok(def.buttons.length >= 1 && def.buttons.length <= 3, key);
+    for (const b of def.buttons) assert.ok(b.title.length <= 20, `${key}: ${b.title}`);
+    assert.doesNotMatch(def.buttons.map((b) => b.title).join(' '), /דיוה/, `${key}: never "talk to Diva"`);
+    const tpl = def.template(params);
+    for (const p of tpl.params) assert.ok(p && !/\n/.test(p), `${key}: template param without a line break`);
+    assert.ok(tpl.buttons.length <= 3, key);
+  }
+});
+
+test('the webhook route: x2_message gets Lizi\'s answer; "off" is not remembered', async () => {
+  const w = world({ on: false });
+  const app = express();
+  app.use(express.json());
+  app.use(router);
+  const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  const post = async (body) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/booster-webhook`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.BOT_WEBHOOK_SECRET}` },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: await res.json() };
+  };
+  try {
+    const body = { event_id: 'route-1', lead_id: 'PWTEST-x2', event: 'x2_message', payload: { key: 'x2_paid', params: PARAMS.x2_paid }, lead: { phone: PHONE, name: 'דיוה' } };
+    const off = await post(body);
+    assert.deepEqual([off.status, off.json.status], [409, 'off']);
+    world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+    const on = await post(body);
+    assert.deepEqual([on.status, on.json.status, on.json.channel], [200, 'sent', 'text']);
+    const dup = await post(body);
+    assert.equal(dup.json.deduped, true);
+  } finally {
+    server.close();
+    ob._setDepsForTest(null);
+  }
+});

@@ -50,7 +50,7 @@ export async function sendWhatsAppMessage({ to, text, businessId }) {
 // 24-hour customer-service window (e.g. follow-ups). The template must be
 // approved in WhatsApp Manager; bodyParams fill {{1}}, {{2}}… in order.
 // buttonPayloads: the payload each quick-reply button returns, by its index.
-export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', bodyParams = [], buttonPayloads = [], businessId }) {
+export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', bodyParams = [], buttonPayloads = [], buttonParams = null, businessId }) {
   try {
     const { data: biz } = await supabase
       .from('businesses')
@@ -74,9 +74,12 @@ export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', 
         parameters: bodyParams.map(text => ({ type: 'text', text: String(text) })),
       });
     }
-    buttonPayloads.forEach((payload, index) => components.push({
-      type: 'button', sub_type: 'quick_reply', index: String(index),
-      parameters: [{ type: 'payload', payload: String(payload) }],
+    // buttonParams: [{ sub_type: 'quick_reply'|'url', value }] in the template's button order
+    // (a URL button's value is the dynamic suffix). Otherwise quick replies only.
+    const buttons = buttonParams ?? buttonPayloads.map((value) => ({ sub_type: 'quick_reply', value }));
+    buttons.forEach(({ sub_type, value }, index) => components.push({
+      type: 'button', sub_type, index: String(index),
+      parameters: [sub_type === 'url' ? { type: 'text', text: String(value) } : { type: 'payload', payload: String(value) }],
     }));
     if (components.length) template.components = components;
 

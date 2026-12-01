@@ -1,0 +1,283 @@
+// Booster's messages to express leads, sent by Lizi (spec 2026-12-01 §9, §11,
+// "לוח התזכורות"; step E1b). Booster decides WHAT goes out and WHEN (its daily
+// board, D2: once a day, priority, Shabbat and holidays, stop on payment or
+// removal) and pushes each message to POST /booster-webhook as
+//
+//   { event: 'x2_message', event_id, payload: { key, params }, lead: { phone, name, status, last_inbound_at? } }
+//
+// Lizi only picks the channel and sends:
+//   the lead wrote in the last 24 hours → the free text (x2-texts.js) with reply buttons
+//   otherwise                           → the approved Meta template of the key
+//   template not approved yet           → a ready message to Diva (Booster / Telegram), 'held'
+// and answers Booster with what happened, for its message log:
+//   200 { ok, status: 'sent', channel: 'text'|'template', wa_message_id }
+//   200 { ok, status: 'held', channel: 'diva', reason, text }
+//   200 { ok, status: 'skipped', reason }          — nothing went out, and a retry would not change it
+//   409 { ok: false, status: 'off' }               — Lizi does not send these yet: Booster keeps its ready message
+//   502 { ok: false, status: 'failed', reason }    — try again
+//
+// Never two reminders a day to the same lead, and no reminder on a day that
+// already had a message (x2_outbox_log, one row per event). A message that
+// answers the lead's own step (materials done, paid, sketches…) always goes.
+//
+// Off unless LIZI_X2_REMINDERS=on and LIZI_X2_BUSINESS_ID is set. Templates go
+// out only when their Meta name is listed in LIZI_X2_TEMPLATES (or 'all').
+
+import { normalizeIlPhone } from '../booster-client.js';
+import { waPhone, inWindow } from './updates.js';
+import { X2_PREPAID_STATUSES } from './x2-entry.js';
+import { X2_FREE_TEXT, X2_BUTTONS as B } from './x2-texts.js';
+
+export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
+
+const OPT_OUT_BUTTONS = [B.question, B.optOut];
+const missingShort = (m) => (m?.length ? (m.length === 1 ? 'פרט אחד' : `${m.length} פרטים`) : 'רק התשלום');
+const missingInForm = (m) => (m?.length ? `${missingShort(m)} בשאלון` : 'רק התשלום');
+const nm = (p) => p.name || 'לכם';
+const bz = (p) => p.business || 'העסק שלכם';
+const qr = (...bs) => bs.map((b) => ({ sub_type: 'quick_reply', value: b.id }));
+const urlBtn = (suffix) => ({ sub_type: 'url', value: suffix });
+
+// key → { need: params that must be there, buttons: reply buttons inside the
+// window, template: (p) => { name, params, buttons } — names and order as in
+// lizi-wa-bot/אפיונים/2026-12-01-תבניות-אקספרס-לאישור.md }
+export const X2_MESSAGES = {
+  x2_materials_daily: {
+    need: ['missing', 'link'],
+    buttons: [B.start, B.question, B.optOut],
+    template: (p) => ({
+      name: p.variant === 2 ? 'x2_materials_reminder_2' : 'x2_materials_reminder',
+      params: [nm(p), bz(p), missingShort(p.missing), p.link],
+      buttons: qr(B.start, B.question, B.optOut),
+    }),
+  },
+  x2_pay_reminder: {
+    need: ['pay_url', 'pay_token'],
+    buttons: OPT_OUT_BUTTONS,
+    template: (p) => ({ name: 'x2_pay_reminder', params: [nm(p), bz(p)], buttons: [urlBtn(p.pay_token), ...qr(B.question, B.optOut)] }),
+  },
+  x2_purge_d7: {
+    need: ['date', 'link'],
+    buttons: [B.resume, B.question, B.optOut],
+    template: (p) => ({
+      name: 'x2_purge_d7', params: [nm(p), bz(p), p.date, missingInForm(p.missing), p.link],
+      buttons: qr(B.resume, B.question, B.optOut),
+    }),
+  },
+  x2_purge_d5: {
+    need: ['date', 'link'],
+    buttons: [B.resume, B.question, B.optOut],
+    template: (p) => ({
+      name: 'x2_purge_d5', params: [nm(p), String(p.days_left ?? 5), p.date, bz(p), missingInForm(p.missing), p.link],
+      buttons: qr(B.resume, B.question, B.optOut),
+    }),
+  },
+  x2_purge_d1: {
+    need: ['link'],
+    buttons: [B.today, B.later],
+    template: (p) => ({ name: 'x2_purge_d1', params: [nm(p), 'מחר', bz(p), p.link], buttons: qr(B.today, B.later) }),
+  },
+  x2_materials_done: {
+    need: ['package_name', 'price', 'pay_url', 'pay_token'],
+    buttons: [B.question],
+    template: (p) => ({
+      name: 'x2_materials_done', params: [nm(p), bz(p), p.package_name, String(p.price)],
+      buttons: [urlBtn(p.pay_token), ...qr(B.question)],
+    }),
+  },
+  x2_paid: {
+    need: ['due'],
+    buttons: [B.noThanks, B.addMaterials],
+    template: (p) => ({ name: 'x2_paid', params: [nm(p), bz(p), p.due], buttons: qr(B.noThanks, B.addMaterials) }),
+  },
+  x2_sketches_ready: {
+    need: ['url'],
+    buttons: [B.sketch1, B.sketch2, B.sketchNotes],
+    template: (p) => ({ name: 'x2_sketches_ready', params: [nm(p), bz(p), p.url], buttons: qr(B.sketch1, B.sketch2, B.sketchNotes) }),
+  },
+  x2_change_ready: {
+    need: ['title', 'url'],
+    buttons: [B.publish, B.changeNotes],
+    template: (p) => ({ name: 'x2_change_ready', params: [nm(p), p.title, p.url], buttons: qr(B.publish, B.changeNotes) }),
+  },
+  x2_change_live: {
+    need: ['title', 'url'],
+    buttons: [B.liveOk, B.liveNote],
+    template: (p) => ({ name: 'x2_change_live', params: [nm(p), p.title, p.url], buttons: qr(B.liveOk, B.liveNote) }),
+  },
+};
+
+const present = (v) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null && String(v).trim() !== '');
+export function missingParams(key, params) {
+  // 'missing' may be empty on a purge warning ("רק התשלום"); it must be a list when given.
+  return (X2_MESSAGES[key]?.need ?? []).filter((k) => {
+    if (k === 'missing') return !(Array.isArray(params.missing) && params.missing.length);
+    return !present(params[k]);
+  });
+}
+
+export const isOn = (env = process.env) => env.LIZI_X2_REMINDERS === 'on' && Boolean(env.LIZI_X2_BUSINESS_ID);
+export function templateApproved(name, env = process.env) {
+  const list = String(env.LIZI_X2_TEMPLATES ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  return list.includes('all') || list.includes(name);
+}
+export const jerusalemDay = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+const latest = (...isos) => isos.filter((s) => Number.isFinite(Date.parse(s ?? ''))).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+
+// ── test seams ──────────────────────────────────────────────────────────────
+let deps = {};
+export function _setDepsForTest(d) { deps = d ?? {}; }
+
+export function _realDbWith(supabase) {
+  return {
+    async getEvent(eventId) {
+      const { data, error } = await supabase.from('x2_outbox_log').select('*').eq('event_id', eventId).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
+    // Rows of this lead on this day that count as "a message went out (or was handed to Diva)".
+    async countToday(businessId, phone, day) {
+      const { count, error } = await supabase.from('x2_outbox_log').select('event_id', { count: 'exact', head: true })
+        .eq('business_id', businessId).eq('phone', phone).eq('day', day).in('status', ['sending', 'sent', 'held']);
+      if (error) throw error;
+      return count ?? 0;
+    },
+    // false = this event already has a row.
+    async claim(row) {
+      const { error } = await supabase.from('x2_outbox_log').insert(row);
+      if (error?.code === '23505') return false;
+      if (error) throw error;
+      return true;
+    },
+    async mark(eventId, patch) {
+      const { error } = await supabase.from('x2_outbox_log').update({ ...patch, updated_at: new Date().toISOString() }).eq('event_id', eventId);
+      if (error) throw error;
+    },
+    async lastInbound(businessId, phone) {
+      const [s, c] = await Promise.all([
+        supabase.from('x2_sessions').select('last_inbound_at').eq('business_id', businessId).eq('phone', phone).maybeSingle(),
+        supabase.from('client_messages').select('created_at').eq('business_id', businessId).eq('session_id', waPhone(phone))
+          .eq('direction', 'in').order('created_at', { ascending: false }).limit(1),
+      ]);
+      if (s.error) throw s.error;
+      return latest(s.data?.last_inbound_at, c.error ? null : c.data?.[0]?.created_at);
+    },
+  };
+}
+
+async function getDb() {
+  if (deps.db) return deps.db;
+  const { supabase } = await import('../supabase.js');
+  return _realDbWith(supabase);
+}
+
+async function io() {
+  if (deps.io) return deps.io;
+  const wa = await import('../wa-send.js');
+  const { notifyDiva, KIND } = await import('./notify.js');
+  const { standdownActive } = await import('../coexistence.js');
+  return {
+    sendText: wa.sendWhatsAppMessage,
+    sendButtons: wa.sendWhatsAppButtons,
+    sendTemplate: wa.sendWhatsAppTemplate,
+    notify: (text) => notifyDiva({ kind: KIND.question, text }),
+    standdown: standdownActive,
+  };
+}
+
+const done = (body, http = 200) => ({ http, body: { ok: http === 200, ...body } });
+const RESULT_OF_ROW = {
+  sent: (r) => done({ status: 'sent', channel: r.channel, wa_message_id: r.wa_message_id, deduped: true }),
+  held: (r) => done({ status: 'held', channel: 'diva', reason: r.reason, deduped: true }),
+  skipped: (r) => done({ status: 'skipped', reason: r.reason, deduped: true }),
+};
+
+// → { http, body } for the webhook.
+export async function deliverX2Message({ eventId, payload, lead }, now = deps.now?.() ?? Date.now()) {
+  const env = deps.env ?? process.env;
+  if (!isOn(env)) return done({ status: 'off' }, 409);
+  const key = payload?.key ?? payload?.template_key;
+  const def = X2_MESSAGES[key];
+  const params = { name: lead?.name ?? null, ...(payload?.params ?? {}) };
+  if (key === 'x2_materials_daily') params.variant = Number(params.variant) === 2 ? 2 : 1;
+  if (!def) return done({ status: 'skipped', reason: 'unknown_key' });
+  const phone = normalizeIlPhone(lead?.phone ?? payload?.phone);
+  const to = phone ? waPhone(phone) : null;
+  if (!to) return done({ status: 'skipped', reason: 'bad_phone' });
+  const lacking = missingParams(key, params);
+  if (lacking.length) return done({ status: 'skipped', reason: 'missing_params', missing: lacking });
+  const reminder = REMINDER_KEYS.has(key);
+  if (reminder && lead?.status && !X2_PREPAID_STATUSES.has(lead.status)) return done({ status: 'skipped', reason: 'not_prepaid' });
+
+  const businessId = env.LIZI_X2_BUSINESS_ID;
+  const day = jerusalemDay(now);
+  const iso = new Date(now).toISOString();
+  const out = await io();
+  let db;
+  let attempts = 1;
+  try {
+    db = await getDb();
+    const prior = await db.getEvent(eventId);
+    if (prior) {
+      if (RESULT_OF_ROW[prior.status]) return RESULT_OF_ROW[prior.status](prior);
+      // 'sending' left by a crash or a timeout may have gone out: never risk a second message.
+      if (prior.status !== 'failed') return done({ status: 'skipped', reason: 'maybe_sent' });
+      attempts = (prior.attempts ?? 1) + 1;
+    }
+    const base = { event_id: eventId, business_id: businessId, phone, day, key, kind: reminder ? 'reminder' : 'response', created_at: iso, updated_at: iso };
+    if (reminder && (await db.countToday(businessId, phone, day)) > 0) {
+      if (!prior) await db.claim({ ...base, status: 'skipped', reason: 'already_today' });
+      else await db.mark(eventId, { status: 'skipped', reason: 'already_today' });
+      return done({ status: 'skipped', reason: 'already_today' });
+    }
+    if (reminder && await out.standdown(to, { businessId })) {
+      // Diva is in this chat: no reminder today; tomorrow's board decides again.
+      return done({ status: 'skipped', reason: 'diva_in_chat' });
+    }
+    if (prior) await db.mark(eventId, { status: 'sending', attempts });
+    else if (!(await db.claim({ ...base, status: 'sending', attempts }))) return done({ status: 'skipped', reason: 'maybe_sent' });
+  } catch (e) {
+    // Without the log there is no guard against a second message today: try later.
+    console.error('[x2-outbox] log unavailable:', e.message);
+    return done({ status: 'failed', reason: 'log_unavailable' }, 502);
+  }
+
+  const mark = (patch) => db.mark(eventId, patch).catch((e) => console.error('[x2-outbox] log write failed:', e.message));
+  let lastIn = lead?.last_inbound_at ?? null;
+  try { lastIn = latest(lastIn, await db.lastInbound(businessId, phone)); } catch (e) {
+    console.error('[x2-outbox] last inbound read failed — Booster\'s time only:', e.message);
+  }
+  const text = (payload?.text && String(payload.text).trim()) || X2_FREE_TEXT[key](params);
+
+  let res;
+  let channel;
+  try {
+    if (inWindow(lastIn, now)) {
+      channel = 'text';
+      res = def.buttons.length
+        ? await out.sendButtons({ to, text, buttons: def.buttons, businessId })
+        : await out.sendText({ to, text, businessId });
+    } else {
+      const tpl = def.template(params);
+      if (!templateApproved(tpl.name, env)) {
+        const who = `${params.name ?? 'ליד'} (${phone})`;
+        await out.notify(`📭 ליזי · הודעה ל${who} לא יצאה: הוא לא כתב ב-24 השעות האחרונות, והנוסח הקבוע הזה עוד לא אושר בוואטסאפ. אפשר לשלוח בעצמך:\n\n${text}`)
+          .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
+        await mark({ status: 'held', channel: 'diva', reason: 'template_not_approved' });
+        return done({ status: 'held', channel: 'diva', reason: 'template_not_approved', text });
+      }
+      channel = 'template';
+      res = await out.sendTemplate({ to, templateName: tpl.name, langCode: 'he', bodyParams: tpl.params, buttonParams: tpl.buttons, businessId });
+    }
+  } catch (e) {
+    console.error('[x2-outbox] send threw:', e.message);
+    res = null;
+  }
+  const id = res?.messages?.[0]?.id;
+  if (!id) {
+    await mark({ status: 'failed', channel, reason: 'send_failed' });
+    return done({ status: 'failed', reason: 'send_failed' }, 502);
+  }
+  await mark({ status: 'sent', channel, wa_message_id: id, sent_at: new Date(now).toISOString() });
+  return done({ status: 'sent', channel, wa_message_id: id });
+}

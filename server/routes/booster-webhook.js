@@ -6,6 +6,7 @@ import { formatSlotOffer, recordMeetingInvite, getLatestMeetingEvent, noteCovers
 import { requestProcessApproval, PROCESS_APPROVAL_KINDS } from '../lib/process-approval.js';
 import { getEnabledModules } from '../lib/modules/engine.js';
 import { MODULES } from '../lib/modules/registry.js';
+import { deliverX2Message } from '../lib/client-mode/x2-outbox.js';
 
 const router = express.Router();
 
@@ -147,6 +148,17 @@ router.post('/booster-webhook', async (req, res) => {
     if (via === 'failed') return res.status(502).json({ ok: false });
     remember(event_id);
     return res.json(via === 'telegram' ? { ok: true } : { ok: true, skipped: true });
+  }
+
+  // Express leads (spec 2026-12-01 §9): Booster's board decides what and when;
+  // Lizi picks free text or template and reports back (lib/client-mode/x2-outbox.js).
+  // Its own log (x2_outbox_log) dedups by event_id, so a timeout here never sends twice.
+  if (event === 'x2_message') {
+    const r = await withTimeout(deliverX2Message({ eventId: event_id, payload: payload ?? req.body, lead }), remaining())
+      .catch((e) => { console.error('[booster-webhook] x2_message threw', event_id, e.message); return null; });
+    if (r === TIMED_OUT || !r) return res.status(502).json({ ok: false, status: 'failed', reason: r ? 'timeout' : 'error' });
+    if (r.http === 200) remember(event_id);
+    return res.status(r.http).json(r.body);
   }
 
   let text = boosterMessageFor(event, payload, lead);
