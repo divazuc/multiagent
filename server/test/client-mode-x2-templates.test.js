@@ -1,0 +1,51 @@
+// The sender (x2-outbox.js) and the submitted templates (x2-templates.js) must
+// agree: one param per {{n}}, the same buttons in the same order.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { X2_META_TEMPLATES, metaPayload, varCount } from '../lib/client-mode/x2-templates.js';
+import { X2_MESSAGES } from '../lib/client-mode/x2-outbox.js';
+import { X2_BUTTONS } from '../lib/client-mode/x2-texts.js';
+
+// Several buttons share one reply id (x2:start), so check title → id, which is unique.
+const idOf = Object.fromEntries(Object.values(X2_BUTTONS).map((b) => [b.title, b.id]));
+const sample = {
+  name: 'דנה', business: 'סטודיו', missing: ['לוגו', 'צבע'], link: 'https://x', pay_url: 'https://p', pay_token: 'tok',
+  package_name: 'דף נחיתה', price: 199, date: 'יום ראשון 28.12', days_left: 5, due: 'יום רביעי 17.12', url: 'https://u', title: 'שינוי',
+};
+const sent = [];
+for (const def of Object.values(X2_MESSAGES)) {
+  sent.push(def.template(sample));
+  if (def.template({ ...sample, variant: 2 }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, variant: 2 }));
+  if (def.template({ ...sample, extended: true }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, extended: true }));
+}
+
+test('every approved template is sent, and only approved ones', () => {
+  assert.deepEqual([...new Set(sent.map((s) => s.name))].sort(), Object.keys(X2_META_TEMPLATES).sort());
+});
+
+for (const s of sent) {
+  test(`${s.name}: params and buttons match the submitted template`, () => {
+    const t = X2_META_TEMPLATES[s.name];
+    assert.equal(s.params.length, varCount(t.body));
+    s.params.forEach((v) => assert.doesNotMatch(String(v), /\n/));
+    assert.deepEqual(
+      s.buttons.map((b) => (b.sub_type === 'url' ? 'url' : b.value)),
+      t.buttons.map((b) => (b.url ? 'url' : idOf[b.qr] ?? `no button titled ${b.qr}`)),
+    );
+  });
+}
+
+test('Meta limits: names, button titles, footer, example per variable', () => {
+  for (const [name, t] of Object.entries(X2_META_TEMPLATES)) {
+    assert.match(name, /^[a-z0-9_]{1,512}$/);
+    assert.ok(t.body.length <= 1024, name);
+    assert.ok(t.buttons.length <= 3, name);
+    t.buttons.forEach((b) => assert.ok((b.qr ?? b.url).length <= 20, `${name}: ${b.qr ?? b.url}`));
+    if (t.footer) assert.ok(t.footer.length <= 60);
+    assert.equal(t.example.length, varCount(t.body), name);
+    assert.doesNotMatch(t.body, /^\{\{|\}\}$/, `${name}: a variable at the start or end`);
+    assert.doesNotMatch(t.body, /אנחנו|חבילות אקספרס/);
+    const p = metaPayload(name);
+    assert.equal(p.language, 'he');
+  }
+});

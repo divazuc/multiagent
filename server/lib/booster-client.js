@@ -126,7 +126,12 @@ export async function lookupBoosterLeadByPhone(phone) {
   // email is OPTIONAL on the wire: the booster is extending this response in
   // parallel (email + the real signer name after signing). Both shapes must
   // work, so absence normalizes to null and nothing downstream may require it.
-  return { leadId: data.lead_id, name: data.name, packageId: data.package_id, quoteUrl: data.quote_url, status: data.status, email: data.email ?? null };
+  // required_missing (express leads, spec 2026-12-01 §4) is optional too: Lizi's
+  // "מצב ההזמנה" lists it when Booster sends it, and points to the questionnaire when not.
+  return {
+    leadId: data.lead_id, name: data.name, packageId: data.package_id, quoteUrl: data.quote_url, status: data.status, email: data.email ?? null,
+    requiredMissing: Array.isArray(data.required_missing) ? data.required_missing.filter((k) => typeof k === 'string') : null,
+  };
 }
 
 // T5 (funnel track 1): the client said "סיימתי" in chat — tell the booster,
@@ -197,6 +202,33 @@ export async function executeApproval({ kind, leadId }) {
       headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
       body: JSON.stringify({ kind, lead_id: leadId }),
       signal: AbortSignal.timeout(EXECUTE_APPROVAL_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok === true) return { ok: true };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
+// Lizi's messages to Diva (decisions 06.11 §7) — a Booster notification by her
+// settings per kind, Telegram as backup (lib/client-mode/notify.js decides):
+//   POST /api/bot/notify
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { kind: 'lizi_contact' | 'lizi_question' | 'lizi_urgent' | 'lizi_addition' | 'lizi_draft' | 'lizi_daily',
+//          text, client?, url?: a page on https://wagent.divdev.co }
+//   → 200 { ok: true, sent } · 401 / 400 { error }
+// NEVER throws — resolves { ok:true } | { ok:false, error }.
+export const NOTIFY_TIMEOUT_MS = 5000;
+
+export async function notifyBooster({ kind, text, client = null, url = null }) {
+  try {
+    const res = await fetch(`${BASE()}/api/bot/notify`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({ kind, text, ...(client ? { client } : {}), ...(url ? { url } : {}) }),
+      signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok === true) return { ok: true };

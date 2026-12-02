@@ -1,0 +1,311 @@
+// Lizi's fixed wording for the express leads (spec 2026-12-01 §9, decisions
+// 01.12 evening). Plural address, simple Hebrew, never "אנחנו", never the
+// service's name. Every message ends with a question and its choices; the
+// two fixed sentences of Diva are word for word.
+//
+// One place for the wording: the E2 menus add their keys here. When Booster's
+// text bank (D2) is live, these are the fallback.
+
+// Diva's scripts 02.12: the last line of every answer.
+export const VOICE_LINE = 'אפשר גם לכתוב או להקליט הודעה קולית.';
+
+// Diva's two fixed sentences (decisions 01.12 evening).
+export const X2_UNSURE = 'אני לא בטוחה לגבי זה. אבדוק עם דיוה ואחזור אליכם.';
+export const X2_HANDOFF_DIVA = 'אין שום בעיה, אני מעבירה את זה לדיוה, והיא תיצור איתכם קשר בקרוב.';
+
+// The reply buttons of the welcome (up to 3, up to 20 characters each).
+export const WELCOME_BUTTONS = [
+  { id: 'x2:start', title: 'יאללה, מתחילים' },
+  { id: 'x2:question', title: 'יש לי שאלה' },
+];
+export const RESEND_BUTTONS = [
+  { id: 'x2:code', title: 'לשלוח קוד חדש' },
+  { id: 'x2:question', title: 'יש לי שאלה' },
+];
+
+const hello = (name) => (name ? `שלום ${name}, כאן ליזי, העוזרת של דיוה אוסט.` : 'שלום, כאן ליזי, העוזרת של דיוה אוסט.');
+
+// x2_welcome — the answer to the first message (free text: the lead just wrote).
+export function x2Welcome({ name, link }) {
+  return [
+    `${hello(name)} כיף שכתבתם!`,
+    `כדי להתחיל, עונים על שאלון קצר על העסק, בערך 5 דקות: ${link}`,
+    'קוד הכניסה מגיע אליכם בהודעה הבאה.',
+    `מתחילים? ${VOICE_LINE}`,
+  ].join('\n');
+}
+
+// "יאללה, מתחילים" / a request for the code again.
+export function x2Resume({ link, newCode }) {
+  return [
+    `הנה הקישור לשאלון: ${link}`,
+    newCode ? 'קוד כניסה חדש מגיע אליכם בהודעה הבאה.' : 'הקוד נמצא בהודעה הקודמת, והוא בתוקף 10 דקות.',
+    `הכל עובד, או לשלוח קוד חדש? ${VOICE_LINE}`,
+  ].join('\n');
+}
+
+// The portal refused a new code: 3 codes an hour per phone.
+export const X2_CODE_WAIT = [
+  'כבר נשלחו כמה קודים בשעה האחרונה, ואפשר לבקש קוד חדש בעוד שעה לכל היותר.',
+  `לשלוח קוד חדש אחר כך? כתבו לי "קוד חדש". ${VOICE_LINE}`,
+].join('\n');
+
+// "יש לי שאלה"
+export const X2_ASK = `בשמחה. מה השאלה? ${VOICE_LINE}`;
+
+// ── Booster's daily board and status messages (E1b, spec §9) ────────────────
+// The free text Lizi sends inside the 24-hour window; outside it the approved
+// Meta template of the same key goes out (x2-outbox.js). Lists are bullet lines.
+const OPT_OUT_LINE = 'לא רוצים לקבל עוד הודעות? כתבו "הסר".';
+const bullets = (items) => items.map((s) => `• ${s}`).join('\n');
+const hi = (name) => (name ? `שלום ${name}, כאן ליזי.` : 'שלום, כאן ליזי.');
+const biz = (b) => b || 'העסק שלכם';
+const leftItems = (missing) => (missing?.length ? missing : ['רק התשלום']);
+export const priceText = (n) => `${n} ₪ + מע"מ`;
+
+export const X2_BUTTONS = {
+  start: { id: 'x2:start', title: 'להשלים עכשיו' },
+  resume: { id: 'x2:start', title: 'להמשיך להזמנה' },
+  today: { id: 'x2:start', title: 'להשלים היום' },
+  question: { id: 'x2:question', title: 'יש לי שאלה' },
+  optOut: { id: 'x2:optout', title: 'לא מעוניינים' },
+  later: { id: 'x2:later', title: 'להתחיל מחדש בהמשך' },
+  extend: { id: 'x2:extend', title: 'להאריך ב-3 ימים' },
+  sendPayLink: { id: 'x2:paylink', title: 'כן, לשלוח קישור' },
+  noThanks: { id: 'x2p:no', title: 'לא, מחכים לסקיצות' },
+  addMaterials: { id: 'x2p:add', title: 'שליחת חומרים' },
+  sketch1: { id: 'x2s:1', title: 'בוחרים בסקיצה 1' },
+  sketch2: { id: 'x2s:2', title: 'בוחרים בסקיצה 2' },
+  sketchNotes: { id: 'x2s:notes', title: 'רוצים תיקונים' },
+  publish: { id: 'x2c:publish', title: 'כן, לפרסם' },
+  changeNotes: { id: 'x2c:notes', title: 'יש הערות' },
+  liveOk: { id: 'x2c:ok', title: 'מאושר' },
+  liveNote: { id: 'x2c:note', title: 'יש הערה' },
+};
+
+// key → (params) => text. params: { name, business, missing[], later[], link,
+// pay_url, package_name, price, date, days_left, due, url, title, variant }
+export const X2_FREE_TEXT = {
+  x2_materials_daily: (p) => [
+    p.variant === 2
+      ? `${hi(p.name)} השאלון של ${biz(p.business)} כמעט מוכן. נשאר להשלים:`
+      : `${hi(p.name)} כדי להתקדם לאתר של ${biz(p.business)} חסרים עוד:`,
+    bullets(p.missing),
+    `כשהכל מלא עוברים לתשלום, ומשם מתחילה העבודה על הסקיצות: ${p.link}`,
+    'להשלים עכשיו?',
+    `${VOICE_LINE} ${OPT_OUT_LINE}`,
+  ].join('\n'),
+  x2_pay_reminder: (p) => [
+    `${hi(p.name)} כל החומרים לאתר של ${biz(p.business)} מוכנים ומחכים. העבודה על שתי הסקיצות מתחילה מיד אחרי התשלום: ${p.pay_url}`,
+    'להשלים עכשיו?',
+    `${VOICE_LINE} ${OPT_OUT_LINE}`,
+  ].join('\n'),
+  x2_purge_d7: (p) => [
+    `${hi(p.name)} ההזמנה של האתר ל${biz(p.business)} שמורה עד ${p.date}, ואחרי זה תימחק.`,
+    'מה נשאר:',
+    bullets(leftItems(p.missing)),
+    `להמשיך מאיפה שעצרתם? ${p.link}`,
+    `${VOICE_LINE} ${OPT_OUT_LINE}`,
+  ].join('\n'),
+  x2_purge_d5: (p) => [
+    `${p.name ? `שלום ${p.name},` : 'שלום,'} נשארו ${p.days_left ?? 5} ימים. ב-${p.date} התשובות והקבצים ששלחתם על ${biz(p.business)} יימחקו.`,
+    'מה נשאר:',
+    bullets(leftItems(p.missing)),
+    `כדי לשמור אותם, משלימים כאן: ${p.link}`,
+    'להמשיך עכשיו?',
+    `${VOICE_LINE} ${OPT_OUT_LINE}`,
+  ].join('\n'),
+  x2_purge_d1: (p) => [
+    `${hi(p.name)} מחר התהליך שהתחלתם יימחק כולו: התשובות, הקבצים והפרטים שמסרתם על ${biz(p.business)}. אחרי זה לא תקבלו ממני עוד הודעות.`,
+    `רוצים להשלים היום? ${p.link}`,
+    'ואם לא עכשיו, תמיד אפשר להתחיל תהליך חדש, בהודעה אליי כאן. מה מתאים לכם?',
+  ].join('\n'),
+  x2_materials_done: (p) => [
+    hi(p.name),
+    `מעולה, יש את כל מה שצריך לאתר של ${biz(p.business)}. נשאר רק התשלום הראשון: ${priceText(p.price)} לחודש, בלי התחייבות.`,
+    'לשלוח קישור לתשלום?',
+    VOICE_LINE,
+  ].join('\n'),
+  x2_paid: (p) => [
+    hi(p.name),
+    `התשלום התקבל, תודה. שתי הסקיצות של ${biz(p.business)} יגיעו לכאן עד ${p.due}.`,
+    'רוצים להוסיף משהו בינתיים?',
+    VOICE_LINE,
+  ].join('\n'),
+  x2_sketches_ready: (p) => [
+    hi(p.name),
+    `שתי הסקיצות של ${biz(p.business)} מוכנות: ${p.url}`,
+    'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון. מה בוחרים?',
+    VOICE_LINE,
+  ].join('\n'),
+  x2_change_ready: (p) => [
+    hi(p.name),
+    `השינוי "${p.title}" מוכן. כך הוא ייראה: ${p.url}`,
+    'לפרסם באתר?',
+    VOICE_LINE,
+  ].join('\n'),
+  x2_change_live: (p) => [
+    hi(p.name),
+    `השינוי "${p.title}" באוויר: ${p.url}`,
+    'הכל נראה טוב? אנא אשרו.',
+    VOICE_LINE,
+  ].join('\n'),
+};
+
+// ── E2: Lizi's menus and fixed answers ──────────────────────────────────────
+// Diva's wording of 02.12 (x2-scripts.js: menu, unknown, status, missing,
+// human); spec §10 where her scripts say nothing. WhatsApp limits: a list has
+// up to 10 rows, 24 characters a row title and 20 for its button; reply
+// buttons up to 3, 20 characters each. No row and no button "לדבר עם דיוה" — ever.
+export const MENU_BUTTON = 'בחירה מהתפריט';
+// [menu]
+export const menuText = (name) => [
+  `${name ? `שלום ${name}` : 'שלום'}, כאן ליזי, העוזרת של דיוה אוסט. במה אוכל לעזור?`,
+  VOICE_LINE,
+].join('\n');
+
+// Main menu of a lead before payment, and of a paying client ([menu]).
+export const MENU_PREPAID = [
+  { id: 'x2m:status', title: 'מה מצב האתר' },
+  { id: 'x2m:resume', title: 'להשלים את השאלון' },
+  { id: 'x2m:question', title: 'יש לי שאלה' },
+];
+export const MENU_PAID = [
+  { id: 'x2m:status', title: 'מה מצב האתר' },
+  { id: 'x2m:request', title: 'בקשת עדכון' },
+  { id: 'x2m:materials', title: 'שליחת חומרים' },
+  { id: 'x2m:billing', title: 'חיוב וביטול' },
+];
+export const MENU_MATERIALS = [
+  { id: 'x2m:mat:logo', title: 'לוגו' },
+  { id: 'x2m:mat:photos', title: 'תמונות' },
+  { id: 'x2m:mat:texts', title: 'טקסטים', description: 'קישור לגוגל דרייב, לגוגל דוקס או PDF' },
+  { id: 'x2m:mat:other', title: 'משהו אחר' },
+];
+export const MENU_BILLING = [
+  { id: 'x2m:bill:next', title: 'מתי החיוב הבא' },
+  { id: 'x2m:bill:refund', title: 'עד מתי החזר מלא' },
+  { id: 'x2m:bill:cancel', title: 'לבטל את המנוי' },
+  { id: 'x2m:bill:pack', title: 'חבילת 5 עדכונים' },
+];
+
+// Reply buttons under a fixed answer.
+export const MENU_BUTTONS = {
+  menu: { id: 'x2m:menu', title: 'תפריט ראשי' },
+  request: { id: 'x2m:request', title: 'בקשת עדכון' },
+  materials: { id: 'x2m:materials', title: 'שליחת חומרים' },
+  allGood: { id: 'x2m:ok', title: 'הכל בסדר' },
+  complete: { id: 'x2m:resume', title: 'להשלים עכשיו' },
+  question: { id: 'x2m:question', title: 'יש לי שאלה' },
+};
+
+// [unknown] — Diva's fixed sentence, then her question.
+export const X2_UNKNOWN_MSG = [`${X2_UNSURE} רוצים להוסיף פרטים בינתיים?`, VOICE_LINE].join('\n');
+export const X2_UNKNOWN_BUTTONS = [{ id: 'x2u:add', title: 'כן, אוסיף' }, { id: 'x2u:wait', title: 'לא, מחכים' }];
+// [human] — only on an explicit wish to talk to Diva.
+export const X2_HUMAN_MSG = [`${X2_HANDOFF_DIVA} רוצים לכתוב לה על מה מדובר?`, VOICE_LINE].join('\n');
+export const X2_HUMAN_BUTTONS = [{ id: 'x2h:write', title: 'כן, אכתוב' }, { id: 'x2h:no', title: 'לא צריך' }];
+// After "כן, אוסיף" / "כן, אכתוב": the next message goes to Diva as it is.
+export const X2_WRITE_PROMPT = ['מה להעביר לדיוה?', VOICE_LINE].join('\n');
+// After "לא, מחכים" / "לא צריך" / "הכל בסדר": a closing line, nothing more to ask.
+export const X2_WAIT_OK = 'בסדר גמור. אני כאן אם תצטרכו משהו.';
+
+// The six stages the client sees (spec §4 "מה הלקוח רואה"), by Booster status.
+export const STAGES = ['השאלון והחומרים', 'התשלום', 'הסקיצות בהכנה', 'בחירה ותיקונים', 'בניית האתר', 'האתר באוויר'];
+const STAGE_OF = {
+  x2_contacted: 1, x2_filling: 1, x2_materials_done: 2, x2_checkout: 2,
+  x2_paid: 3, x2_sketching: 3, x2_sketch_review: 3, x2_sketches_sent: 4, x2_revisions: 4,
+  x2_building: 5, x2_live: 6,
+};
+export const stageOf = (status) => STAGE_OF[status] ?? null;
+
+// The questionnaire's required keys (portal src/express/required.ts) in the client's words.
+const MISSING_LABEL = {
+  phoneVerified: 'כניסה עם הקוד מהוואטסאפ', contactName: 'השם שלכם', email: 'כתובת מייל',
+  'consents.privacy': 'אישור מדיניות הפרטיות', 'consents.site_terms': 'אישור התקנון',
+  businessName: 'שם העסק', what: 'במה העסק עוסק', pkg: 'בחירת החבילה', sections: 'החלקים באתר',
+  pages: 'העמודים באתר', audience: 'למי האתר פונה', where: 'איפה העסק פועל', services: 'השירותים',
+  why: 'למה לבחור בכם', theme: 'הסגנון', color: 'הצבעים', lang: 'השפה', contact: 'פרטי ההתקשרות באתר',
+};
+export function missingLabels(keys = []) {
+  const out = [];
+  for (const k of keys) {
+    const label = MISSING_LABEL[k] ?? 'עוד פרט בשאלון';
+    if (!out.includes(label)) out.push(label);
+  }
+  return out;
+}
+
+// Jerusalem time, e.g. "יום שני 7.12 בשעה 14:00".
+const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+export function dayText(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jerusalem', weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(d).map((x) => [x.type, x.value]));
+  const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday);
+  return `יום ${DAYS[wd]} ${Number(p.day)}.${Number(p.month)} בשעה ${p.hour}:${p.minute}`;
+}
+export function dateText(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', year: 'numeric' }).format(d);
+}
+
+// [status]: the stage, the six stages, what happens now, the question.
+function statusLines({ business, stage, now }) {
+  return [
+    `האתר ${business ? `של ${business}` : 'שלכם'} נמצא עכשיו בשלב ${stage} מתוך 6: ${STAGES[stage - 1]}.`,
+    'השלבים:',
+    bullets(STAGES),
+    ...now,
+  ];
+}
+
+// Before payment: what is missing, as bullet lines ([status] + [missing]).
+export function prepaidStatusText({ status, missing = null, business = null, link }) {
+  const stage = stageOf(status);
+  const now = stage === 1
+    ? (missing?.length
+      ? ['כדי להתקדם חסרים עוד:', bullets(missingLabels(missing)), 'כשהכל מלא עוברים לתשלום, ומשם מתחילה העבודה על הסקיצות. להשלים עכשיו?']
+      : [`מה עוד חסר אפשר לראות בשאלון: ${link}`, 'כשהכל מלא עוברים לתשלום, ומשם מתחילה העבודה על הסקיצות. להשלים עכשיו?'])
+    : ['יש את כל מה שצריך. נשאר רק התשלום, ומשם מתחילה העבודה על הסקיצות. צריך עוד משהו?'];
+  return [...statusLines({ business, stage, now }), VOICE_LINE].join('\n');
+}
+
+// After payment, from Booster's state for the personal area (x_state).
+export function paidStatusText(state) {
+  const stage = state.stage ?? stageOf(state.status);
+  const due = state.due_at ? dayText(state.due_at) : null;
+  const q = state.quota;
+  const left = q && Number.isFinite(q.requests_month) && Number.isFinite(q.used)
+    ? Math.max(0, q.requests_month - q.used) + (q.packs_left ?? 0) : null;
+  const now = {
+    3: due ? `שתי הסקיצות יגיעו לכאן עד ${due}.` : null,
+    4: state.round ? `זה סבב ${state.round} מתוך ${state.rounds_total ?? 3} של תיקונים.` : null,
+    5: 'האתר נבנה לפי הסקיצה שבחרתם, ותקבלו כאן קישור לאישור לפני שהוא עולה.',
+    6: left !== null ? `נשארו לכם ${left} בקשות החודש.` : null,
+  }[stage];
+  return [...statusLines({ business: state.business_name ?? null, stage, now: [now, 'צריך עוד משהו?'].filter(Boolean) }), VOICE_LINE].join('\n');
+}
+
+export const X2_MATERIALS_PROMPT = {
+  logo: ['שלחו לי כאן את הלוגו, כתמונה או כקובץ. מה שולחים?', VOICE_LINE].join('\n'),
+  photos: ['שלחו לי כאן את התמונות, כמה שרוצים. כמה תמונות יש?', VOICE_LINE].join('\n'),
+  texts: ['שלחו לי כאן קישור לגוגל דרייב, לגוגל דוקס או קובץ PDF. מה שולחים?', VOICE_LINE].join('\n'),
+  other: ['מה תרצו לשלוח?', VOICE_LINE].join('\n'),
+};
+export const X2_REQUEST_PROMPT = ['מה לשנות באתר?', VOICE_LINE].join('\n');
+
+// "חיוב וביטול", from the same state.
+export function nextChargeText({ next_charge_at, next_charge_ils }) {
+  return [`החיוב הבא: ${dateText(next_charge_at)}, ${priceText(next_charge_ils)}. צריך עוד משהו?`, VOICE_LINE].join('\n');
+}
+export function refundText({ refund_until }, now = Date.now()) {
+  const open = Date.parse(refund_until) >= now;
+  return [
+    `${open ? `אפשר לקבל החזר מלא עד ${dateText(refund_until)}.` : `תקופת ההחזר המלא הסתיימה ב-${dateText(refund_until)}.`} צריך עוד משהו?`,
+    VOICE_LINE,
+  ].join('\n');
+}

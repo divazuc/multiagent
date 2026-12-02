@@ -303,6 +303,15 @@ export async function handleOwnerEcho({ msgId = null, phoneNumberId, recipient, 
   }
 }
 
+// The same standdown, armed from the owner's "I'll answer" tap on a client-mode
+// draft (lib/client-mode/shadow.js) instead of an echo. Throws on a db error,
+// so the tap can be retried.
+export async function armStanddown(sessionId, businessId, minutes = DEFAULT_STANDDOWN_MINUTES, now = new Date()) {
+  const until = new Date(now.getTime() + minutes * 60_000).toISOString();
+  await (await getDb()).setStanddown(sessionId, businessId, until);
+  return until;
+}
+
 // ── Standdown reads (customer-message side) ──────────────────────────────────
 // True only for a parseable future timestamp ON THIS BUSINESS'S session row.
 // `ref` carries the scope: { businessId } when the caller already resolved it

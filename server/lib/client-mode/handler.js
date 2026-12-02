@@ -1,0 +1,250 @@
+// Client-mode turn (spec 2026-11-05 §6.2, stage 3): what happens to a client's
+// message after the gate (gate.js) stored it in client_messages.
+//
+//   ~30s quiet window (spec assumption 6): every new message of the chat resets
+//   the timer, so a burst (text, photo, another line) gets ONE answer. Messages
+//   of the last 10 minutes since the bot last answered are one turn.
+//   Then: the agent (agents/client.js) with the portal tools of this client,
+//   one WhatsApp reply, stored as an 'out' row with the request it was about
+//   (so a later quote of that reply attaches to the right request).
+//
+// Never throws to the caller. Timers live in memory: a restart inside the 30s
+// drops that pending answer (the messages stay stored; Diva sees them).
+// Media (stage 4, media.js): the burst's photos, files and voice notes are
+// fetched and checked before the agent runs (a voice note is transcribed, so
+// it is part of the message), and go with the next open_request /
+// add_to_request.
+// Shadow week (stage 5, shadow.js): while client_shadow is on, the answer is a
+// draft in Telegram for Diva, not a WhatsApp message; her corrections are
+// examples in the playbook the agent gets.
+import { normalizeIlPhone } from '../booster-client.js';
+import { mediaLabel, prepareMedia, turnAttachments, pendingMedia } from './media.js';
+
+export const QUIET_MS = 30_000;
+export const BURST_WINDOW_MS = 10 * 60 * 1000;
+export const HISTORY_ROWS = 30;
+// A client who asked for Diva (decisions 06.11 §3): Lizi stays quiet until Diva
+// answers (her own reply re-arms the usual standdown from then), at most a week.
+export const WANTS_DIVA_MINUTES = 7 * 24 * 60;
+
+const pending = new Map(); // `${businessId}:${from}` → { timer, running, again, contact, quotedWaId }
+
+// ── seams ────────────────────────────────────────────────────────────────────
+let db = null;
+export function _setDbForTest(fake) { db = fake; }
+let deps = {};
+export function _setDepsForTest(d) { deps = d ?? {}; }
+export function _pendingForTest() { return pending; }
+
+export function _realDbWith(supabase) {
+  return {
+    async recentRows(businessId, sessionId) {
+      const { data, error } = await supabase.from('client_messages').select('*')
+        .eq('business_id', businessId).eq('session_id', sessionId)
+        .order('created_at', { ascending: false }).limit(HISTORY_ROWS);
+      if (error) throw error;
+      return (data ?? []).reverse();
+    },
+    async requestOfSent(businessId, waMessageId) {
+      const { data, error } = await supabase.from('client_messages').select('request_id')
+        .eq('business_id', businessId).eq('wa_message_id', waMessageId).eq('direction', 'out').maybeSingle();
+      if (error) return null; // request_id column not migrated yet
+      return data?.request_id ?? null;
+    },
+    // Lizi introduces herself in full only the first time (decisions 06.11 §2).
+    async hasAnswered(businessId, sessionId) {
+      const { data, error } = await supabase.from('client_messages').select('id')
+        .eq('business_id', businessId).eq('session_id', sessionId).eq('direction', 'out').limit(1);
+      if (error) return true; // unsure → no second intro
+      return !!data?.length;
+    },
+    async saveMedia(id, media) {
+      const { error } = await supabase.from('client_messages').update({ media }).eq('id', id);
+      if (error) throw error;
+    },
+    async saveOut(row) {
+      let { error } = await supabase.from('client_messages').insert(row);
+      if (error && row.request_id !== undefined) {
+        const { request_id: _drop, ...rest } = row; // column not migrated yet
+        ({ error } = await supabase.from('client_messages').insert(rest));
+      }
+      if (error) throw error;
+    },
+  };
+}
+
+async function getDb() {
+  if (db) return db;
+  const { supabase } = await import('../supabase.js');
+  return _realDbWith(supabase);
+}
+
+// ── the quiet window ─────────────────────────────────────────────────────────
+
+// Called by the gate for every stored client message (not stood down).
+export function scheduleClientReply({ businessId, from, message, contact }, quietMs = deps.quietMs ?? QUIET_MS) {
+  const key = `${businessId}:${from}`;
+  const p = pending.get(key) ?? { timer: null, running: false, again: false };
+  p.contact = contact;
+  if (message?.context?.id) p.quotedWaId = message.context.id;
+  clearTimeout(p.timer);
+  pending.set(key, p);
+  if (p.running) { p.again = true; return; }
+  p.timer = setTimeout(() => fire(key, businessId, from), quietMs);
+  p.timer.unref?.();
+}
+
+async function fire(key, businessId, from) {
+  const p = pending.get(key);
+  if (!p) return;
+  p.running = true;
+  p.again = false;
+  const { contact, quotedWaId } = p;
+  p.quotedWaId = null;
+  try {
+    await answerTurn({ businessId, from, contact, quotedWaId });
+  } catch (e) {
+    console.error('[client-mode] turn failed:', e.message);
+  }
+  p.running = false;
+  if (p.again) scheduleClientReply({ businessId, from, contact: p.contact });
+  else pending.delete(key);
+}
+
+// ── one turn ─────────────────────────────────────────────────────────────────
+
+const rowText = (r) => {
+  if (r.direction === 'out') return r.sent_text ?? r.text ?? '';
+  const media = (r.media ?? []).map(mediaLabel).join(' ');
+  return [media, r.text && r.text !== r.media?.[0]?.caption ? r.text : ''].filter(Boolean).join(' ');
+};
+
+// The rows of this turn: the client's messages after the bot's last answer,
+// inside the burst window. Everything before them is history.
+export function splitTurn(rows, now = Date.now()) {
+  let lastOut = -1;
+  rows.forEach((r, i) => { if (r.direction === 'out') lastOut = i; });
+  const after = rows.slice(lastOut + 1).filter((r) => r.direction === 'in' && r.handled === 'client_mode');
+  const burst = after.filter((r) => now - new Date(r.created_at).getTime() <= BURST_WINDOW_MS);
+  const history = rows.slice(0, lastOut + 1).map((r) => ({ role: r.direction === 'out' ? 'assistant' : 'user', content: rowText(r) }));
+  return { burst, history };
+}
+
+// E2 (LIZI_X2_MENUS=on): a paying express client gets Lizi's express book
+// (x2-book.js, Diva's scripts of 02.12) on top of the 06.11 one. Not an express
+// client, or the portal cannot tell: the 06.11 book, as today.
+async function forExpress(from, playbook) {
+  try {
+    const menus = deps.menus ?? await import('./x2-menus.js');
+    const state = menus.menusOn() ? await menus.expressState(from) : null;
+    if (!state) return playbook;
+    const { refundUntil } = await import('./x2-cancel.js');
+    return (await import('./x2-book.js')).expressPlaybook(playbook, {
+      pkg: state.pkg ?? null,
+      refund: { until: refundUntil(state), paid_at: state.paid_at ?? null, business: state.business_name ?? null },
+    });
+  } catch (e) {
+    console.error('[client-mode] express check failed — the 06.11 book:', e.message);
+    return playbook;
+  }
+}
+
+export async function answerTurn({ businessId, from, contact, quotedWaId = null }, now = Date.now()) {
+  const store = await getDb();
+  const rows = await store.recentRows(businessId, from);
+  const { burst, history } = splitTurn(rows, now);
+  if (!burst.length) return null;
+
+  const isStoodDown = deps.standdown ?? (await import('../coexistence.js')).standdownActive;
+  if (await isStoodDown(from, { businessId })) return null; // Diva took over meanwhile
+
+  // Before the agent reads the burst: check and transcribe its media (saved on the rows).
+  const saveMedia = store.saveMedia?.bind(store);
+  const mediaDeps = { businessId, saveMedia, ...(deps.media ?? {}) };
+  const cache = await prepareMedia(burst, mediaDeps).catch((e) => {
+    console.error('[client-mode] media check failed:', e.message);
+    return new Map();
+  });
+
+  const send = deps.send ?? (await import('../wa-send.js')).sendWhatsAppMessage;
+  const shadow = deps.shadow ?? await import('./shadow.js');
+  const sendTelegram = deps.sendTelegram ?? (await import('../approvals.js')).sendTelegramText;
+  const clients = contact?.clients ?? [];
+  const who = clients[0]?.contact_name ?? contact?.name ?? 'לקוח';
+  const message = burst.map(rowText).filter(Boolean).join('\n');
+
+  // Stage 6: the answer to "מה צריך לתקן?" (after a tap on "עוד לא, צריך תיקונים") is the fix.
+  const lastOut = rows.filter((r) => r.direction === 'out').at(-1);
+  const { FIX_TYPE, recordFix } = deps.updates ?? await import('./updates.js');
+  if (lastOut?.message_type === FIX_TYPE && lastOut.request_id && message) {
+    await recordFix({ businessId, from, contact, requestId: lastOut.request_id, note: message.slice(0, 4000) });
+    return null;
+  }
+
+  let reply;
+  let requestId = null;
+  let silence = false;
+  let buttons = null;
+  if (clients.length !== 1) {
+    // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).
+    const { notifyDiva, KIND } = await import('./notify.js');
+    await notifyDiva({
+      kind: KIND.question, client: who,
+      text: `🙋 מצב לקוחות · ${who} (…${String(from).slice(-4)}) רשום אצל ${clients.length} לקוחות: ${clients.map((c) => c.client_name).join(', ')}\n"${message}"`,
+    }, { sendTelegram }).catch(() => {});
+    const { normalizePlaybook } = await import('./playbook.js');
+    reply = normalizePlaybook(null).voice.hold_phrase;
+  } else {
+    const c = clients[0];
+    const { withCorrections } = await import('./shadow.js');
+    const [{ loadPlaybook }, { runClientAgent }, { makePortalTools }] = await Promise.all([
+      import('./playbook.js'), deps.agent ? { runClientAgent: deps.agent } : import('../../agents/client.js'), import('./portal-tools.js'),
+    ]);
+    const quoted = quotedWaId ? await store.requestOfSent(businessId, quotedWaId) : null;
+    const attachments = turnAttachments(rows, { ...mediaDeps, cache, now });
+    const tools = deps.tools ?? makePortalTools({
+      phone: normalizeIlPhone(from), clientRef: c.client_ref, who: `${who} (${c.client_name ?? c.client_ref})`, sendTelegram, attachments,
+    });
+    const met = rows.some((r) => r.direction === 'out') || (await store.hasAnswered?.(businessId, from)) !== false;
+    const res = await runClientAgent({
+      message, quoted_request_id: quoted, first_meeting: !met,
+      media: burst.flatMap((r) => r.media ?? []),
+      pending_files: pendingMedia(rows, now).length,
+      history, client: { name: who, client_ref: c.client_ref },
+      playbook: await forExpress(from, deps.playbook ?? withCorrections(await loadPlaybook(businessId), await shadow.recentCorrections(businessId))), tools,
+    });
+    reply = res?.reply;
+    requestId = res?.request_id ?? null;
+    silence = !!res?.silence;
+    buttons = res?.buttons ?? null;
+  }
+  if (!reply) return null;
+
+  // Diva may have answered from the app while the agent was thinking.
+  if (await isStoodDown(from, { businessId })) return null;
+  // The client asked for Diva: after this answer Lizi stays quiet in the chat.
+  const quiet = async () => {
+    if (!silence) return;
+    const arm = deps.armStanddown ?? (await import('../coexistence.js')).armStanddown;
+    await arm(from, businessId, WANTS_DIVA_MINUTES).catch((e) => console.error('[client-mode] standdown for "wants Diva" failed:', e.message));
+  };
+  if (await shadow.isShadow(businessId)) {
+    await shadow.createDraft({ businessId, sessionId: from, message, history, draft: reply, requestId, clients, who });
+    await quiet();
+    return reply;
+  }
+  // E2: the numbered list and the quota choices go with reply buttons (a
+  // WhatsApp button message holds up to 1024 characters; longer → plain text,
+  // the question already names the choices).
+  const sent = buttons?.length && reply.length <= 1024
+    ? await (deps.sendButtons ?? (await import('../wa-send.js')).sendWhatsAppButtons)({ to: from, text: reply, buttons, businessId })
+    : await send({ to: from, text: reply, businessId });
+  await store.saveOut({
+    business_id: businessId, session_id: from, direction: 'out',
+    wa_message_id: sent?.messages?.[0]?.id ?? null, message_type: 'text',
+    text: reply, draft: reply, sent_text: reply, client_refs: clients,
+    handled: 'client_mode', request_id: requestId,
+  }).catch((e) => console.error('[client-mode] saving the reply failed:', e.message));
+  await quiet();
+  return reply;
+}

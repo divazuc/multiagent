@@ -1,0 +1,293 @@
+// Express leads on the bot number (spec 2026-12-01 "ליזי (ה1)", "כניסה בקוד";
+// decisions 01.12 evening): a new lead writes to Lizi, gets the welcome with
+// the questionnaire link, and a one-time login code from the portal in the
+// approved authentication template.
+//
+// Called from the client gate (gate.js) for a sender who is NOT a portal
+// contact — existing clients keep client mode. Off unless LIZI_X2=on, and only
+// for the business in LIZI_X2_BUSINESS_ID (the 055 number; other tenants never).
+//
+//   the text carries X2-L / X2-S (also with a campaign suffix, X2-L-fb1)  → X2
+//   a Booster lead in a pre-payment x2_* status, or an open X2 session    → X2
+//   a number nobody knows (no Booster lead, never talked to the leads bot) → X2
+//   anyone else (a lead of the leads bot)                                → leads, as today
+//
+// In the X2 flow:
+//   first message                    → x2_welcome (free text + 2 buttons), then a code
+//   asks for a code / "מתחילים" late → the link again + a new code
+//   anything else                    → Diva's "not sure" sentence + a line to Diva
+//   asks explicitly for Diva         → Diva's handoff sentence + a line to Diva
+//
+// The code is never stored here: the portal makes it, keeps only its hash and
+// limits it to 3 an hour per phone (429). Lizi asks for a code only when the
+// lead's own message calls for one, and never twice inside CODE_GAP_MS — so a
+// burst of messages, or a Meta retry, can never become a loop of codes.
+//
+// Booster's x2_contacted lead: registered by the portal from this same call
+// (name, package, campaign ride along with the request); the bot never writes
+// to Booster directly (code map 01.12 §1).
+
+import { normalizeIlPhone } from '../booster-client.js';
+import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
+import {
+  x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
+  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT,
+  WELCOME_BUTTONS, RESEND_BUTTONS,
+} from './x2-texts.js';
+
+export const CODE_GAP_MS = 60 * 1000;           // at most one code request a minute
+export const CODE_TTL_MS = 10 * 60 * 1000;      // the template says 10 minutes
+export const UNSURE_GAP_MS = 30 * 60 * 1000;    // the "not sure" sentence once in 30 minutes
+export const SESSION_DAYS = 30;                 // a lead is purged on day 30 (spec §9)
+export const DEFAULT_QUESTIONNAIRE_URL = 'https://divazuc.com/express/start';
+
+// Booster statuses of an express lead before payment: still Lizi's X2 flow.
+// From x2_paid on the lead is a portal contact and reaches client mode.
+export const X2_PREPAID_STATUSES = new Set(['x2_contacted', 'x2_filling', 'x2_materials_done', 'x2_checkout']);
+
+// X2-L (landing page) / X2-S (site), optionally with a campaign: X2-L-fb1.
+const X2_RE = /(?:^|[^A-Za-z0-9])X2-([LS])(?:-([A-Za-z0-9_]{1,20}))?(?![A-Za-z0-9])/i;
+export function parseX2(text) {
+  const m = String(text ?? '').match(X2_RE);
+  if (!m) return null;
+  return { pkg: m[1].toUpperCase() === 'L' ? 'x2_landing' : 'x2_site', campaign: m[2] ?? null };
+}
+
+export const asksForCode = (text) => /קוד/.test(String(text ?? ''));
+// Only an explicit wish to talk to Diva herself (decisions 01.12: never offered).
+export const asksForDiva = (text) => {
+  const t = String(text ?? '');
+  return /דיוה/.test(t) && /(לדבר|לשוחח|שיחה|תתקשר|שתתקשר|להתקשר|תחזור|שתחזור|תיצור קשר|שתיצור)/.test(t);
+};
+
+// The first name from the WhatsApp profile, when it is a plain word.
+export function firstName(profileName) {
+  const w = String(profileName ?? '').trim().split(/\s+/)[0] ?? '';
+  return /^[\p{L}'"׳-]{2,20}$/u.test(w) ? w : null;
+}
+
+function messageText(message) {
+  return message?.text?.body ?? message?.interactive?.button_reply?.title
+    ?? message?.interactive?.list_reply?.title ?? message?.button?.text ?? message?.[message?.type]?.caption ?? '';
+}
+const tapId = (message) => message?.interactive?.button_reply?.id ?? message?.button?.payload ?? null;
+
+// ── test seams ──────────────────────────────────────────────────────────────
+let db = null;
+export function _setDbForTest(fake) { db = fake; }
+let deps = {};
+export function _setDepsForTest(d) { deps = d ?? {}; }
+
+export function _realDbWith(supabase) {
+  return {
+    async getSession(businessId, phone) {
+      const { data, error } = await supabase.from('x2_sessions')
+        .select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
+    async saveSession(row) {
+      const { error } = await supabase.from('x2_sessions').upsert(row, { onConflict: 'business_id,phone' });
+      if (error) throw error;
+    },
+    // Has this number ever talked to the leads bot of this business?
+    async knownToLeadsBot(businessId, phone) {
+      const { data, error } = await supabase.from('contacts')
+        .select('id').eq('business_id', businessId).eq('phone', phone).limit(1).maybeSingle();
+      if (error) throw error;
+      return Boolean(data);
+    },
+  };
+}
+
+async function getDb() {
+  if (db) return db;
+  const { supabase } = await import('../supabase.js');
+  return _realDbWith(supabase);
+}
+
+async function io() {
+  if (deps.io) return deps.io;
+  const wa = await import('../wa-send.js');
+  const { notifyDiva, KIND } = await import('./notify.js');
+  return {
+    sendText: wa.sendWhatsAppMessage,
+    sendButtons: wa.sendWhatsAppButtons,
+    sendCode: wa.sendWhatsAppAuthCode,
+    sendList: wa.sendWhatsAppList,
+    notify: (kind, text) => notifyDiva({ kind: KIND[kind], text }),
+  };
+}
+
+// ── portal POST /bot/x/code ─────────────────────────────────────────────────
+// { phone_norm, name?, pkg?, campaign? } → 200 { code, phone_norm, expires_at } ·
+// 429 rate_limited (3 an hour per phone). Throws on anything else.
+export async function requestCode({ phone, name, pkg, campaign }, { fetchFn = fetch, env = process.env } = {}) {
+  const base = (env.PORTAL_URL || 'https://portal.divdev.co').replace(/\/+$/, '');
+  const secret = env.BOT_SECRET;
+  if (!secret) throw new Error('BOT_SECRET is not configured');
+  const body = JSON.stringify({
+    phone_norm: phone,
+    ...(name ? { name } : {}), ...(pkg ? { pkg } : {}), ...(campaign ? { campaign } : {}),
+  });
+  const res = await fetchFn(`${base}/bot/x/code`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...signBotRequest(body, secret) },
+    body,
+    signal: AbortSignal.timeout(PORTAL_TIMEOUT_MS),
+  });
+  if (res.status === 429) return { limited: true };
+  if (!res.ok) throw new Error(`portal /bot/x/code ${res.status}`);
+  const data = await res.json();
+  if (!/^\d{4,8}$/.test(String(data?.code ?? ''))) throw new Error('portal /bot/x/code: no code in the answer');
+  return { code: String(data.code) };
+}
+
+// Does this message belong to the X2 flow? Fails soft to the leads pipeline
+// (false) when it cannot tell — unless the text carries an X2 code, which only
+// the express buttons on the site put there.
+export async function claimsX2({ businessId, from, message }, { lookupLead } = {}) {
+  const phone = normalizeIlPhone(from);
+  if (!phone) return null;
+  const x2 = parseX2(messageText(message));
+  const store = await getDb();
+  let session = null;
+  try { session = await store.getSession(businessId, phone); } catch (e) {
+    console.error('[x2] session read failed:', e.message);
+    if (!x2) return null;
+  }
+  if (x2 || session) return { phone, x2, session };
+  try {
+    const lead = await (lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
+    if (lead) return X2_PREPAID_STATUSES.has(lead.status) ? { phone, x2, session, lead } : null;
+    if (await store.knownToLeadsBot(businessId, from)) return null;
+  } catch (e) {
+    console.error('[x2] lead lookup failed — leads pipeline:', e.message);
+    return null;
+  }
+  return { phone, x2, session };
+}
+
+// Asks the portal for a code and sends it in the login_code template.
+// Returns 'sent' | 'limited' | 'failed'.
+async function sendCode({ businessId, from, phone, name, pkg, campaign }, out) {
+  try {
+    const r = await (deps.requestCode ?? requestCode)({ phone, name, pkg, campaign });
+    if (r.limited) return 'limited';
+    const sent = await out.sendCode({ to: from, code: r.code, businessId });
+    if (sent?.error || !sent) throw new Error('template send failed');
+    return 'sent';
+  } catch (e) {
+    console.error('[x2] login code failed:', e.message);
+    return 'failed';
+  }
+}
+
+export async function handleX2Message({ businessId, from, message, profileName, claim }, now = deps.now?.() ?? Date.now()) {
+  const store = await getDb();
+  const out = await io();
+  const { phone, x2 } = claim;
+  const fresh = (s) => s && now - Date.parse(s.created_at) < SESSION_DAYS * 24 * 3600 * 1000;
+  const session = fresh(claim.session) ? claim.session : null;
+  const name = firstName(profileName) ?? session?.name ?? null;
+  const link = (deps.env ?? process.env).X2_QUESTIONNAIRE_URL || DEFAULT_QUESTIONNAIRE_URL;
+  const text = messageText(message);
+  const tap = tapId(message);
+  const menus = deps.menus ?? await import('./x2-menus.js');
+  const menusOn = menus.menusOn(deps.env ?? process.env);
+  const menuId = menusOn ? menus.menuTap(message) : null;
+  const iso = new Date(now).toISOString();
+  const row = {
+    business_id: businessId, phone,
+    name, pkg: x2?.pkg ?? session?.pkg ?? null, campaign: x2?.campaign ?? session?.campaign ?? null,
+    created_at: session?.created_at ?? iso,
+    welcome_sent_at: session?.welcome_sent_at ?? null,
+    last_code_at: session?.last_code_at ?? null,
+    last_unsure_at: session?.last_unsure_at ?? null,
+    last_inbound_at: iso,
+  };
+  const save = async () => { try { await store.saveSession(row); } catch (e) { console.error('[x2] session save failed:', e.message); } };
+  const codeGapOk = !row.last_code_at || now - Date.parse(row.last_code_at) >= CODE_GAP_MS;
+  const who = `${name ?? 'ליד חדש'} (${phone})`;
+
+  const codeFlow = async () => {
+    row.last_code_at = iso;
+    await save(); // before the portal call: a parallel message sees the gap at once
+    const r = await sendCode({ businessId, from, phone, name, pkg: row.pkg, campaign: row.campaign }, out);
+    if (r === 'limited') await out.sendText({ to: from, text: X2_CODE_WAIT, businessId });
+    if (r === 'failed') {
+      await out.sendText({ to: from, text: X2_UNSURE, businessId });
+      await out.notify('question', `ליזי לא הצליחה לשלוח קוד כניסה לשאלון ל${who}. אפשר לשלוח לו קוד מבוסטר ("ליד חדש מוואטסאפ").`);
+    }
+    return r;
+  };
+
+  // 1. The first message: the welcome, then the code.
+  if (!row.welcome_sent_at) {
+    row.welcome_sent_at = iso;
+    await save();
+    await out.sendButtons({ to: from, text: x2Welcome({ name, link }), buttons: WELCOME_BUTTONS, businessId });
+    if (asksForDiva(text)) {
+      await out.notify('contact', `${who} פנה לליזי וביקש לדבר איתך. ההודעה: "${text.slice(0, 300)}"`);
+    }
+    await codeFlow();
+    return 'welcome';
+  }
+
+  // 2. An explicit wish to talk to Diva.
+  if (asksForDiva(text)) {
+    await save();
+    if (menusOn) await out.sendButtons({ to: from, text: X2_HUMAN_MSG, buttons: X2_HUMAN_BUTTONS, businessId });
+    else await out.sendText({ to: from, text: X2_HANDOFF_DIVA, businessId });
+    await out.notify('contact', `${who} מבקש שתיצרי איתו קשר. ההודעה: "${text.slice(0, 300)}"`);
+    return 'handoff';
+  }
+
+  // 3. "יש לי שאלה"
+  if (tap === 'x2:question' || menuId === 'x2m:question') {
+    await save();
+    await out.sendText({ to: from, text: X2_ASK, businessId });
+    return 'ask';
+  }
+
+  // 4. The code again: an X2 code, "קוד", "לשלוח קוד חדש", or "מתחילים" after the code expired.
+  const lastCodeLive = row.last_code_at && now - Date.parse(row.last_code_at) < CODE_TTL_MS;
+  const wantsCode = tap === 'x2:code' || menuId === 'x2m:resume' || x2 || asksForCode(text) || (tap === 'x2:start' && !lastCodeLive);
+  if (tap === 'x2:start' && lastCodeLive) {
+    await save();
+    await out.sendButtons({ to: from, text: x2Resume({ link, newCode: false }), buttons: RESEND_BUTTONS, businessId });
+    return 'resume';
+  }
+  if (wantsCode) {
+    if (!codeGapOk) { await save(); return 'quiet'; } // a code is already on its way
+    await out.sendButtons({ to: from, text: x2Resume({ link, newCode: true }), buttons: RESEND_BUTTONS, businessId });
+    const r = await codeFlow();
+    return r === 'sent' ? 'code' : r;
+  }
+
+  // 5. The menus (E2, LIZI_X2_MENUS=on): a menu tap, "תפריט", or a message
+  //    with nothing in it → the menu or its fixed answer.
+  if (menusOn && menus.isWriteTap(menuId)) {
+    // "כן, אוסיף" / "כן, אכתוב": the next message goes to Diva without the sentence again.
+    row.last_unsure_at = iso;
+    await save();
+    await out.sendText({ to: from, text: X2_WRITE_PROMPT, businessId });
+    return 'write';
+  }
+  if (menusOn) {
+    const done = await menus.handlePrepaidMenu({
+      businessId, from, text, tap: menuId, who, name, link,
+      lookupLead: deps.lookupLead,
+    }, out);
+    if (done) { await save(); return done; }
+  }
+
+  // 6. Anything else: Diva's "not sure" sentence (once in 30 minutes) and a line to her.
+  const said = row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS;
+  if (!said) row.last_unsure_at = iso;
+  await save();
+  if (!said && menusOn) await out.sendButtons({ to: from, text: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS, businessId });
+  else if (!said) await out.sendText({ to: from, text: X2_UNSURE, businessId });
+  await out.notify('question', `${who} כתב לליזי בזמן מילוי השאלון, וליזי לא ידעה לענות: "${(text || `(${message?.type ?? 'הודעה'})`).slice(0, 300)}"`);
+  return 'unsure';
+}

@@ -1,0 +1,280 @@
+// Client gate on the one bot number (spec 2026-11-05 "client mode on the bot
+// number", §6.1, stage 2).
+//
+// Sits in /wa-inbound after the business-contact gate (lib/relay/intercept.js),
+// for text AND media (before the payment-proof handler). It decides whether a
+// sender is an existing CLIENT (a contact in Booster, looked up through the
+// portal's signed POST /bot/lookup) or anyone else, who keeps today's leads
+// pipeline untouched:
+//
+//   client_mode_enabled off for the receiving business → leads (the default)
+//   not a portal contact, or blocked                     → leads
+//   contact WITH an active express lead (meeting..materials) → leads (spec assumption 3)
+//   portal (or booster) error                           → leads + a log line (assumption 2)
+//   contact → client mode: stored in client_messages, never in the leads tables
+//   not a contact, LIZI_X2=on for this business (LIZI_X2_BUSINESS_ID), an express
+//   lead or a new number → x2-entry.js
+//
+// FAILS SOFT toward the leads pipeline, the opposite of the contact gate: a
+// lead that gets no answer is a lead lost, a client who once gets a leads
+// answer is a smaller harm (spec assumption 2). Same lazy-import discipline as
+// lib/relay — supabase.js is never imported at module top level.
+//
+// Returns TRUE when the message was claimed by client mode (the caller must
+// not run the leads pipeline / payment-proof / fallback for it).
+
+import crypto from 'node:crypto';
+import { normalizeIlPhone } from '../booster-client.js';
+
+// Booster lead statuses in which the express funnel is still running — the
+// leads pipeline knows how to handle these stages and client mode does not.
+export const ACTIVE_EXPRESS_STATUSES = new Set([
+  'awaiting_meeting', 'awaiting_payment', 'payment_proof_sent',
+  'awaiting_materials', 'materials_declared',
+]);
+
+export const LOOKUP_CACHE_MS = 10 * 60 * 1000;
+export const PORTAL_TIMEOUT_MS = 3000;
+
+// ── test seams ──────────────────────────────────────────────────────────────
+let db = null;
+export function _setDbForTest(fake) { db = fake; }
+let portalLookupFn = null;
+export function _setPortalLookupForTest(fn) { portalLookupFn = fn; }
+let boosterLookupFn = null;
+export function _setBoosterLookupForTest(fn) { boosterLookupFn = fn; }
+let standdownFn = null;
+export function _setStanddownForTest(fn) { standdownFn = fn; }
+let handlerFn = null;
+export function _setHandlerForTest(fn) { handlerFn = fn; }
+let tapFn = null;
+export function _setTapForTest(fn) { tapFn = fn; }
+let menuFn = null;
+export function _setMenuForTest(fn) { menuFn = fn; }
+let x2HandlerFn = null;
+export function _setX2HandlerForTest(fn) { x2HandlerFn = fn; }
+
+const lookupCache = new Map(); // normalized phone → { at, contact }
+export function _clearCacheForTest() { lookupCache.clear(); }
+
+export function _realDbWith(supabase) {
+  return {
+    async getBusinessByPhoneNumberId(phoneNumberId) {
+      const { data, error } = await supabase.from('businesses')
+        .select('id').eq('wa_phone_number_id', phoneNumberId).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
+    async isClientModeEnabled(businessId) {
+      const { data, error } = await supabase.from('business_profiles')
+        .select('client_mode_enabled').eq('business_id', businessId).maybeSingle();
+      if (error) throw error;
+      return data?.client_mode_enabled === true;
+    },
+    async saveClientMessage(row) {
+      const { error } = await supabase.from('client_messages').insert(row);
+      if (error) throw error;
+    },
+  };
+}
+
+async function getDb() {
+  if (db) return db;
+  const { supabase } = await import('../supabase.js');
+  return _realDbWith(supabase);
+}
+
+// ── portal /bot/lookup ──────────────────────────────────────────────────────
+// Signed like the portal's bridge: HMAC-SHA256 over `timestamp.nonce.body`
+// with BOT_SECRET (separate from the Booster bridge secret), hex.
+export function signBotRequest(body, secret, now = Date.now(), nonce = crypto.randomUUID()) {
+  const timestamp = String(Math.floor(now / 1000));
+  // `body` may be bytes (a multipart upload): signed as bytes, like the portal checks it.
+  const signature = crypto.createHmac('sha256', secret)
+    .update(`${timestamp}.${nonce}.`).update(body).digest('hex');
+  return {
+    'x-bridge-timestamp': timestamp,
+    'x-bridge-nonce': nonce,
+    'x-bridge-signature': signature,
+  };
+}
+
+// null = not a contact (unknown or blocked). Throws on anything else, so the
+// caller can tell "not a client" from "we do not know".
+export async function portalLookup(phone, { fetchFn = fetch, env = process.env } = {}) {
+  const base = (env.PORTAL_URL || 'https://portal.divdev.co').replace(/\/+$/, '');
+  const secret = env.BOT_SECRET;
+  if (!secret) throw new Error('BOT_SECRET is not configured');
+  const body = JSON.stringify({ phone });
+  const res = await fetchFn(`${base}/bot/lookup`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...signBotRequest(body, secret) },
+    body,
+    signal: AbortSignal.timeout(PORTAL_TIMEOUT_MS),
+  });
+  // The portal answers an unknown (or blocked) phone with 403 not_allowed.
+  if (res.status === 404 || res.status === 403) return null;
+  if (!res.ok) throw new Error(`portal /bot/lookup ${res.status}`);
+  const data = await res.json();
+  const clients = Array.isArray(data?.clients) ? data.clients
+    : data?.client ? [data.client] : [];
+  if (data?.found === false || data?.blocked === true || !clients.length) return null;
+  return { name: data.name ?? data.contact_name ?? null, clients };
+}
+
+async function cachedLookup(phone, now) {
+  const hit = lookupCache.get(phone);
+  if (hit && now - hit.at < LOOKUP_CACHE_MS) return hit.contact;
+  const contact = await (portalLookupFn ?? portalLookup)(phone);
+  // Only clean answers are cached — an error must be retried on the next message.
+  lookupCache.set(phone, { at: now, contact });
+  if (lookupCache.size > 5000) lookupCache.delete(lookupCache.keys().next().value);
+  return contact;
+}
+
+// What a stored client message keeps of the raw Meta message.
+function messageRow({ businessId, from, message, contact, handled }) {
+  const type = message?.type ?? 'text';
+  const media = message?.[type]?.id
+    ? {
+      type, id: message[type].id, mime: message[type].mime_type ?? null, caption: message[type].caption ?? null,
+      ...(message[type].filename ? { filename: message[type].filename } : {}),
+      ...(message[type].voice ? { voice: true } : {}),
+    }
+    : null;
+  return {
+    business_id: businessId,
+    session_id: from,
+    direction: 'in',
+    wa_message_id: message?.id ?? null,
+    message_type: type,
+    text: message?.text?.body ?? message?.[type]?.caption
+      ?? message?.interactive?.button_reply?.title ?? message?.interactive?.list_reply?.title
+      ?? message?.button?.text ?? null,
+    media: media ? [media] : null,
+    client_refs: contact.clients,
+    handled,
+  };
+}
+
+// Express leads (x2-entry.js, LIZI_X2=on): a sender who is not a portal
+// contact. A failure before the claim → leads; after it the message is ours.
+async function routeX2({ businessId, from, message, profileName }) {
+  let mod, claim;
+  try {
+    mod = await import('./x2-entry.js');
+    claim = await mod.claimsX2({ businessId, from, message }, { lookupLead: boosterLookupFn ?? undefined });
+  } catch (e) {
+    console.error('[client-gate] express check failed — leads pipeline:', e.message);
+    return false;
+  }
+  if (!claim) return false;
+  try {
+    await (x2HandlerFn ?? mod.handleX2Message)({ businessId, from, message, profileName, claim });
+  } catch (e) {
+    console.error('[client-gate] express handler failed:', e.message);
+  }
+  return true;
+}
+
+export async function routeClientMessage({ phoneNumberId, from, message, profileName = null }, now = Date.now()) {
+  if (!phoneNumberId || !from) return false;
+  const phone = normalizeIlPhone(from);
+  if (!phone) return false; // portal directory holds Israeli numbers only
+
+  let store, biz, clientModeOn = false;
+  try {
+    store = await getDb();
+    biz = await store.getBusinessByPhoneNumberId(phoneNumberId);
+    if (!biz) return false;
+    // Missing column (SQL not applied yet) throws → leads, as before.
+    clientModeOn = await store.isClientModeEnabled(biz.id);
+  } catch (e) {
+    console.error('[client-gate] business / switch lookup failed — leads pipeline:', e.message);
+    if (!biz) return false;
+  }
+  // Express leads: only on the one business the switch names (other tenants'
+  // new numbers stay with their own leads bots, whatever LIZI_X2 says).
+  const x2 = process.env.LIZI_X2 === 'on' && Boolean(process.env.LIZI_X2_BUSINESS_ID)
+    && biz.id === process.env.LIZI_X2_BUSINESS_ID;
+  if (!clientModeOn && !x2) return false;
+
+  let contact;
+  try {
+    contact = await cachedLookup(phone, now);
+  } catch (e) {
+    console.error('[client-gate] portal lookup failed — leads pipeline:', e.message);
+    return false;
+  }
+  if (!contact) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
+  if (!clientModeOn) return false; // a client, but client mode is off: leads, as before
+
+  try {
+    const lookupLead = boosterLookupFn
+      ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone;
+    const lead = await lookupLead(from);
+    if (lead && ACTIVE_EXPRESS_STATUSES.has(lead.status)) return false;
+  } catch (e) {
+    console.error('[client-gate] booster lead lookup failed — leads pipeline:', e.message);
+    return false;
+  }
+
+  // From here the sender is a client: the message never reaches the leads
+  // tables, whatever happens next.
+  let stoodDown = false;
+  try {
+    const isStoodDown = standdownFn ?? (await import('../coexistence.js')).standdownActive;
+    stoodDown = await isStoodDown(from, { businessId: biz.id });
+  } catch { /* standdownActive fails soft itself */ }
+
+  try {
+    await store.saveClientMessage(messageRow({
+      businessId: biz.id, from, message, contact, handled: stoodDown ? 'standdown' : 'client_mode',
+    }));
+  } catch (e) {
+    console.error('[client-gate] saving client message failed:', e.message);
+  }
+
+  if (stoodDown) return true; // Diva is answering this chat herself — silence
+  // E2 (LIZI_X2_MENUS=on): an express client's menu tap or "תפריט" gets the
+  // menu or its fixed answer. Cancel / 5 updates go on to the agent, which
+  // reads the row's title ("לבטל את המנוי") as the client's words.
+  try {
+    const menus = await import('./x2-menus.js');
+    if (menus.menusOn()) {
+      const r = await (menuFn ?? menus.handlePaidMenu)({
+        businessId: biz.id, from, contact, message, text: message?.text?.body ?? null,
+      }, now);
+      if (r?.handled) return true;
+    }
+  } catch (e) {
+    console.error('[client-gate] express menu failed — the agent answers:', e.message);
+  }
+  // Stage 6: a tap on the closing question ("כן, מאושר" / "עוד לא, צריך תיקונים")
+  // gets a fixed answer, not an agent turn.
+  if (message?.type === 'interactive' || message?.type === 'button') {
+    try {
+      const updates = await import('./updates.js');
+      const tap = updates.closeTap(message);
+      if (tap) {
+        await (tapFn ?? updates.handleCloseTap)({ businessId: biz.id, from, contact, tap });
+        return true;
+      }
+    } catch (e) {
+      console.error('[client-gate] closing tap failed:', e.message);
+      return true;
+    }
+  }
+  try {
+    await (handlerFn ?? handleClientMessage)({ businessId: biz.id, from, message, contact });
+  } catch (e) {
+    console.error('[client-gate] client handler failed:', e.message);
+  }
+  return true;
+}
+
+// Stage 3: the client agent answers after a ~30s quiet window (handler.js).
+export async function handleClientMessage(args) {
+  const { scheduleClientReply } = await import('./handler.js');
+  scheduleClientReply(args);
+}
