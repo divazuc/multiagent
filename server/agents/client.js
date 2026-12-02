@@ -356,11 +356,18 @@ async function addonTurn({ message, history, call, askDiva, who, state }) {
 // The bot's last message asked to confirm the cancel with a full refund: a yes
 // sends Diva the two separate actions (cancel the standing order, refund the
 // transaction — both hers, in Morning); "להמשיך עם האתר" keeps the site.
-async function cancelTurn({ message, history, askDiva, who, refund, now }) {
+// Inside the window the yes is also recorded in the portal (kind refund) for
+// Booster to pull; a failed record changes nothing for the client or Diva.
+async function cancelTurn({ message, history, askDiva, call, who, refund, now }) {
   if (!askedRefund(lastAssistantText(history))) return null;
   if (keepsSite(message)) return { reply: KEEP_TEXT, buttons: KEEP_BUTTONS };
   if (!confirmsRefund(message)) return null;
   const until = refund?.until ?? null;
+  if (inRefundWindow(until, now) === true) {
+    try {
+      await call('record_cancel', { kind: 'refund', paid_at: refund?.paid_at ?? null, refund_until: until, confirmed_at: new Date(now).toISOString() });
+    } catch { /* Diva's line below still carries it */ }
+  }
   const res = await askDiva({ reason: 'cancel', summary: refundLine(who, { until, paidAt: refund?.paid_at, business: refund?.business, now }) });
   // After the window, or Diva did not get it: no promise of a refund.
   if (res?.ok === false || inRefundWindow(until, now) === false) return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
@@ -529,7 +536,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
 
   // E2d: the answer to the refund question — no model turn.
   if (playbook?.cancel) {
-    const done = await cancelTurn({ message, history, askDiva, who: client?.name ?? 'לקוח', refund: playbook.refund, now });
+    const done = await cancelTurn({ message, history, askDiva, call, who: client?.name ?? 'לקוח', refund: playbook.refund, now });
     if (done) {
       return {
         reply: done.reply, buttons: done.buttons, cost_usd: 0, escalated: state.asked, silence: false,

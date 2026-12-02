@@ -193,6 +193,12 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
       return res.ok ? { ok: true, order_id: res.id ?? null } : res;
     },
 
+    // The client's yes on the subscription cancel (E2d): Booster pulls it from the portal.
+    async record_cancel({ kind, paid_at = null, refund_until = null, confirmed_at } = {}) {
+      const res = await bot('POST', '/x/cancel-request', { phone_norm: phone, client_ref: clientRef, kind, paid_at, refund_until, confirmed_at });
+      return res.ok ? { ok: true, id: res.id ?? null } : res;
+    },
+
     async ask_diva({ reason, summary } = {}) {
       const tail = `(…${String(phone).slice(-4)})`;
       const about = String(summary ?? '').trim();
