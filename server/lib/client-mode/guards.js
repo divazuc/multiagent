@@ -17,8 +17,8 @@ const COMMITMENT_PATTERNS = [
   new RegExp(`(?:^|[^${HEB}])(שעתיים|יומיים)(?=$|[^${HEB}])`, 'g'),
   /\b\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b/g,
   /עד (?:יום|מחר|סוף|השבוע|שבוע)/g,
-  // a whole word: "מתוך 10" (of 10) is not a deadline
-  new RegExp(`(?:^|[^${HEB}])(תוך \\S+)`, 'g'),
+  // "מתוך 10" (of 10) is not a deadline; "בתוך" / "ותוך" still are
+  /(?<!מ)תוך \S+/g,
   /\d+\s*ימי (?:עסקים|עבודה)/g,
   new RegExp(`(?:^|[^${HEB}])(מחר)(?=$|[^${HEB}])`, 'g'),
 ];

@@ -206,3 +206,9 @@ test('portal tools: open_request sends the numbered changes and units; get_statu
   await tools.open_request({ title: 't', details: 'd' });
   assert.equal(sent.filter((x) => x.url.endsWith('/bot/request')).at(-1).body.changes, undefined);
 });
+
+test('guard: "מתוך 10" in update-ask is not a deadline; "תוך / בתוך / ותוך" still are', async () => {
+  const { findUngroundedCommitments } = await import('../lib/client-mode/guards.js');
+  assert.deepEqual(findUngroundedCommitments('כל אלה נספרים כבקשה אחת מתוך 10 החודשיות. לבצע?', ''), []);
+  for (const t of ['מוכן תוך שבוע', 'בתוך שבוע', 'ותוך שבוע']) assert.ok(findUngroundedCommitments(t, '').includes('תוך שבוע'), t);
+});
