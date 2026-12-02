@@ -22,8 +22,12 @@ create table if not exists x2_sessions (
   last_code_at    timestamptz,              -- last code request (anti-loop: one a minute)
   last_unsure_at  timestamptz,
   last_inbound_at timestamptz,
+  opted_out_at    timestamptz,              -- "לא מעוניינים" / "הסר": no more reminders (x2-outbox.js)
   primary key (business_id, phone)
 );
+
+-- 02.12: in case the table was created before the column was added.
+alter table x2_sessions add column if not exists opted_out_at timestamptz;
 
 alter table x2_sessions enable row level security;
 

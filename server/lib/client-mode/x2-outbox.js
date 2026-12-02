@@ -13,6 +13,8 @@
 //   200 { ok, status: 'sent', channel: 'text'|'template', wa_message_id }
 //   200 { ok, status: 'held', channel: 'diva', reason, text }
 //   200 { ok, status: 'skipped', reason }          — nothing went out, and a retry would not change it
+//                                                    (reason 'opted_out': the lead said "הסר" to Lizi — a reminder or a
+//                                                    purge warning never goes out after it; Booster may set contact_opt_out_at)
 //   409 { ok: false, status: 'off' }               — Lizi does not send these yet: Booster keeps its ready message
 //   502 { ok: false, status: 'failed', reason }    — try again
 //
@@ -156,6 +158,13 @@ export function _realDbWith(supabase) {
       const { error } = await supabase.from('x2_outbox_log').update({ ...patch, updated_at: new Date().toISOString() }).eq('event_id', eventId);
       if (error) throw error;
     },
+    // The lead said "לא מעוניינים" / "הסר" to Lizi (x2-entry.js). '*' so a
+    // table without the column (the file not run yet) reads as "not opted out".
+    async optedOut(businessId, phone) {
+      const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
+      if (error) throw error;
+      return Boolean(data?.opted_out_at);
+    },
     async lastInbound(businessId, phone) {
       const [s, c] = await Promise.all([
         supabase.from('x2_sessions').select('last_inbound_at').eq('business_id', businessId).eq('phone', phone).maybeSingle(),
@@ -228,6 +237,12 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
       attempts = (prior.attempts ?? 1) + 1;
     }
     const base = { event_id: eventId, business_id: businessId, phone, day, key, kind: reminder ? 'reminder' : 'response', created_at: iso, updated_at: iso };
+    if (reminder && await db.optedOut(businessId, phone)) {
+      // Spec §9 rule 8: no reminder or warning after "הסר"; Booster learns why.
+      if (!prior) await db.claim({ ...base, status: 'skipped', reason: 'opted_out' });
+      else await db.mark(eventId, { status: 'skipped', reason: 'opted_out' });
+      return done({ status: 'skipped', reason: 'opted_out' });
+    }
     if (reminder && (await db.countToday(businessId, phone, day)) > 0) {
       if (!prior) await db.claim({ ...base, status: 'skipped', reason: 'already_today' });
       else await db.mark(eventId, { status: 'skipped', reason: 'already_today' });

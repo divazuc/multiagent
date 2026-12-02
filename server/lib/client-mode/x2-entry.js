@@ -17,6 +17,7 @@
 //   asks for a code / "מתחילים" late → the link again + a new code
 //   anything else                    → Diva's "not sure" sentence + a line to Diva
 //   asks explicitly for Diva         → Diva's handoff sentence + a line to Diva
+//   "לא מעוניינים" / "הסר"           → a short confirmation, reminders stop, a line to Diva
 //
 // The code is never stored here: the portal makes it, keeps only its hash and
 // limits it to 3 an hour per phone (429). Lizi asks for a code only when the
@@ -31,7 +32,7 @@ import { normalizeIlPhone } from '../booster-client.js';
 import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
 import {
   x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
-  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT,
+  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT,
   WELCOME_BUTTONS, RESEND_BUTTONS,
 } from './x2-texts.js';
 
@@ -54,6 +55,10 @@ export function parseX2(text) {
 }
 
 export const asksForCode = (text) => /קוד/.test(String(text ?? ''));
+// "הסר" / "לא מעוניינים" as the whole message (spec §9 rule 8) — never a word
+// inside a longer question ("מה קורה אם לא מעוניינים בדומיין?").
+const OPT_OUT_RE = /^(?:הסר|הסירו|תסירו|להסיר|הסר אותי|הסירו אותי|תסירו אותי|לא מעוניין|לא מעוניינת|לא מעוניינים|לא מעונינים|לא מעונין|stop)$/i;
+export const wantsOptOut = (text) => OPT_OUT_RE.test(String(text ?? '').replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim());
 // Only an explicit wish to talk to Diva herself (decisions 01.12: never offered).
 export const asksForDiva = (text) => {
   const t = String(text ?? '');
@@ -205,6 +210,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     last_code_at: session?.last_code_at ?? null,
     last_unsure_at: session?.last_unsure_at ?? null,
     last_inbound_at: iso,
+    opted_out_at: session?.opted_out_at ?? null,
   };
   const save = async () => { try { await store.saveSession(row); } catch (e) { console.error('[x2] session save failed:', e.message); } };
   const codeGapOk = !row.last_code_at || now - Date.parse(row.last_code_at) >= CODE_GAP_MS;
@@ -221,6 +227,20 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     }
     return r;
   };
+
+  // 0. "לא מעוניינים" / "הסר": a short confirmation, no more reminders from
+  //    Lizi (x2-outbox.js reads opted_out_at), and Diva told once — in Booster
+  //    when its notifications are on — to mark the lead there too.
+  if (tap === 'x2:optout' || wantsOptOut(text)) {
+    const first = !row.opted_out_at;
+    if (first) row.opted_out_at = iso;
+    await save();
+    await out.sendText({ to: from, text: X2_OPTED_OUT, businessId });
+    if (first) {
+      await out.notify('question', `${who} ביקש/ה להפסיק לקבל הודעות ("${(text || 'לא מעוניינים').slice(0, 60)}"). ליזי אישרה לו/ה ועצרה את התזכורות. בבוסטר: בליד, "להסיר מההודעות". המחיקה נשארת במועד.`);
+    }
+    return 'opt_out';
+  }
 
   // 1. The first message: the welcome, then the code.
   if (!row.welcome_sent_at) {

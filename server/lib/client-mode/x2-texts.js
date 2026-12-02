@@ -52,6 +52,9 @@ export const X2_CODE_WAIT = [
 
 // "יש לי שאלה"
 export const X2_ASK = `בשמחה. מה השאלה? ${VOICE_LINE}`;
+// "לא מעוניינים" / "הסר" (spec §9 rule 8): no script of Diva's for it — a short
+// confirmation with no question and no buttons, the purge stays on its day.
+export const X2_OPTED_OUT = 'בסדר, הסרתי אתכם ולא אשלח לכם עוד הודעות. מה שמילאתם עד עכשיו יימחק בסוף 30 הימים. אם תרצו לחזור, אפשר לכתוב לי כאן.';
 
 // ── Booster's daily board and status messages (E1b, spec §9) ────────────────
 // The free text Lizi sends inside the 24-hour window; outside it the approved

@@ -284,3 +284,35 @@ test('another business on the same server: LIZI_X2=on never takes its new number
   assert.equal(await w.say(txt('X2-L')), false);
   assert.equal(w.sent.length, 0);
 });
+
+// ── "לא מעוניינים" / "הסר" (spec §9 rule 8) ────────────────────────────────
+test('wantsOptOut: the whole message only', () => {
+  for (const t of ['הסר', '"הסר"', 'הסר.', 'לא מעוניינים', 'לא מעוניינת', 'הסירו אותי', 'STOP']) assert.equal(x2.wantsOptOut(t), true, t);
+  for (const t of ['מה קורה אם לא מעוניינים בדומיין?', 'איך מסירים את הלוגו', 'הסר את התמונה מהשאלון', 'שלום', '']) assert.equal(x2.wantsOptOut(t), false, t);
+});
+
+test('conversation: "לא מעוניינים" tap → a short confirmation, opted out, Diva told once; "הסר" again → the confirmation only', async () => {
+  const w = world({ lead: { status: 'x2_filling' } });
+  await w.say(txt('X2-L'));
+  const notesBefore = w.notes.length;
+  assert.equal(await w.say(tap('x2:optout', 'לא מעוניינים')), true);
+  assert.deepEqual(w.sent.at(-1), { kind: 'text', to: FROM, text: texts.X2_OPTED_OUT });
+  assert.ok(w.session().opted_out_at);
+  assert.equal(w.notes.length, notesBefore + 1);
+  assert.match(w.notes.at(-1).text, /להפסיק לקבל הודעות/);
+  w.tick(60 * 1000);
+  await w.say(txt('הסר'));
+  assert.equal(w.sent.at(-1).text, texts.X2_OPTED_OUT);
+  assert.equal(w.notes.length, notesBefore + 1);
+  // later messages keep the mark (the reminders stay stopped)
+  await w.say(txt('שלום'));
+  assert.ok(w.session().opted_out_at);
+});
+
+test('conversation: "הסר" as the very first message → the confirmation, no welcome and no code', async () => {
+  const w = world();
+  assert.equal(await w.say(txt('הסר')), true);
+  assert.deepEqual(w.sent.map((s) => s.kind), ['text']);
+  assert.equal(w.sent[0].text, texts.X2_OPTED_OUT);
+  assert.equal(w.codeCalls.length, 0);
+});
