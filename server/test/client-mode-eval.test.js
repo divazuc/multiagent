@@ -40,7 +40,7 @@ test('test data uses only the owner phone', () => {
 });
 
 test('commitments: price, hours, dates and deadlines are caught; portal-given text is not', () => {
-  assert.deepEqual(findUngroundedCommitments('זה יעלה 350 ₪'), ['₪']);
+  assert.deepEqual(findUngroundedCommitments('זה יעלה 350 ₪'), ['₪', '350 ₪']);
   assert.ok(findUngroundedCommitments('בערך 3 שעות עבודה').length);
   assert.ok(findUngroundedCommitments('יהיה מוכן עד יום ראשון').length);
   assert.ok(findUngroundedCommitments('אסיים מחר').length);

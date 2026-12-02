@@ -24,6 +24,12 @@ export function scriptsSection(scripts = X2_SCRIPTS) {
   ].filter(Boolean).join('\n')).join('\n\n');
 }
 
+export function scriptSums(scripts = X2_SCRIPTS) {
+  const sums = new Set();
+  for (const s of scripts) for (const m of s.text.matchAll(/\d[\d,.]*\s*₪/g)) sums.add(m[0]);
+  return [...sums];
+}
+
 export function expressPlaybook(playbook) {
   const v = playbook.voice;
   return {
@@ -64,7 +70,8 @@ export function expressPlaybook(playbook) {
     // The 06.11 examples are singular and with emoji: the scripts replace them.
     examples: {},
     scripts: scriptsSection(),
-    // What the outbound guard accepts as said by Diva: the scripts' own sums.
-    grounding: X2_SCRIPTS.map((s) => s.text).join('\n'),
+    // What the outbound guard accepts as said by Diva: the scripts' own sums
+    // only ("99 ₪", "49 ₪", "100 ₪"), never their whole text.
+    grounding: scriptSums().join(' · '),
   };
 }

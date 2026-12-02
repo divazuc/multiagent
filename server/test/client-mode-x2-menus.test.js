@@ -360,9 +360,21 @@ test('express book: plural voice, the two fixed sentences, the scripts in the pr
   assert.match(prompt, /### rounds-over/);
   assert.doesNotMatch(prompt, /לעולם לא "בדקתי עם דיוה" או "אבדוק עם דיוה"/);
   assert.doesNotMatch(prompt, /לא לכתוב רשימות/);
-  assert.match(pb.grounding, /99 ₪ \+ מע"מ/);
+  assert.match(pb.grounding, /99 ₪/);
+  assert.doesNotMatch(pb.grounding, /390|ליזי/); // the sums only, never the scripts' text
   // the retainer clients keep the 06.11 book untouched
   const old = buildSystemPrompt(base);
   assert.doesNotMatch(old, /התסריטים של דיוה/);
   assert.match(old, /לעולם לא "בדקתי עם דיוה" או "אבדוק עם דיוה"/);
+});
+
+test('price guard: only the scripts\' own sums are grounded, any other sum is caught', async () => {
+  const { expressPlaybook, scriptSums } = await import('../lib/client-mode/x2-book.js');
+  const { normalizePlaybook } = await import('../lib/client-mode/playbook.js');
+  const { findUngroundedCommitments } = await import('../lib/client-mode/guards.js');
+  assert.deepEqual(scriptSums().sort(), ['100 ₪', '49 ₪', '99 ₪']);
+  const g = expressPlaybook(normalizePlaybook(null)).grounding;
+  assert.deepEqual(findUngroundedCommitments('סקיצה נוספת עולה 99 ₪ + מע"מ', g), []);
+  assert.deepEqual(findUngroundedCommitments('בלוג עולה 390 ₪ + מע"מ', g), ['390 ₪']);
+  assert.deepEqual(findUngroundedCommitments('זה 150 ש"ח', g), ['ש"ח', '150 ש"ח']);
 });
