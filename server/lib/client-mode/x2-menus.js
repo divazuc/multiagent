@@ -23,6 +23,7 @@ import {
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_MATERIALS_PROMPT, X2_REQUEST_PROMPT,
   stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText,
 } from './x2-texts.js';
+import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS } from './x2-cancel.js';
 
 export const menusOn = (env = process.env) => env.LIZI_X2_MENUS === 'on';
 export const STATE_CACHE_MS = 10 * 60 * 1000;
@@ -195,8 +196,17 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
       if (!state.refund_until || Number.isNaN(Date.parse(state.refund_until))) return unsure('עד מתי אפשר לקבל החזר מלא');
       await send(refundText(state, now), [MENU_BUTTONS.menu]);
       return { handled: true, done: 'refund' };
-    // Their own steps (cancel in the first 30 days, the add-ons price list) answer these.
-    case 'x2m:bill:cancel': case 'x2m:bill:pack': return { passOn: true };
+    // E2d (LIZI_X2_CANCEL=on, x2-cancel.js): inside the 30 days, Diva's refund
+    // question with its buttons; its yes is the agent's turn (no model). After
+    // them, or unknown, the agent passes it to Diva as before.
+    case 'x2m:bill:cancel':
+      if (cancelOn(deps.env ?? process.env) && inRefundWindow(refundUntil(state), now)) {
+        await send(REFUND_TEXT, REFUND_BUTTONS);
+        return { handled: true, done: 'refund_ask' };
+      }
+      return { passOn: true };
+    // The add-ons step answers this one.
+    case 'x2m:bill:pack': return { passOn: true };
     default: return list(MENU_PAID); // "תפריט", "תפריט ראשי", or a row of the other menu
   }
 }

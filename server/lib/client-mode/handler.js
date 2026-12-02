@@ -138,7 +138,11 @@ async function forExpress(from, playbook) {
     const menus = deps.menus ?? await import('./x2-menus.js');
     const state = menus.menusOn() ? await menus.expressState(from) : null;
     if (!state) return playbook;
-    return (await import('./x2-book.js')).expressPlaybook(playbook, { pkg: state.pkg ?? null });
+    const { refundUntil } = await import('./x2-cancel.js');
+    return (await import('./x2-book.js')).expressPlaybook(playbook, {
+      pkg: state.pkg ?? null,
+      refund: { until: refundUntil(state), paid_at: state.paid_at ?? null, business: state.business_name ?? null },
+    });
   } catch (e) {
     console.error('[client-mode] express check failed — the 06.11 book:', e.message);
     return playbook;

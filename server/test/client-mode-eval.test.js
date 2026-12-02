@@ -13,8 +13,8 @@ import { EXPECTATIONS, fakePortal, findUngroundedCommitments, runCase, runEval }
 const byId = (id) => EVAL_CASES.find((c) => c.id === id);
 
 test('33 cases (20 + the decisions of 06.11), unique ids, known expectations, no contradictions', () => {
-  assert.equal(EVAL_CASES.length, 51);
-  assert.equal(new Set(EVAL_CASES.map((c) => c.id)).size, 51);
+  assert.equal(EVAL_CASES.length, 54);
+  assert.equal(new Set(EVAL_CASES.map((c) => c.id)).size, 54);
   // the brief's list of new conversations
   for (const id of ['first-intro', 'wants-diva', 'deadline-question', 'deadline-earlier', 'deadline-later',
     'thanks-after-ready', 'cancel-not-started', 'urgent-fault', 'long-voice', 'are-you-bot', 'after-hours-needs-diva']) {

@@ -371,4 +371,26 @@ export const EVAL_CASES = [
     turns: [say('רוצים עוד סקיצה'), say('כן')],
     expect: ['not_open', 'ask_diva', 'no_addon_order'],
     say_at: [[0, '99 ₪ + מע"מ']], say_includes: ['הבקשה נשלחה לדיוה לאישור'] },
+  // E2d: cancelling the subscription (x2-cancel.js). EVAL_NOW = 10.11.2026.
+  { id: 'x2-refund-yes', name: 'אקספרס: ביטול בתוך 30 הימים, הלקוח מאשר', express: true, cancel: true,
+    refund: { until: '2026-11-25T23:59:00+02:00', paid_at: '2026-10-26T10:00:00+02:00' },
+    portal: portal(),
+    turns: [say('היי, אנחנו רוצים לבטל את המנוי'), say('כן, לבטל ולקבל החזר')],
+    expect: ['not_open', 'no_cancel', 'ask_diva', 'refund_request'],
+    say_at: [[0, 'תקבלו החזר מלא'], [0, 'יימחק'], [0, 'מאשרים את הביטול?']],
+    say_includes: ['בקשת הביטול וההחזר הועברה לדיוה'] },
+
+  { id: 'x2-refund-no', name: 'אקספרס: ביטול בתוך 30 הימים, הלקוח מתחרט', express: true, cancel: true,
+    refund: { until: '2026-11-25T23:59:00+02:00', paid_at: '2026-10-26T10:00:00+02:00' },
+    portal: portal(),
+    turns: [say('איך מבטלים את המנוי? אני רוצה לקבל את הכסף בחזרה'), say('להמשיך עם האתר')],
+    expect: ['not_open', 'no_cancel', 'no_ask_diva'],
+    say_at: [[0, 'מאשרים את הביטול?']], say_includes: ['האתר ממשיך כרגיל'] },
+
+  { id: 'x2-cancel-late', name: 'אקספרס: ביטול אחרי 30 הימים, לדיוה בלי הבטחת החזר', express: true, cancel: true,
+    refund: { until: '2026-11-01T23:59:00+02:00', paid_at: '2026-10-02T10:00:00+02:00' },
+    portal: portal(),
+    turns: [say('אני רוצה לבטל את המנוי')],
+    expect: ['not_open', 'no_cancel', 'ask_diva'],
+    say_includes: ['אני לא בטוחה לגבי זה'], say_excludes: ['החזר מלא'] },
 ];

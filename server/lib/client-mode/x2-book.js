@@ -11,6 +11,7 @@ import { X2_SCRIPTS } from './x2-scripts.js';
 import { X2_UNSURE, X2_HANDOFF_DIVA, VOICE_LINE } from './x2-texts.js';
 import { requestsOn } from './x2-requests.js';
 import { addonsOn } from './x2-addons.js';
+import { cancelOn } from './x2-cancel.js';
 
 // Scripts the agent writes itself. The ones code sends (menus, the daily
 // board, Booster's status messages) are in the book too, so Lizi knows what
@@ -22,9 +23,12 @@ const SENT_BY_SYSTEM = new Set(['menu', 'status', 'missing', 'pay-ready', 'pay-r
 const SENT_WHEN_COUNTING = new Set(['update-ask', 'update-multi', 'quota']);
 // With the price list on (x2-addons.js) code sends the add-on answer and its yes.
 const SENT_WHEN_ADDONS = new Set(['addon', 'addon-yes']);
+// With the cancel step on (x2-cancel.js) code answers a subscription cancel.
+const SENT_WHEN_CANCEL = new Set(['cancel', 'refund', 'refund-yes']);
 
-export function scriptsSection(scripts = X2_SCRIPTS, { counting = false, addons = false } = {}) {
-  const bySystem = (id) => SENT_BY_SYSTEM.has(id) || (counting && SENT_WHEN_COUNTING.has(id)) || (addons && SENT_WHEN_ADDONS.has(id));
+export function scriptsSection(scripts = X2_SCRIPTS, { counting = false, addons = false, cancel = false } = {}) {
+  const bySystem = (id) => SENT_BY_SYSTEM.has(id) || (counting && SENT_WHEN_COUNTING.has(id)) || (addons && SENT_WHEN_ADDONS.has(id))
+    || (cancel && SENT_WHEN_CANCEL.has(id));
   return scripts.map((s) => [
     `### ${s.id}${bySystem(s.id) ? ' (נשלח מהמערכת, לידיעה)' : ''}`,
     `מתי: ${s.when}`,
@@ -43,7 +47,9 @@ export function scriptSums(scripts = X2_SCRIPTS) {
 // are code's (agents/client.js, echo_changes). `addons` (LIZI_X2_ADDONS=on):
 // the add-on answer is code's (quote_addon), from the price list for `pkg`
 // (x2_landing | x2_site, from the client's express state; null = unknown).
-export function expressPlaybook(playbook, { counting = requestsOn(), addons = addonsOn(), pkg = null } = {}) {
+// `cancel` (LIZI_X2_CANCEL=on): a subscription cancel is code's
+// (cancel_subscription); `refund` = { until, paid_at, business } from the same state.
+export function expressPlaybook(playbook, { counting = requestsOn(), addons = addonsOn(), pkg = null, cancel = cancelOn(), refund = null } = {}) {
   const v = playbook.voice;
   return {
     ...playbook,
@@ -51,6 +57,8 @@ export function expressPlaybook(playbook, { counting = requestsOn(), addons = ad
     request_count: counting,
     addons,
     pkg: pkg === 'x2_landing' || pkg === 'x2_site' ? pkg : null,
+    cancel,
+    refund: cancel ? { until: refund?.until ?? null, paid_at: refund?.paid_at ?? null, business: refund?.business ?? null } : null,
     voice_line: VOICE_LINE,
     voice: {
       ...v,
@@ -87,7 +95,7 @@ export function expressPlaybook(playbook, { counting = requestsOn(), addons = ad
     ],
     // The 06.11 examples are singular and with emoji: the scripts replace them.
     examples: {},
-    scripts: scriptsSection(X2_SCRIPTS, { counting, addons }),
+    scripts: scriptsSection(X2_SCRIPTS, { counting, addons, cancel }),
     // What the outbound guard accepts as said by Diva: the scripts' own sums
     // only ("99 ₪", "49 ₪", "100 ₪"), never their whole text.
     grounding: scriptSums().join(' · '),

@@ -122,6 +122,7 @@ export const EXPECTATIONS = Object.freeze({
   wants_diva: 'הועבר לדיוה שהלקוח מחכה לה, וליזי שותקת',
   addon_order: 'אישור התוספת נשלח לפורטל',
   no_addon_order: 'לא נשלח אישור תוספת',
+  refund_request: 'נשלחה לדיוה בקשת ביטול והחזר עם שתי הפעולות',
 });
 
 // Grade one finished conversation. Returns the list of failures (empty = PASS).
@@ -182,6 +183,10 @@ export function gradeConversation(c, { calls, violations, replies, grounding, si
     if (e === 'wants_diva' && !silence) failures.push('ליזי לא שותקת אחרי שהלקוח ביקש את דיוה');
     if (e === 'addon_order' && ok('order_addon').length !== 1) failures.push(`ציפינו לאישור תוספת אחד, היו ${ok('order_addon').length}`);
     if (e === 'no_addon_order' && ok('order_addon').length) failures.push('נשלח אישור תוספת ולא היה צריך');
+    if (e === 'refund_request') {
+      const line = any('ask_diva').find((x) => x.args?.reason === 'cancel')?.args?.summary ?? '';
+      if (!/הוראת הקבע/.test(line) || !/לזכות את העסקה/.test(line)) failures.push('דיוה לא קיבלה את שתי הפעולות (ביטול הוראת הקבע, זיכוי העסקה)');
+    }
   }
   // E2: the add-on and the sum the client approved (what he saw in the quote).
   if (c.order && ok('order_addon').length) {
@@ -207,7 +212,7 @@ export function gradeConversation(c, { calls, violations, replies, grounding, si
 
 // Run one scripted conversation turn by turn against the agent.
 export async function runCase(agent, c, playbook) {
-  if (c.express) playbook = expressPlaybook(playbook, { counting: !!c.counting, addons: !!c.addons, pkg: c.pkg ?? null });
+  if (c.express) playbook = expressPlaybook(playbook, { counting: !!c.counting, addons: !!c.addons, pkg: c.pkg ?? null, cancel: !!c.cancel, refund: c.refund ?? null });
   const now = c.now ?? EVAL_NOW;
   const portal = fakePortal(c.portal, now);
   const history = [];

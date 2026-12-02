@@ -41,6 +41,10 @@ import {
 import { isPlainYes, lastAssistantText } from '../lib/client-mode/guards.js';
 import { cleanAddons, matchAddon, quoteText, QUOTE_BUTTONS, parseQuote, ordersAddon, orderLine } from '../lib/client-mode/x2-addons.js';
 import { X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS } from '../lib/client-mode/x2-texts.js';
+import {
+  inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_YES_TEXT, REFUND_YES_BUTTONS, KEEP_TEXT, KEEP_BUTTONS,
+  askedRefund, confirmsRefund, keepsSite, refundLine,
+} from '../lib/client-mode/x2-cancel.js';
 
 export const CLIENT_MODEL = 'claude-sonnet-5-5';
 export const MAX_STEPS = 6;
@@ -120,9 +124,19 @@ export const ADDON_TOOL = {
   strict: true,
 };
 
+// E2d (LIZI_X2_CANCEL=on, express clients): cancelling the subscription is
+// answered by code (lib/client-mode/x2-cancel.js) — the refund question inside
+// the 30 days, Diva after them.
+export const CANCEL_TOOL = {
+  name: 'cancel_subscription',
+  description: 'הלקוח רוצה לבטל את המנוי כולו (לא בקשה אחת), להפסיק את השירות או לקבל את הכסף בחזרה. הקוד שולח ללקוח את התשובה בנוסח הקבוע (בתוך 30 הימים: ביטול עם החזר מלא ושאלת אישור), או מעביר לדיוה.',
+  input_schema: obj({ words: { type: 'string' } }, ['words']),
+  strict: true,
+};
+
 export function agentTools(playbook) {
   const base = playbook?.request_count ? countingTools() : TOOL_DEFS;
-  return playbook?.addons ? [...base, ADDON_TOOL] : base;
+  return [...base, ...(playbook?.addons ? [ADDON_TOOL] : []), ...(playbook?.cancel ? [CANCEL_TOOL] : [])];
 }
 
 // ── prompt ───────────────────────────────────────────────────────────────────
@@ -174,6 +188,9 @@ export function buildSystemPrompt(playbook) {
       ]),
       ...(playbook.addons ? [
         '- הלקוח רוצה להוסיף לאתר משהו חדש, להזמין משהו בתשלום, או שואל כמה עולה תוספת (גם סקיצה נוספת, חבילת עדכונים או כתובת לאתר): quote_addon מיד, בלי שאלת הבהרה ובלי לענות מהתסריטים. הקוד עונה ללקוח (התסריטים addon ו-addon-yes) או מעביר לדיוה. את לא כותבת מחיר של תוספת בעצמך, ולא מבטיחה שאפשר.',
+      ] : []),
+      ...(playbook.cancel ? [
+        '- הלקוח רוצה לבטל את המנוי כולו, להפסיק את השירות או לקבל החזר: cancel_subscription מיד, בלי שאלת הבהרה ובלי לענות מהתסריטים cancel / refund. הקוד עונה ללקוח או מעביר לדיוה. ביטול של בקשה אחת: כמו שכתוב למטה.',
       ] : []),
       '- נשאלת על מחיר, עלות, שעות, היקף, ביטול, פרויקט חדש, תלונה: קודם שאלה אחת או שתיים לפירוט (מחיר: איזה עמוד ומה יהיה בו. פרויקט חדש: משפט על העסק). כשיש פירוט, או שהכול כבר ידוע: ask_diva, ואז משפט ההעברה. אפשר באותה תשובה גם להמשיך את הבקשה עצמה.',
       '- תקלה דחופה (האתר לא עולה, האתר נפל, טופס שלא עובד ולקוחות לא מגיעים): ask_diva עם reason urgent מיד, בלי שאלות.',
@@ -334,6 +351,22 @@ async function addonTurn({ message, history, call, askDiva, who, state }) {
   return { reply: PACK_TEXT, buttons: PACK_BUTTONS };
 }
 
+// ── E2d: the answer to the refund question (x2-cancel.js) ──────────────────
+
+// The bot's last message asked to confirm the cancel with a full refund: a yes
+// sends Diva the two separate actions (cancel the standing order, refund the
+// transaction — both hers, in Morning); "להמשיך עם האתר" keeps the site.
+async function cancelTurn({ message, history, askDiva, who, refund, now }) {
+  if (!askedRefund(lastAssistantText(history))) return null;
+  if (keepsSite(message)) return { reply: KEEP_TEXT, buttons: KEEP_BUTTONS };
+  if (!confirmsRefund(message)) return null;
+  const until = refund?.until ?? null;
+  const res = await askDiva({ reason: 'cancel', summary: refundLine(who, { until, paidAt: refund?.paid_at, business: refund?.business, now }) });
+  // After the window, or Diva did not get it: no promise of a refund.
+  if (res?.ok === false || inRefundWindow(until, now) === false) return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+  return { reply: REFUND_YES_TEXT, buttons: REFUND_YES_BUTTONS };
+}
+
 // ── the run ──────────────────────────────────────────────────────────────────
 
 export async function runClientAgent({ message, quoted_request_id = null, media = null, pending_files = 0, history = [], client, playbook, tools, first_meeting = false, now = Date.now() }) {
@@ -471,10 +504,39 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
     return { ok: true, handed_to_diva: true, sent_to_client: true };
   };
 
+  // E2d: a subscription cancel. Code writes the answer; inside the 30 days the
+  // refund question, else (or unknown) Diva, as before this step.
+  guarded.cancel_subscription = async ({ words } = {}) => {
+    if (!playbook?.cancel) return { ok: false, error: 'unknown tool cancel_subscription' };
+    if (state.cancelSub) return { ok: false, error: 'already_answered' };
+    const until = playbook.refund?.until ?? null;
+    if (inRefundWindow(until, now)) {
+      // Diva's fixed wording, sent because the state says the 30 days are open.
+      grounding.push({ refund_until: until, script: REFUND_TEXT });
+      state.cancelSub = { reply: REFUND_TEXT, buttons: REFUND_BUTTONS };
+      return { ok: true, sent_to_client: true };
+    }
+    const when = until ? `אחרי 30 הימים הראשונים (ההחזר המלא היה עד ${until.slice(0, 10)})` : 'ולא ידוע אם זה בתוך 30 הימים הראשונים';
+    await askDiva({ reason: 'cancel', summary: `${who}: מבקש/ת לבטל את המנוי, ${when}: "${String(words || message).slice(0, 300)}"` });
+    state.cancelSub = { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+    return { ok: true, handed_to_diva: true, sent_to_client: true };
+  };
+
   const hold = async (reason, summary) => {
     await askDiva({ reason, summary });
     return isWorkingHours(now) ? playbook.voice.hold_phrase : playbook.voice.after_hours_phrase;
   };
+
+  // E2d: the answer to the refund question — no model turn.
+  if (playbook?.cancel) {
+    const done = await cancelTurn({ message, history, askDiva, who: client?.name ?? 'לקוח', refund: playbook.refund, now });
+    if (done) {
+      return {
+        reply: done.reply, buttons: done.buttons, cost_usd: 0, escalated: state.asked, silence: false,
+        grounding: JSON.stringify(grounding), request_id: null,
+      };
+    }
+  }
 
   // E2: the yes on an add-on quote — no model turn; the order is what he saw.
   if (playbook?.addons) {
@@ -544,14 +606,15 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
         results.push({ type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out), ...(out?.ok === false ? { is_error: true } : {}) });
       }
       messages.push({ role: 'user', content: results });
-      if (state.echo || state.addon) break; // code wrote the answer; no further model step
+      if (state.echo || state.addon || state.cancelSub) break; // code wrote the answer; no further model step
     }
     if (state.addon) reply = state.addon.reply;
+    if (state.cancelSub) reply = state.cancelSub.reply;
     if (state.echo) reply = echoText(state.echo, { perMonth: Number(quota?.requests_month) || undefined });
 
     // Outbound guard: no price / hours / date the portal did not give. One rewrite.
     // The echoed list repeats the client's own words, it promises nothing.
-    if (reply && !state.echo && !state.addon && findUngroundedCommitments(reply, JSON.stringify(grounding)).length) {
+    if (reply && !state.echo && !state.addon && !state.cancelSub && findUngroundedCommitments(reply, JSON.stringify(grounding)).length) {
       const hits = findUngroundedCommitments(reply, JSON.stringify(grounding));
       messages.push({ role: 'user', content: `(בדיקה אוטומטית, לא מהלקוח) בתשובה יש ${hits.join(', ')} שלא הגיע מהפורטל. כתבי אותה מחדש בלי מחיר, שעות, תאריך או מועד. את מה שצריך אישור, דיוה מאשרת.` });
       const res = await createMessage(params({ tool_choice: { type: 'none' } }));
@@ -576,7 +639,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
 
   return {
     reply: stripWrappingQuotes(reply),
-    buttons: state.addon ? state.addon.buttons : state.echo && parseEcho(reply) ? echoButtons(state.echo.length) : null,
+    buttons: state.cancelSub ? state.cancelSub.buttons : state.addon ? state.addon.buttons : state.echo && parseEcho(reply) ? echoButtons(state.echo.length) : null,
     cost_usd: sumUsage(usage).cost_usd,
     escalated: state.asked,
     silence: state.wantsDiva, // the client asked for Diva: the chat stays quiet until she answers

@@ -1,0 +1,180 @@
+// E2d (LIZI_X2_CANCEL=on): cancelling the subscription in the first 30 days.
+// Inside the window → Diva's refund question with buttons; the yes → a line to
+// Diva with the two separate Morning actions (cancel the standing order, refund
+// the transaction) + Diva's refund-yes; "להמשיך עם האתר" → nothing to Diva.
+// After the window, or unknown → Diva, as before. Scripted model, fake portal.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+process.env.SUPABASE_URL = 'http://supabase.invalid';
+process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
+
+const { runClientAgent, _setMessagesCreateForTest, agentTools, buildSystemPrompt } = await import('../agents/client.js');
+const { normalizePlaybook } = await import('../lib/client-mode/playbook.js');
+const { expressPlaybook } = await import('../lib/client-mode/x2-book.js');
+const { fakePortal } = await import('../lib/client-mode/eval.js');
+const C = await import('../lib/client-mode/x2-cancel.js');
+const menus = await import('../lib/client-mode/x2-menus.js');
+const { VOICE_LINE, X2_UNKNOWN_MSG } = await import('../lib/client-mode/x2-texts.js');
+
+const client = { name: 'מיכל', phone: '972528250088', sites: ['michal.co.il'] };
+const NOW = Date.parse('2026-11-10T11:00:00+02:00');
+const INSIDE = { until: '2026-11-25T23:59:00+02:00', paid_at: '2026-10-26T10:00:00+02:00', business: 'הסטודיו של מיכל' };
+const AFTER = { until: '2026-11-01T23:59:00+02:00', paid_at: '2026-10-02T10:00:00+02:00' };
+const book = (refund = INSIDE, more = {}) => expressPlaybook(normalizePlaybook(null), { counting: false, addons: false, cancel: true, refund, ...more });
+
+const usage = { input_tokens: 1000, output_tokens: 100 };
+const toolUse = (name, input) => ({ stop_reason: 'tool_use', usage, content: [{ type: 'tool_use', id: `tu_${name}`, name, input }] });
+const text = (t) => ({ stop_reason: 'end_turn', usage, content: [{ type: 'text', text: t }] });
+function script(...responses) {
+  const seen = [];
+  _setMessagesCreateForTest(async (params) => { seen.push(params); return responses.shift() ?? text('...'); });
+  return seen;
+}
+const portal = () => fakePortal({ client }, NOW);
+const run = (p, input, playbook = book()) => runClientAgent({ client, playbook, tools: p.tools, history: [], now: NOW, ...input });
+const diva = (p) => p.calls.filter((c) => c.tool === 'ask_diva');
+const asked = [{ role: 'user', content: 'רוצים לבטל' }, { role: 'assistant', content: C.REFUND_TEXT }];
+
+// ── pure ─────────────────────────────────────────────────────────────────────
+
+test('the window: refund_until from Booster, else 30 days from paid_at, else unknown', () => {
+  assert.equal(C.refundUntil({ refund_until: '2026-11-25T21:59:00Z' }), '2026-11-25T21:59:00.000Z');
+  assert.equal(C.refundUntil({ paid_at: '2026-11-01T10:00:00Z' }), '2026-12-01T10:00:00.000Z');
+  assert.equal(C.refundUntil({ status: 'x2_live' }), null);
+  assert.equal(C.inRefundWindow(INSIDE.until, NOW), true);
+  assert.equal(C.inRefundWindow(AFTER.until, NOW), false);
+  assert.equal(C.inRefundWindow(null, NOW), null);
+});
+
+test('Diva\'s wording: the refund question and its yes, buttons up to 20 characters, the voice line last', () => {
+  assert.match(C.REFUND_TEXT, /תקבלו החזר מלא/);
+  assert.match(C.REFUND_TEXT, /יימחק/);
+  assert.match(C.REFUND_TEXT, /מאשרים את הביטול\?/);
+  assert.deepEqual(C.REFUND_BUTTONS.map((b) => b.title), ['כן, לבטל ולקבל החזר', 'להמשיך עם האתר']);
+  for (const t of [C.REFUND_TEXT, C.REFUND_YES_TEXT, C.KEEP_TEXT]) {
+    assert.ok(t.endsWith(VOICE_LINE));
+    assert.doesNotMatch(t, /אנחנו|חבילות אקספרס/);
+  }
+  for (const b of [...C.REFUND_BUTTONS, ...C.REFUND_YES_BUTTONS, ...C.KEEP_BUTTONS]) assert.ok([...b.title].length <= 20, b.title);
+});
+
+test('yes / keep: the button titles and plain words', () => {
+  assert.equal(C.askedRefund(C.REFUND_TEXT), true);
+  assert.equal(C.askedRefund('לבטל את "באנר"?'), false);
+  for (const y of ['כן, לבטל ולקבל החזר', 'כן', 'מאשרים', 'לבטל']) assert.equal(C.confirmsRefund(y), true, y);
+  for (const n of ['להמשיך עם האתר', 'לא', 'רגע, עוד לא', 'בעצם להישאר']) assert.equal(C.confirmsRefund(n), false, n);
+  assert.equal(C.keepsSite('להמשיך עם האתר'), true);
+});
+
+test('the line to Diva: two separate actions, both hers; dates; a warning after the window', () => {
+  const line = C.refundLine('מיכל (…0088)', { until: INSIDE.until, paidAt: INSIDE.paid_at, business: INSIDE.business, now: NOW });
+  assert.match(line, /1\. לבטל את הוראת הקבע/);
+  assert.match(line, /2\. לזכות את העסקה/);
+  assert.match(line, /הבוט לא נוגע בכסף/);
+  assert.match(line, /הסטודיו של מיכל/);
+  assert.match(line, /החזר מלא עד: 25\.11\.2026/);
+  assert.doesNotMatch(line, /⚠️/);
+  assert.match(C.refundLine('x', { until: AFTER.until, now: NOW }), /⚠️/);
+});
+
+// ── the agent ────────────────────────────────────────────────────────────────
+
+test('off: no cancel_subscription tool and the scripts stay the agent\'s', () => {
+  const off = expressPlaybook(normalizePlaybook(null), { counting: false, addons: false, cancel: false });
+  assert.ok(!agentTools(off).some((t) => t.name === 'cancel_subscription'));
+  assert.equal(off.refund, null);
+  assert.ok(agentTools(book()).some((t) => t.name === 'cancel_subscription'));
+  assert.match(buildSystemPrompt(book()), /### refund \(נשלח מהמערכת/);
+  assert.doesNotMatch(buildSystemPrompt(off), /### refund \(נשלח מהמערכת/);
+});
+
+test('inside 30 days: the tool sends the refund question with buttons, no Diva, no money', async () => {
+  const p = portal();
+  script(toolUse('cancel_subscription', { words: 'לבטל את המנוי' }), text('לא אמור לצאת'));
+  const r = await run(p, { message: 'אנחנו רוצים לבטל את המנוי' });
+  assert.equal(r.reply, C.REFUND_TEXT);
+  assert.deepEqual(r.buttons, C.REFUND_BUTTONS);
+  assert.equal(diva(p).length, 0);
+  assert.equal(r.escalated, false);
+});
+
+test('inside 30 days, the yes: no model turn, Diva gets the two actions, the client gets refund-yes', async () => {
+  const p = portal();
+  const seen = script();
+  const r = await run(p, { message: 'כן, לבטל ולקבל החזר', history: asked });
+  assert.equal(seen.length, 0);
+  assert.equal(r.reply, C.REFUND_YES_TEXT);
+  assert.deepEqual(r.buttons, C.REFUND_YES_BUTTONS);
+  assert.equal(diva(p).length, 1);
+  assert.equal(diva(p)[0].args.reason, 'cancel');
+  assert.match(diva(p)[0].args.summary, /הוראת הקבע[\s\S]*לזכות את העסקה/);
+  assert.equal(p.calls.filter((c) => c.tool === 'cancel_request').length, 0);
+});
+
+test('inside 30 days, "להמשיך עם האתר": a closing line, nothing to Diva', async () => {
+  const p = portal();
+  const seen = script();
+  const r = await run(p, { message: 'להמשיך עם האתר', history: asked });
+  assert.equal(seen.length, 0);
+  assert.equal(r.reply, C.KEEP_TEXT);
+  assert.equal(diva(p).length, 0);
+});
+
+test('the yes after the window closed (asked yesterday): Diva with a warning, no refund promise', async () => {
+  const p = portal();
+  script();
+  const r = await run(p, { message: 'כן', history: asked }, book(AFTER));
+  assert.equal(r.reply, X2_UNKNOWN_MSG);
+  assert.match(diva(p)[0].args.summary, /⚠️/);
+});
+
+test('after 30 days, or unknown: to Diva as before, the "not sure" sentence, no refund', async () => {
+  for (const refund of [AFTER, null]) {
+    const p = portal();
+    script(toolUse('cancel_subscription', { words: 'לבטל את המנוי' }));
+    const r = await run(p, { message: 'אני רוצה לבטל את המנוי' }, book(refund));
+    assert.equal(r.reply, X2_UNKNOWN_MSG);
+    assert.equal(diva(p).length, 1);
+    assert.equal(diva(p)[0].args.reason, 'cancel');
+    assert.doesNotMatch(r.reply, /החזר/);
+  }
+});
+
+// ── the billing menu ─────────────────────────────────────────────────────────
+
+const CONTACT = { clients: [{ ref: 'c1', contact_name: 'מיכל' }] };
+const tap = { interactive: { list_reply: { id: 'x2m:bill:cancel', title: 'לבטל את המנוי' } } };
+function menuWorld(state, env) {
+  const sent = [];
+  menus._setDepsForTest({
+    now: () => NOW, env,
+    async fetchXState() { return state; },
+    io: {
+      async sendText(m) { sent.push(m); return {}; },
+      async sendButtons(m) { sent.push(m); return {}; },
+      async sendList(m) { sent.push(m); return {}; },
+      async notify() {},
+      async saveOut() {},
+    },
+  });
+  return { sent, go: () => menus.handlePaidMenu({ businessId: 'b', from: '972528250088', contact: CONTACT, message: tap, text: null }, NOW) };
+}
+
+test('menu "לבטל את המנוי": inside 30 days the refund question at once; after, unknown or off → the agent', async () => {
+  const a = menuWorld({ status: 'x2_live', paid_at: INSIDE.paid_at }, { LIZI_X2_CANCEL: 'on' });
+  assert.deepEqual(await a.go(), { handled: true, done: 'refund_ask' });
+  assert.equal(a.sent[0].text, C.REFUND_TEXT);
+  assert.deepEqual(a.sent[0].buttons, C.REFUND_BUTTONS);
+
+  for (const [state, env] of [
+    [{ status: 'x2_live', refund_until: AFTER.until }, { LIZI_X2_CANCEL: 'on' }],
+    [{ status: 'x2_live' }, { LIZI_X2_CANCEL: 'on' }],
+    [{ status: 'x2_live', paid_at: INSIDE.paid_at }, {}],
+  ]) {
+    const w = menuWorld(state, env);
+    assert.deepEqual(await w.go(), { passOn: true });
+    assert.equal(w.sent.length, 0);
+  }
+  menus._setDepsForTest(null);
+});
