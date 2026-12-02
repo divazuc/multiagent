@@ -130,6 +130,20 @@ export function splitTurn(rows, now = Date.now()) {
   return { burst, history };
 }
 
+// E2 (LIZI_X2_MENUS=on): a paying express client gets Lizi's express book
+// (x2-book.js, Diva's scripts of 02.12) on top of the 06.11 one. Not an express
+// client, or the portal cannot tell: the 06.11 book, as today.
+async function forExpress(from, playbook) {
+  try {
+    const menus = deps.menus ?? await import('./x2-menus.js');
+    if (!menus.menusOn() || !(await menus.expressState(from))) return playbook;
+    return (await import('./x2-book.js')).expressPlaybook(playbook);
+  } catch (e) {
+    console.error('[client-mode] express check failed — the 06.11 book:', e.message);
+    return playbook;
+  }
+}
+
 export async function answerTurn({ businessId, from, contact, quotedWaId = null }, now = Date.now()) {
   const store = await getDb();
   const rows = await store.recentRows(businessId, from);
@@ -191,7 +205,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
       media: burst.flatMap((r) => r.media ?? []),
       pending_files: pendingMedia(rows, now).length,
       history, client: { name: who, client_ref: c.client_ref },
-      playbook: deps.playbook ?? withCorrections(await loadPlaybook(businessId), await shadow.recentCorrections(businessId)), tools,
+      playbook: await forExpress(from, deps.playbook ?? withCorrections(await loadPlaybook(businessId), await shadow.recentCorrections(businessId))), tools,
     });
     reply = res?.reply;
     requestId = res?.request_id ?? null;

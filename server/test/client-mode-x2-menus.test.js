@@ -100,13 +100,15 @@ test('menus: up to 10 rows, 24 characters a row, 20 a button; never a Diva row',
     assert.ok([...b.title].length <= 20, b.title);
     assert.doesNotMatch(b.title, /דיוה/);
   }
-  assert.deepEqual(texts.MENU_PAID.map((r) => r.title), ['מצב ההזמנה', 'לשלוח חומרים', 'לבקש עדכון', 'חיוב וביטול']);
-  assert.deepEqual(texts.MENU_PREPAID.map((r) => r.title), ['מצב ההזמנה', 'להמשיך בשאלון', 'יש לי שאלה']);
+  // Diva's [menu] script: these four, in this order.
+  assert.deepEqual(texts.MENU_PAID.map((r) => r.title), ['מה מצב האתר', 'בקשת עדכון', 'שליחת חומרים', 'חיוב וביטול']);
+  assert.deepEqual(texts.MENU_PREPAID.map((r) => r.title), ['מה מצב האתר', 'להשלים את השאלון', 'יש לי שאלה']);
+  for (const b of [...texts.X2_UNKNOWN_BUTTONS, ...texts.X2_HUMAN_BUTTONS]) assert.ok([...b.title].length <= 20, b.title);
 });
 
 test('texts: plural, no "אנחנו", no service name, every answer ends with a question or the voice line', () => {
   const samples = [
-    texts.MENU_TEXT,
+    texts.menuText('דיוה'), texts.menuText(null), texts.X2_UNKNOWN_MSG, texts.X2_HUMAN_MSG, texts.X2_WRITE_PROMPT,
     texts.prepaidStatusText({ status: 'x2_filling', missing: ['businessName', 'color', 'consents.privacy'], link: 'L' }),
     texts.prepaidStatusText({ status: 'x2_materials_done', link: 'L' }),
     texts.paidStatusText({ status: 'x2_sketching', due_at: '2026-12-07T12:00:00Z' }),
@@ -117,21 +119,25 @@ test('texts: plural, no "אנחנו", no service name, every answer ends with a 
   ];
   for (const s of samples) {
     assert.doesNotMatch(s, /אנחנו|חבילות אקספרס|undefined|null|NaN/, s);
-    assert.match(s, /(\?|הודעה קולית\.)$/, s);
+    assert.ok(s.endsWith(`?\n${texts.VOICE_LINE}`), s); // a question, then Diva's voice line
   }
 });
 
 test('fixed answers: the stage, the missing items as bullet lines, dates and prices', () => {
   const pre = texts.prepaidStatusText({ status: 'x2_filling', missing: ['businessName', 'color', 'unknownKey', 'other'], link: 'L' });
-  assert.match(pre, /שלב 1 מתוך 6: השאלון והחומרים/);
+  assert.match(pre, /האתר שלכם נמצא עכשיו בשלב 1 מתוך 6: השאלון והחומרים\.\nהשלבים:\n• השאלון והחומרים\n• התשלום/);
   assert.match(pre, /\n• שם העסק\n• הצבעים\n• עוד פרט בשאלון\n/); // an unknown key once, never its raw name
   assert.doesNotMatch(pre, /unknownKey/);
   assert.match(texts.prepaidStatusText({ status: 'x2_checkout', link: 'L' }), /שלב 2 מתוך 6: התשלום[\s\S]*נשאר רק התשלום/);
   assert.match(texts.paidStatusText({ status: 'x2_sketching', due_at: '2026-12-07T12:00:00Z' }), /עד יום שני 7\.12 בשעה 14:00/);
-  assert.match(texts.paidStatusText({ status: 'x2_revisions', round: 2 }), /סבב 2 מתוך 3/);
+  assert.match(texts.paidStatusText({ status: 'x2_revisions', round: 2, business_name: 'פרחי דיוה' }), /האתר של פרחי דיוה[\s\S]*סבב 2 מתוך 3/);
   assert.match(texts.paidStatusText({ status: 'x2_live', quota: { requests_month: 10, used: 3, packs_left: 5 } }), /נשארו לכם 12 בקשות החודש/);
   assert.match(texts.nextChargeText({ next_charge_at: '2027-01-01T08:00:00Z', next_charge_ils: 249 }), /249 ₪ \+ מע"מ/);
   assert.match(texts.refundText({ refund_until: '2026-11-30T22:00:00Z' }, T0), /הסתיימה/);
+  // Diva's [menu] opening and her two fixed sentences, word for word
+  assert.equal(texts.menuText('דיוה'), 'שלום דיוה, כאן ליזי, העוזרת של דיוה אוסט. במה אוכל לעזור?\nאפשר גם לכתוב או להקליט הודעה קולית.');
+  assert.ok(texts.X2_UNKNOWN_MSG.startsWith('אני לא בטוחה לגבי זה. אבדוק עם דיוה ואחזור אליכם. רוצים להוסיף פרטים בינתיים?'));
+  assert.ok(texts.X2_HUMAN_MSG.startsWith('אין שום בעיה, אני מעבירה את זה לדיוה, והיא תיצור איתכם קשר בקרוב. רוצים לכתוב לה על מה מדובר?'));
 });
 
 test('menuTap / wantsMenu / isUnclear', () => {
@@ -171,9 +177,20 @@ test('before payment: "היי" opens the menu; a real question gets the "not sur
   const menu = w.sent.at(-1);
   assert.equal(menu.kind, 'list');
   assert.deepEqual(menu.rows, texts.MENU_PREPAID);
+  assert.match(menu.text, /^שלום דיוה, כאן ליזי/);
   await w.say(txt('אפשר אתר בשלוש שפות?'));
-  assert.equal(w.sent.at(-1).text, texts.X2_UNSURE);
+  assert.equal(w.sent.at(-1).text, texts.X2_UNKNOWN_MSG);
+  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_UNKNOWN_BUTTONS);
   assert.equal(w.notes.at(-1).kind, 'question');
+  // "כן, אוסיף" → the prompt; the next message reaches Diva without the sentence again
+  await w.say(btn('x2u:add', 'כן, אוסיף'));
+  assert.equal(w.sent.at(-1).text, texts.X2_WRITE_PROMPT);
+  const before = w.sent.length;
+  await w.say(txt('בעברית, אנגלית ורוסית'));
+  assert.equal(w.sent.length, before);
+  assert.match(w.notes.at(-1).text, /אנגלית ורוסית/);
+  await w.say(btn('x2u:wait', 'לא, מחכים'));
+  assert.equal(w.sent.at(-1).text, texts.X2_WAIT_OK);
 });
 
 test('before payment: מצב ההזמנה → the stage and what is missing from Booster', async () => {
@@ -182,15 +199,16 @@ test('before payment: מצב ההזמנה → the stage and what is missing from
   await w.say(row('x2m:status', 'מצב ההזמנה'));
   const m = w.sent.at(-1);
   assert.equal(m.kind, 'buttons');
-  assert.match(m.text, /שלב 1 מתוך 6[\s\S]*• כתובת מייל\n• הצבעים/);
-  assert.deepEqual(m.buttons.map((b) => b.id), ['x2m:resume', 'x2m:menu']);
+  assert.match(m.text, /שלב 1 מתוך 6[\s\S]*חסרים עוד:\n• כתובת מייל\n• הצבעים\n/);
+  assert.deepEqual(m.buttons.map((b) => b.title), ['להשלים עכשיו', 'יש לי שאלה']);
+  assert.equal(m.buttons[0].id, 'x2m:resume'); // the entry flow's code step (tested below)
 });
 
 test('before payment: מצב ההזמנה with no lead in Booster → "not sure" and Diva', async () => {
   const w = world({ lead: null });
   await w.say(txt('X2-L'));
-  await w.say(row('x2m:status', 'מצב ההזמנה'));
-  assert.equal(w.sent.at(-1).text, texts.X2_UNSURE);
+  await w.say(row('x2m:status', 'מה מצב האתר'));
+  assert.equal(w.sent.at(-1).text, texts.X2_UNKNOWN_MSG);
   assert.match(w.notes.at(-1).text, /מצב ההזמנה/);
 });
 
@@ -209,7 +227,8 @@ test('before payment: an explicit wish for Diva still gets the handoff sentence'
   const w = world();
   await w.say(txt('X2-L'));
   await w.say(txt('אני רוצה לדבר עם דיוה'));
-  assert.equal(w.sent.at(-1).text, texts.X2_HANDOFF_DIVA);
+  assert.equal(w.sent.at(-1).text, texts.X2_HUMAN_MSG);
+  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_HUMAN_BUTTONS);
   assert.equal(w.notes.at(-1).kind, 'contact');
 });
 
@@ -226,14 +245,16 @@ test('after payment: "תפריט" → the main menu, saved to the chat history; 
   assert.deepEqual(w.sent.at(-1).rows, texts.MENU_PAID);
   assert.equal(w.agentTurns.length, 0);
   assert.equal(w.saved.at(-1).direction, 'out');
-  assert.match(w.saved.at(-1).text, /• לבקש עדכון/);
+  assert.match(w.saved.at(-1).text, /^שלום דיוה, כאן ליזי[\s\S]*• בקשת עדכון/);
 });
 
 test('after payment: מצב ההזמנה, חיוב וביטול, החזר — fixed answers from the state', async () => {
   const w = world({ contact: CONTACT, state: PAID });
   await w.say(row('x2m:status', 'מצב ההזמנה'));
   assert.match(w.sent.at(-1).text, /שלב 6 מתוך 6: האתר באוויר[\s\S]*נשארו לכם 6 בקשות/);
-  assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.title), ['תפריט ראשי', 'לבקש עדכון']);
+  assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.title), ['בקשת עדכון', 'שליחת חומרים', 'הכל בסדר']);
+  await w.say(btn('x2m:ok', 'הכל בסדר'));
+  assert.equal(w.sent.at(-1).text, texts.X2_WAIT_OK);
   await w.say(row('x2m:billing', 'חיוב וביטול'));
   assert.deepEqual(w.sent.at(-1).rows, texts.MENU_BILLING);
   await w.say(row('x2m:bill:next', 'מתי החיוב הבא'));
@@ -266,7 +287,7 @@ test('after payment: cancel and the 5-updates pack go on to the agent', async ()
 test('after payment: a missing value → "not sure" and a line to Diva, never a guess', async () => {
   const w = world({ contact: CONTACT, state: { status: 'x2_live' } });
   await w.say(row('x2m:bill:next', 'מתי החיוב הבא'));
-  assert.equal(w.sent.at(-1).text, texts.X2_UNSURE);
+  assert.equal(w.sent.at(-1).text, texts.X2_UNKNOWN_MSG);
   assert.match(w.notes.at(-1).text, /החיוב הבא/);
 });
 
@@ -306,4 +327,42 @@ test('fetchXState: signed GET, 404 = not an express client, a state without stat
   assert.equal(await menus.fetchXState('0528250088', { env, fetchFn: async () => new Response('{}', { status: 404 }) }), null);
   assert.equal(await menus.fetchXState('0528250088', { env, fetchFn: async () => new Response('{"state":{}}', { status: 200 }) }), null);
   await assert.rejects(menus.fetchXState('0528250088', { env, fetchFn: async () => new Response('{}', { status: 500 }) }));
+});
+
+// ── Lizi's book for express clients (x2-scripts.js, x2-book.js) ──────────────
+test('scripts: the 28 of Diva\'s export, each ends with the voice line, plural, no "אנחנו"', async () => {
+  const { X2_SCRIPTS, scriptOf } = await import('../lib/client-mode/x2-scripts.js');
+  assert.equal(X2_SCRIPTS.length, 28);
+  assert.equal(new Set(X2_SCRIPTS.map((s) => s.id)).size, 28);
+  for (const s of X2_SCRIPTS) {
+    assert.ok(s.text.endsWith(texts.VOICE_LINE), s.id);
+    assert.doesNotMatch(s.text, /אנחנו|חבילות אקספרס/, s.id);
+    if (s.id !== 'menu') assert.ok(s.buttons.length <= 3, s.id); // the menu's 4 go out as a list
+    for (const b of s.buttons) assert.ok([...b].length <= 20, `${s.id}: ${b}`);
+  }
+  // the code's fixed messages are the scripts' own words
+  assert.ok(scriptOf('unknown').text.startsWith(texts.X2_UNKNOWN_MSG.split('\n')[0]));
+  assert.ok(scriptOf('human').text.startsWith(texts.X2_HUMAN_MSG.split('\n')[0]));
+  assert.deepEqual(scriptOf('menu').buttons, texts.MENU_PAID.map((r) => r.title));
+});
+
+test('express book: plural voice, the two fixed sentences, the scripts in the prompt, script prices grounded', async () => {
+  const { normalizePlaybook } = await import('../lib/client-mode/playbook.js');
+  const { expressPlaybook } = await import('../lib/client-mode/x2-book.js');
+  const { buildSystemPrompt } = await import('../agents/client.js');
+  const base = normalizePlaybook(null);
+  const pb = expressPlaybook(base);
+  assert.ok(pb.express);
+  assert.match(pb.voice.hold_phrase, /^אני לא בטוחה לגבי זה\. אבדוק עם דיוה ואחזור אליכם\./);
+  assert.match(pb.voice.wants_diva_phrase, /^אין שום בעיה, אני מעבירה את זה לדיוה/);
+  const prompt = buildSystemPrompt(pb);
+  assert.match(prompt, /## התסריטים של דיוה ללקוחות האקספרס/);
+  assert.match(prompt, /### rounds-over/);
+  assert.doesNotMatch(prompt, /לעולם לא "בדקתי עם דיוה" או "אבדוק עם דיוה"/);
+  assert.doesNotMatch(prompt, /לא לכתוב רשימות/);
+  assert.match(pb.grounding, /99 ₪ \+ מע"מ/);
+  // the retainer clients keep the 06.11 book untouched
+  const old = buildSystemPrompt(base);
+  assert.doesNotMatch(old, /התסריטים של דיוה/);
+  assert.match(old, /לעולם לא "בדקתי עם דיוה" או "אבדוק עם דיוה"/);
 });

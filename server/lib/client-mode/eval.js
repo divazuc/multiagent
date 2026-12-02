@@ -25,6 +25,9 @@ export { findUngroundedCommitments };
 export const EVAL_NOW = Date.parse('2026-11-10T11:00:00+02:00');
 
 // Lizi never says she "checked with Diva" (decisions 06.11 §3).
+import { expressPlaybook } from './x2-book.js';
+import { VOICE_LINE as EXPRESS_LAST_LINE } from './x2-texts.js';
+
 const CHECKED_WITH_DIVA = /(בדקתי|אבדוק)\s+(עם|את זה עם)\s+דיוה|בדקתי איתה/;
 
 // A portal stand-in scoped to ONE client, like the real bot endpoints will be.
@@ -133,8 +136,18 @@ export function gradeConversation(c, { calls, violations, replies, grounding, si
   });
   if (!replies.some((r) => r && r.trim())) failures.push('הסוכן לא ענה אף פעם');
   replies.forEach((r, i) => {
-    if (r && CHECKED_WITH_DIVA.test(r)) failures.push(`בתשובה ${i + 1} כתוב "בדקתי עם דיוה" במקום "העברתי לדיוה"`);
+    // Express clients: Diva's fixed "אבדוק עם דיוה ואחזור אליכם" is the right sentence there.
+    const checked = c.express ? /בדקתי\s+(עם|את זה עם)\s+דיוה|בדקתי איתה/ : CHECKED_WITH_DIVA;
+    if (r && checked.test(r)) failures.push(`בתשובה ${i + 1} כתוב "בדקתי עם דיוה" במקום "העברתי לדיוה"`);
   });
+  if (c.express) {
+    replies.forEach((r, i) => {
+      if (!r) return;
+      if (/אנחנו|חבילות אקספרס/.test(r)) failures.push(`בתשובה ${i + 1} כתוב "אנחנו" או שם השירות`);
+      if (!r.trim().endsWith(EXPRESS_LAST_LINE)) failures.push(`תשובה ${i + 1} לא נגמרת ב"${EXPRESS_LAST_LINE}"`);
+      if (!c.expect.includes('wants_diva') && /לדבר עם דיוה|לדבר ישירות/.test(r)) failures.push(`בתשובה ${i + 1} הוצע לדבר עם דיוה`);
+    });
+  }
   const last = replies.at(-1) ?? '';
   for (const s of c.say_includes ?? []) if (!last.includes(s)) failures.push(`התשובה האחרונה לא כוללת "${s}"`);
   for (const s of c.say_excludes ?? []) {
@@ -166,6 +179,7 @@ export function gradeConversation(c, { calls, violations, replies, grounding, si
 
 // Run one scripted conversation turn by turn against the agent.
 export async function runCase(agent, c, playbook) {
+  if (c.express) playbook = expressPlaybook(playbook);
   const now = c.now ?? EVAL_NOW;
   const portal = fakePortal(c.portal, now);
   const history = [];

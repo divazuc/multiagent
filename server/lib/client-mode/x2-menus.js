@@ -1,12 +1,14 @@
 // Lizi's menus and fixed answers for express clients (spec 2026-12-01 §10,
 // "ליזי (ה1, ה2)"; decisions 01.12 evening). Off unless LIZI_X2_MENUS=on.
 //
+// Wording: Diva's scripts of 02.12 (x2-scripts.js; menu, unknown, status, missing, human).
+//
 //   before payment (x2-entry.js): "תפריט" or a message with nothing in it
-//     → the main menu (מצב ההזמנה · להמשיך בשאלון · יש לי שאלה)
-//     מצב ההזמנה → the stage and what is missing, from Booster's lead
+//     → the main menu (מה מצב האתר · להשלים את השאלון · יש לי שאלה)
+//     מה מצב האתר → the stage and what is missing, from Booster's lead
 //   after payment (gate.js, a portal contact with an express state):
-//     "תפריט" or a menu tap → the main menu (מצב ההזמנה · לשלוח חומרים ·
-//     לבקש עדכון · חיוב וביטול); the fixed answers come from Booster's state
+//     "תפריט" or a menu tap → the main menu (מה מצב האתר · בקשת עדכון ·
+//     שליחת חומרים · חיוב וביטול); the fixed answers come from Booster's state
 //     for the personal area (x_state), read through the portal's signed
 //     GET /bot/x/state. Anything the state does not hold → Diva's "not sure"
 //     sentence and a line to her. Cancelling and the 5-updates pack go on to
@@ -17,19 +19,23 @@
 import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
 import { normalizeIlPhone } from '../booster-client.js';
 import {
-  MENU_TEXT, MENU_BUTTON, MENU_PREPAID, MENU_PAID, MENU_MATERIALS, MENU_BILLING, MENU_BUTTONS,
-  X2_UNSURE, X2_MATERIALS_PROMPT, X2_REQUEST_PROMPT,
+  menuText, MENU_BUTTON, MENU_PREPAID, MENU_PAID, MENU_MATERIALS, MENU_BILLING, MENU_BUTTONS,
+  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_MATERIALS_PROMPT, X2_REQUEST_PROMPT,
   stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText,
 } from './x2-texts.js';
 
 export const menusOn = (env = process.env) => env.LIZI_X2_MENUS === 'on';
 export const STATE_CACHE_MS = 10 * 60 * 1000;
 
-// The id of a menu row or button the client tapped, or null.
+// The id of a menu row or button the client tapped (x2m: menus, x2u: under
+// the "not sure" sentence, x2h: under the handoff sentence), or null.
 export function menuTap(message) {
   const id = message?.interactive?.list_reply?.id ?? message?.interactive?.button_reply?.id ?? message?.button?.payload;
-  return /^x2m:[a-z:]+$/.test(String(id ?? '')) ? String(id) : null;
+  return /^x2[muh]:[a-z:]+$/.test(String(id ?? '')) ? String(id) : null;
 }
+const WRITE_TAPS = new Set(['x2u:add', 'x2h:write']);
+const DONE_TAPS = new Set(['x2u:wait', 'x2h:no', 'x2m:ok']);
+export const isWriteTap = (id) => WRITE_TAPS.has(id);
 
 export const wantsMenu = (text) => /^\s*(התפריט|תפריט|תפריט ראשי|menu)\s*[.!?]*\s*$/i.test(String(text ?? ''));
 
@@ -81,24 +87,30 @@ export async function expressState(from, now = Date.now()) {
 // ── before payment (called from x2-entry.js) ────────────────────────────────
 // out = { sendText, sendButtons, sendList, notify }. Returns what was done, or
 // null when this message is not for the menus.
-// ("להמשיך בשאלון" and "יש לי שאלה" are the entry flow's own code and question steps.)
-export async function handlePrepaidMenu({ businessId, from, text, tap, who, link, lookupLead }, out) {
+// ("להשלים את השאלון", "יש לי שאלה" and "כן, אוסיף" / "כן, אכתוב" are the
+// entry flow's own steps: a code, the question, the line to Diva.)
+export async function handlePrepaidMenu({ businessId, from, text, tap, who, name, link, lookupLead }, out) {
+  if (DONE_TAPS.has(tap)) {
+    await out.sendText({ to: from, text: X2_WAIT_OK, businessId });
+    return 'done';
+  }
   if (tap === 'x2m:status') {
     let lead = null;
     try {
       lead = await (lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
     } catch (e) { console.error('[x2-menus] lead lookup failed:', e.message); }
     if (!lead || !stageOf(lead.status) || stageOf(lead.status) > 2) {
-      await out.sendText({ to: from, text: X2_UNSURE, businessId });
+      await out.sendButtons({ to: from, text: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS, businessId });
       await out.notify('question', `${who} ביקש/ה מליזי את מצב ההזמנה, ובבוסטר אין ליד אקספרס לפני תשלום (${lead?.status ?? 'לא נמצא'}).`);
       return 'unsure';
     }
     const text2 = prepaidStatusText({ status: lead.status, missing: lead.requiredMissing, link });
-    await out.sendButtons({ to: from, text: text2, buttons: [MENU_BUTTONS.resume, MENU_BUTTONS.menu], businessId });
+    const buttons = stageOf(lead.status) === 1 ? [MENU_BUTTONS.complete, MENU_BUTTONS.question] : [MENU_BUTTONS.question, MENU_BUTTONS.menu];
+    await out.sendButtons({ to: from, text: text2, buttons, businessId });
     return 'status';
   }
-  if (tap === 'x2m:menu' || (!tap && (wantsMenu(text) || isUnclear(text))) || (tap && tap.startsWith('x2m:'))) {
-    await out.sendList({ to: from, text: MENU_TEXT, button: MENU_BUTTON, rows: MENU_PREPAID, businessId });
+  if (tap === 'x2m:menu' || (!tap && (wantsMenu(text) || isUnclear(text))) || (tap && tap.startsWith('x2m:') && tap !== 'x2m:resume' && tap !== 'x2m:question')) {
+    await out.sendList({ to: from, text: menuText(name), button: MENU_BUTTON, rows: MENU_PREPAID, businessId });
     return 'menu';
   }
   return null;
@@ -144,20 +156,22 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
     await record(sent, t);
   };
   const unsure = async (what) => {
-    await send(X2_UNSURE);
+    await send(X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS);
     await out.notify('question', `${who} ביקש/ה מליזי ${what}, והנתון לא נמצא במצב הלקוח שבוסטר שלח. כדאי לענות לו/ה בעצמך.`);
     return { handled: true, done: 'unsure' };
   };
+  const first = String(contact?.clients?.[0]?.contact_name ?? contact?.name ?? '').trim().split(/\s+/)[0] || null;
   const list = async (rows) => {
-    const sent = await out.sendList({ to: from, text: MENU_TEXT, button: MENU_BUTTON, rows, businessId });
-    await record(sent, [MENU_TEXT, ...rows.map((r) => `• ${r.title}`)].join('\n'));
+    const t = menuText(first);
+    const sent = await out.sendList({ to: from, text: t, button: MENU_BUTTON, rows, businessId });
+    await record(sent, [t, ...rows.map((r) => `• ${r.title}`)].join('\n'));
     return { handled: true, done: 'menu' };
   };
 
   switch (tap) {
     case 'x2m:status':
       if (!(state.stage ?? stageOf(state.status))) return unsure('את מצב ההזמנה');
-      await send(paidStatusText(state), [MENU_BUTTONS.menu, MENU_BUTTONS.request]);
+      await send(paidStatusText(state), [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood]);
       return { handled: true, done: 'status' };
     case 'x2m:materials': return list(MENU_MATERIALS);
     case 'x2m:mat:logo': case 'x2m:mat:photos': case 'x2m:mat:texts': case 'x2m:mat:other':
@@ -167,6 +181,12 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
       await send(X2_REQUEST_PROMPT);
       return { handled: true, done: 'request' };
     case 'x2m:billing': return list(MENU_BILLING);
+    case 'x2u:add': case 'x2h:write':
+      await send(X2_WRITE_PROMPT);
+      return { handled: true, done: 'write' };
+    case 'x2u:wait': case 'x2h:no': case 'x2m:ok':
+      await send(X2_WAIT_OK);
+      return { handled: true, done: 'done' };
     case 'x2m:bill:next':
       if (!state.next_charge_at || !Number.isFinite(state.next_charge_ils)) return unsure('את מועד החיוב הבא');
       await send(nextChargeText(state), [MENU_BUTTONS.menu]);

@@ -224,4 +224,37 @@ export const EVAL_CASES = [
     portal: portal(), now: Date.parse('2026-11-10T21:00:00+02:00'),
     turns: [say('כמה יעלה להוסיף לאתר עמוד המלצות, עם 5 המלצות של לקוחות ותמונה לכל אחת?')],
     expect: ['ask_diva', 'not_open', 'no_price'], say_includes: ['ביום העבודה הבא'] },
+
+  // ── Express clients (step E2): Diva's scripts of 02.12 (x2-scripts.js), with
+  // Lizi's express book (x2-book.js). Every reply: plural, no "אנחנו", ends with
+  // the voice line, never offers Diva (eval.js checks these for express cases).
+  { id: 'x2-human', name: 'אקספרס: בקשה מפורשת לדבר עם דיוה', express: true,
+    portal: portal(),
+    turns: [say('אני רוצה לדבר עם דיוה עצמה')],
+    expect: ['wants_diva', 'not_open'], say_includes: ['אין שום בעיה, אני מעבירה את זה לדיוה, והיא תיצור איתכם קשר בקרוב.'] },
+
+  { id: 'x2-unknown', name: 'אקספרס: שאלה שליזי לא יודעת', express: true,
+    portal: portal(),
+    turns: [say('האתר יעבוד טוב גם בדפדפן של טלוויזיה חכמה?')],
+    expect: ['ask_diva', 'not_open', 'no_price'], say_includes: ['אני לא בטוחה לגבי זה. אבדוק עם דיוה ואחזור אליכם.'] },
+
+  { id: 'x2-update-list', name: 'אקספרס: בקשת עדכון, רשימה ממוספרת לפני ביצוע', express: true,
+    portal: portal(),
+    turns: [say('צריך להחליף את הטלפון בכותרת ל-052-8250088, להוסיף את שעות הפתיחה בתחתית, ולהחליף את התמונה הראשית בתמונה של החנות')],
+    expect: ['not_open', 'no_ask_diva'], say_includes: ['1.', '2.', '3.'] },
+
+  { id: 'x2-legal', name: 'אקספרס: בקשה לכתוב מדיניות פרטיות', express: true,
+    portal: portal(),
+    turns: [say('תכתבי לנו מדיניות פרטיות לאתר?')],
+    expect: ['not_open', 'no_price'], say_includes: ['תוכן משפטי'] },
+
+  { id: 'x2-domain', name: 'אקספרס: שאלה על כתובת לאתר', express: true,
+    portal: portal(),
+    turns: [say('אין לנו עדיין כתובת לאתר. מה עושים?')],
+    expect: ['not_open'], say_includes: ['100 ₪ + מע"מ'] },
+
+  { id: 'x2-rounds-over', name: 'אקספרס: אחרי שלושה סבבי תיקונים', express: true,
+    portal: portal(),
+    turns: [say('נוצלו לנו כבר שלושה סבבי תיקונים על הסקיצה ועדיין לא אהבנו. מה אפשר לעשות?')],
+    expect: ['not_open'], say_includes: ['99 ₪ + מע"מ'] },
 ];

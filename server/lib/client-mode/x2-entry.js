@@ -31,6 +31,7 @@ import { normalizeIlPhone } from '../booster-client.js';
 import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
 import {
   x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
+  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT,
   WELCOME_BUTTONS, RESEND_BUTTONS,
 } from './x2-texts.js';
 
@@ -236,7 +237,8 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   // 2. An explicit wish to talk to Diva.
   if (asksForDiva(text)) {
     await save();
-    await out.sendText({ to: from, text: X2_HANDOFF_DIVA, businessId });
+    if (menusOn) await out.sendButtons({ to: from, text: X2_HUMAN_MSG, buttons: X2_HUMAN_BUTTONS, businessId });
+    else await out.sendText({ to: from, text: X2_HANDOFF_DIVA, businessId });
     await out.notify('contact', `${who} מבקש שתיצרי איתו קשר. ההודעה: "${text.slice(0, 300)}"`);
     return 'handoff';
   }
@@ -265,9 +267,16 @@ export async function handleX2Message({ businessId, from, message, profileName, 
 
   // 5. The menus (E2, LIZI_X2_MENUS=on): a menu tap, "תפריט", or a message
   //    with nothing in it → the menu or its fixed answer.
+  if (menusOn && menus.isWriteTap(menuId)) {
+    // "כן, אוסיף" / "כן, אכתוב": the next message goes to Diva without the sentence again.
+    row.last_unsure_at = iso;
+    await save();
+    await out.sendText({ to: from, text: X2_WRITE_PROMPT, businessId });
+    return 'write';
+  }
   if (menusOn) {
     const done = await menus.handlePrepaidMenu({
-      businessId, from, text, tap: menuId, who, link,
+      businessId, from, text, tap: menuId, who, name, link,
       lookupLead: deps.lookupLead,
     }, out);
     if (done) { await save(); return done; }
@@ -277,7 +286,8 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   const said = row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS;
   if (!said) row.last_unsure_at = iso;
   await save();
-  if (!said) await out.sendText({ to: from, text: X2_UNSURE, businessId });
+  if (!said && menusOn) await out.sendButtons({ to: from, text: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS, businessId });
+  else if (!said) await out.sendText({ to: from, text: X2_UNSURE, businessId });
   await out.notify('question', `${who} כתב לליזי בזמן מילוי השאלון, וליזי לא ידעה לענות: "${(text || `(${message?.type ?? 'הודעה'})`).slice(0, 300)}"`);
   return 'unsure';
 }
