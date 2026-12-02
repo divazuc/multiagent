@@ -320,10 +320,17 @@ async function addonTurn({ message, history, call, askDiva, who, state }) {
     await askDiva({ reason: 'price', summary: `${who}: אישר/ה את התוספת "${quoted.name}" (${quoted.price_ils} ₪ + מע"מ), אבל היא לא במחירון המאושר כרגע. לבדוק לפני שליחת קישור.` });
     return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
   }
+  // The sum he saw must be the approved row's sum now (a shadow-week edit or a
+  // list that changed since): otherwise nothing is ordered, Diva gets both.
+  if (quoted.price_ils !== row.price_ils) {
+    await askDiva({ reason: 'price', summary: `${orderLine(who, row, quoted.price_ils)}
+⚠️ הלקוח ראה ${quoted.price_ils} ₪ + מע"מ, ובמחירון עכשיו ${row.price_text}. לא נרשמה הזמנה: לבדוק לפני שליחת קישור.` });
+    return { reply: PACK_TEXT, buttons: PACK_BUTTONS };
+  }
   let res;
-  try { res = await call('order_addon', { addon_key: row.key, price_ils: quoted.price_ils }); } catch (e) { res = { ok: false, error: e.message }; }
+  try { res = await call('order_addon', { addon_key: row.key, price_ils: row.price_ils }); } catch (e) { res = { ok: false, error: e.message }; }
   if (res?.ok) state.addonOrder = res.order_id ?? row.key;
-  else await askDiva({ reason: 'price', summary: orderLine(who, row, quoted.price_ils) });
+  else await askDiva({ reason: 'price', summary: orderLine(who, row, row.price_ils) });
   return { reply: PACK_TEXT, buttons: PACK_BUTTONS };
 }
 

@@ -154,8 +154,8 @@ test('the list cannot be read → Diva, never a guessed price', async () => {
 
 const quoted = (row) => [{ role: 'user', content: 'עוד סקיצה?' }, { role: 'assistant', content: A.quoteText(A.cleanAddons([row])[0]) }];
 
-test('the yes on the quote → one order to the portal with the sum he saw, Diva\'s addon-yes sentence, no model call', async () => {
-  const portal = portalWith([{ ...SKETCH, price_ils: 120 }]); // the list changed since: the order keeps what he saw
+test('the yes on the quote → one order to the portal with the approved row\'s sum, Diva\'s addon-yes sentence, no model call', async () => {
+  const portal = portalWith([SKETCH]);
   const seen = script();
   const res = await run(portal, { message: 'כן, להזמין', history: quoted(SKETCH) });
   assert.equal(seen.length, 0);
@@ -174,6 +174,16 @@ test('the portal does not take the order → the same sentence to the client, an
   const line = calls(portal, 'ask_diva')[0].args.summary;
   assert.ok(line.includes('🧩 לקוח אישר תוספת: מיכל · סקיצה נוספת · 99 ₪ + מע"מ'));
   assert.ok(line.includes('‹קישור התשלום›'));
+});
+
+test('the sum he saw is not the approved sum now (list changed, or an edited draft) → no order, Diva gets both sums', async () => {
+  const portal = portalWith([{ ...SKETCH, price_ils: 120 }]);
+  script();
+  const res = await run(portal, { message: 'כן', history: quoted(SKETCH) });
+  assert.ok(res.reply.startsWith('הבקשה נשלחה לדיוה לאישור.'));
+  assert.equal(calls(portal, 'order_addon').length, 0);
+  const line = calls(portal, 'ask_diva')[0].args.summary;
+  assert.ok(line.includes('הלקוח ראה 99 ₪ + מע"מ, ובמחירון עכשיו 120 ₪ + מע"מ'));
 });
 
 test('the row is gone from the approved list by the yes → "not sure" + Diva, no order', async () => {
