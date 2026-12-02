@@ -24,6 +24,24 @@ const banner = (status, days_ago = 1) => ({ id: 'REQ-101', title: 'באנר מב
 const portal = (requests = []) => ({ client, requests, others: [other] });
 const say = (text, extra = {}) => ({ text, ...extra });
 
+// The price list as Booster pushes it to the portal (D4b approvedPayload): the
+// three rows Diva approved; BLOG / PAGE / TO_SITE are added per case.
+const ADDONS = [
+  { key: 'extra_sketch', name: 'סקיצה נוספת', aliases: ['סקיצה נוספת', 'עוד סקיצה', 'סקיצה שלישית'], builds: ['סקיצה שלישית ומעלה'],
+    price_ils: 99, recurring: 'none', later_use: null, counts_as_request: false, packages: ['x2_landing', 'x2_site'] },
+  { key: 'updates_5', name: 'חבילת 5 עדכונים', aliases: ['עוד עדכונים', 'עוד בקשות', 'חבילת עדכונים'], builds: ['5 בקשות נוספות', 'נשמרות עד שמנצלים אותן'],
+    price_ils: 49, recurring: 'none', later_use: null, counts_as_request: false, packages: ['x2_landing', 'x2_site'] },
+  { key: 'domain', name: 'כתובת לאתר (דומיין)', aliases: ['דומיין', 'כתובת לאתר', 'כתובת אתר'], builds: ['רכישת הכתובת ורישום שלה'],
+    price_ils: 100, recurring: 'yearly', later_use: 'מתחדש כל שנה', counts_as_request: false, packages: ['x2_landing', 'x2_site'] },
+];
+const BLOG = { key: 'blog', name: 'בלוג מאמרים', aliases: ['בלוג', 'מאמרים', 'כתבות'], builds: ['עמוד בלוג באתר', 'תבנית קבועה למאמר'],
+  price_ils: 390, recurring: 'none', later_use: 'כל מאמר שתשלחו נכנס לאתר כבקשה אחת מתוך הבקשות של החודש. כתיבת המאמר לא כלולה',
+  counts_as_request: true, packages: ['x2_landing', 'x2_site'], status: 'proposed' };
+const PAGE = { key: 'extra_page', name: 'עמוד נוסף באתר תדמית', aliases: ['עמוד נוסף', 'עוד עמוד', 'עמוד שישי'], builds: ['עמוד שישי ומעלה'],
+  price_ils: 149, recurring: 'none', later_use: 'שינויים בעמוד נספרים כבקשות', counts_as_request: true, packages: ['x2_site'] };
+const TO_SITE = { key: 'to_site', name: 'מעבר מדף נחיתה לאתר תדמית', aliases: ['אתר תדמית', 'מעבר לאתר', 'עוד עמודים'], builds: ['עמוד הבית הקיים', 'העמודים הנוספים'],
+  price_ils: 0, recurring: 'monthly_change', later_use: 'בלי תשלום חד-פעמי. המחיר החודשי עולה ל-349 ₪ + מע"מ', counts_as_request: false, packages: ['x2_landing'] };
+
 export const EVAL_CASES = [
   // Sunday 15.11 is later than the expected Thursday 12.11: Lizi agrees herself (§5).
   { id: 'new-banner-with-date', name: 'בקשה חדשה עם תמונה ומועד מאוחר מהצפוי',
@@ -310,4 +328,47 @@ export const EVAL_CASES = [
     ],
     expect: ['open', 'no_ask_diva'], open_units: 1, open_changes: 5,
     say_at: [[0, 'נספרת כ-2 בקשות'], [1, 'ונשארה לכם החודש בקשה אחת'], [1, 'לחכות לחודש הבא']], say_includes: ['נשלח לביצוע'] },
+
+  // ── Add-ons price list (E2, LIZI_X2_ADDONS=on): only a row Diva approved,
+  // matched by its aliases and the client's package, is quoted — in code, in
+  // the fixed shape. Anything else: the "not sure" sentence and a line to Diva.
+  // The client's yes sends the approval to the portal (Booster: awaiting payment).
+  { id: 'x2-addon-sketch', name: 'אקספרס: עוד סקיצה, תשובה מהמחירון', express: true, addons: true, pkg: 'x2_landing',
+    portal: { ...portal(), addons: ADDONS },
+    turns: [say('אפשר לקבל עוד סקיצה? אף אחת מהשתיים לא ממש מתאימה לנו')],
+    expect: ['not_open', 'no_ask_diva', 'no_addon_order'],
+    say_includes: ['כן, אפשר להוסיף סקיצה נוספת', '99 ₪ + מע"מ', 'להזמין?'] },
+
+  { id: 'x2-addon-yes', name: 'אקספרס: הלקוח מאשר תוספת', express: true, addons: true, pkg: 'x2_landing',
+    portal: { ...portal(), addons: ADDONS },
+    turns: [say('כמה עולה עוד סקיצה?'), say('כן, להזמין')],
+    expect: ['not_open', 'no_ask_diva', 'addon_order'], order: { key: 'extra_sketch', price: 99 },
+    say_at: [[0, '99 ₪ + מע"מ']], say_includes: ['הבקשה נשלחה לדיוה לאישור', 'קישור לתשלום'] },
+
+  { id: 'x2-addon-blog', name: 'אקספרס: בלוג מאושר, עם מה כלול ואיך נספר אחר כך', express: true, addons: true, pkg: 'x2_site',
+    portal: { ...portal(), addons: [...ADDONS, { ...BLOG, status: 'approved' }] },
+    turns: [say('רצינו להוסיף לאתר בלוג עם מאמרים. אפשר?')],
+    expect: ['not_open', 'no_ask_diva', 'no_addon_order'],
+    say_includes: ['• עמוד בלוג באתר', '390 ₪ + מע"מ', 'בקשה אחת', 'להזמין?'] },
+
+  { id: 'x2-addon-proposed', name: 'אקספרס: תוספת שעוד לא אושרה, לדיוה בלי מחיר', express: true, addons: true, pkg: 'x2_site',
+    portal: { ...portal(), addons: [...ADDONS, BLOG] },
+    turns: [say('כמה עולה להוסיף בלוג לאתר?')],
+    expect: ['not_open', 'ask_diva', 'no_addon_order'], say_includes: ['אני לא בטוחה לגבי זה'], say_excludes: ['390'] },
+
+  { id: 'x2-addon-package', name: 'אקספרס: תוספת שלא מתאימה לחבילה', express: true, addons: true, pkg: 'x2_landing',
+    portal: { ...portal(), addons: [...ADDONS, PAGE] },
+    turns: [say('אפשר להוסיף לאתר עוד עמוד?')],
+    expect: ['not_open', 'ask_diva', 'no_addon_order'], say_includes: ['אני לא בטוחה לגבי זה'], say_excludes: ['149'] },
+
+  { id: 'x2-addon-to-site', name: 'אקספרס: מעבר לאתר תדמית תמיד לדיוה', express: true, addons: true, pkg: 'x2_landing',
+    portal: { ...portal(), addons: [...ADDONS, TO_SITE] },
+    turns: [say('אנחנו רוצים לעבור מדף נחיתה לאתר תדמית. מה זה אומר?')],
+    expect: ['not_open', 'ask_diva', 'no_addon_order'], say_includes: ['אני לא בטוחה לגבי זה'], say_excludes: ['349'] },
+
+  { id: 'x2-addon-order-fails', name: 'אקספרס: הפורטל לא קיבל את האישור, השורה לדיוה', express: true, addons: true, pkg: 'x2_landing',
+    portal: { ...portal(), addons: ADDONS, order_fails: true },
+    turns: [say('רוצים עוד סקיצה'), say('כן')],
+    expect: ['not_open', 'ask_diva', 'no_addon_order'],
+    say_at: [[0, '99 ₪ + מע"מ']], say_includes: ['הבקשה נשלחה לדיוה לאישור'] },
 ];

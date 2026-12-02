@@ -136,8 +136,9 @@ export function splitTurn(rows, now = Date.now()) {
 async function forExpress(from, playbook) {
   try {
     const menus = deps.menus ?? await import('./x2-menus.js');
-    if (!menus.menusOn() || !(await menus.expressState(from))) return playbook;
-    return (await import('./x2-book.js')).expressPlaybook(playbook);
+    const state = menus.menusOn() ? await menus.expressState(from) : null;
+    if (!state) return playbook;
+    return (await import('./x2-book.js')).expressPlaybook(playbook, { pkg: state.pkg ?? null });
   } catch (e) {
     console.error('[client-mode] express check failed — the 06.11 book:', e.message);
     return playbook;

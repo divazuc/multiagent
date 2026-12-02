@@ -39,6 +39,8 @@ import {
   isShortMessage, shortChoice, requestTitle, requestDetails, OPENED_TEXT, WAIT_TEXT, PACK_TEXT, PACK_BUTTONS, CHANGES_PER_REQUEST,
 } from '../lib/client-mode/x2-requests.js';
 import { isPlainYes, lastAssistantText } from '../lib/client-mode/guards.js';
+import { cleanAddons, matchAddon, quoteText, QUOTE_BUTTONS, parseQuote, ordersAddon, orderLine } from '../lib/client-mode/x2-addons.js';
+import { X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS } from '../lib/client-mode/x2-texts.js';
 
 export const CLIENT_MODEL = 'claude-sonnet-5-5';
 export const MAX_STEPS = 6;
@@ -109,6 +111,20 @@ export const ECHO_TOOL = {
 };
 export const countingTools = () => [...TOOL_DEFS.filter((t) => t.name !== 'open_request'), ECHO_TOOL];
 
+// E2 (LIZI_X2_ADDONS=on, express clients): an add-on question is answered by
+// code from Diva's approved price list (lib/client-mode/x2-addons.js).
+export const ADDON_TOOL = {
+  name: 'quote_addon',
+  description: 'הלקוח מבקש להוסיף לאתר משהו חדש (בלוג, עמוד נוסף, גלריה, טופס, כתובת לאתר, סקיצה נוספת, תמונות, שפה, מעבר לאתר תדמית וכו\') או שואל כמה תוספת כזו עולה. words = מה שהלקוח רוצה להוסיף, במילים שלו. הקוד שולח ללקוח את התשובה מהמחירון בנוסח הקבוע, או מעביר לדיוה כשאין מחיר מאושר.',
+  input_schema: obj({ words: { type: 'string' } }, ['words']),
+  strict: true,
+};
+
+export function agentTools(playbook) {
+  const base = playbook?.request_count ? countingTools() : TOOL_DEFS;
+  return playbook?.addons ? [...base, ADDON_TOOL] : base;
+}
+
 // ── prompt ───────────────────────────────────────────────────────────────────
 
 const exampleLines = (list = []) => list.map((e) => `  לקוח: ${e.client}\n  את: ${e.assistant}`).join('\n');
@@ -156,6 +172,9 @@ export function buildSystemPrompt(playbook) {
         '- בקשה חדשה: קודם הבהרה, אחר כך סיכום במשפט אחד "לפתוח בקשה: X באתר Y?". open_request רק אחרי "כן" על הסיכום הזה. ענו לך משהו אחר? אל תפתחי.',
         '- ברור מה צריך ואיפה, וחסר רק חומר (תמונה, טקסט, קובץ)? לא מחכים לו: מסכמים ושואלים לפתוח, והחומר יצורף לבקשה כשיגיע.',
       ]),
+      ...(playbook.addons ? [
+        '- הלקוח רוצה להוסיף לאתר משהו חדש, להזמין משהו בתשלום, או שואל כמה עולה תוספת (גם סקיצה נוספת, חבילת עדכונים או כתובת לאתר): quote_addon מיד, בלי שאלת הבהרה ובלי לענות מהתסריטים. הקוד עונה ללקוח (התסריטים addon ו-addon-yes) או מעביר לדיוה. את לא כותבת מחיר של תוספת בעצמך, ולא מבטיחה שאפשר.',
+      ] : []),
       '- נשאלת על מחיר, עלות, שעות, היקף, ביטול, פרויקט חדש, תלונה: קודם שאלה אחת או שתיים לפירוט (מחיר: איזה עמוד ומה יהיה בו. פרויקט חדש: משפט על העסק). כשיש פירוט, או שהכול כבר ידוע: ask_diva, ואז משפט ההעברה. אפשר באותה תשובה גם להמשיך את הבקשה עצמה.',
       '- תקלה דחופה (האתר לא עולה, האתר נפל, טופס שלא עובד ולקוחות לא מגיעים): ask_diva עם reason urgent מיד, בלי שאלות.',
       playbook.express
@@ -282,6 +301,32 @@ async function countedTurn({ message, history, quota, call, askDiva, who, hold, 
   return null;
 }
 
+// ── E2: the yes on an add-on quote (x2-addons.js) ──────────────────────────
+
+// The client said yes to the quote Lizi sent: the approval goes to the portal
+// (Booster's addon_orders, awaiting payment; Booster sends Diva the sum and
+// the ready message for the payment link). The portal did not take it → the
+// same line straight to Diva. Either way Diva's addon-yes sentence.
+async function addonTurn({ message, history, call, askDiva, who, state }) {
+  const quoted = parseQuote(lastAssistantText(history));
+  if (!quoted || !ordersAddon(message)) return null;
+  let rows = [];
+  try {
+    const r = await call('get_addons', {});
+    if (r?.ok) rows = cleanAddons(r.addons);
+  } catch { /* below: Diva */ }
+  const row = rows.find((x) => x.name === quoted.name);
+  if (!row) {
+    await askDiva({ reason: 'price', summary: `${who}: אישר/ה את התוספת "${quoted.name}" (${quoted.price_ils} ₪ + מע"מ), אבל היא לא במחירון המאושר כרגע. לבדוק לפני שליחת קישור.` });
+    return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+  }
+  let res;
+  try { res = await call('order_addon', { addon_key: row.key, price_ils: quoted.price_ils }); } catch (e) { res = { ok: false, error: e.message }; }
+  if (res?.ok) state.addonOrder = res.order_id ?? row.key;
+  else await askDiva({ reason: 'price', summary: orderLine(who, row, quoted.price_ils) });
+  return { reply: PACK_TEXT, buttons: PACK_BUTTONS };
+}
+
 // ── the run ──────────────────────────────────────────────────────────────────
 
 export async function runClientAgent({ message, quoted_request_id = null, media = null, pending_files = 0, history = [], client, playbook, tools, first_meeting = false, now = Date.now() }) {
@@ -392,10 +437,48 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
     },
   };
 
+  // E2: the add-on question (x2-addons.js). Code writes the answer; the model
+  // only says what the client wants to add.
+  guarded.quote_addon = async ({ words } = {}) => {
+    if (!playbook?.addons) return { ok: false, error: 'unknown tool quote_addon' };
+    if (state.addon) return { ok: false, error: 'already_answered' };
+    let rows = null;
+    try {
+      const r = await call('get_addons', {});
+      if (r?.ok) rows = cleanAddons(r.addons);
+    } catch { /* the list cannot be read: Diva */ }
+    let m = rows ? matchAddon(rows, words, playbook.pkg) : { why: 'unread' };
+    if (rows && m.why === 'none') m = matchAddon(rows, message, playbook.pkg);
+    if (m.row) {
+      grounding.push(m.row);
+      state.addon = { reply: quoteText(m.row), buttons: QUOTE_BUTTONS };
+      return { ok: true, sent_to_client: true };
+    }
+    const why = {
+      to_site: 'מבקש/ת לעבור לאתר תדמית (שינוי במחיר החודשי)',
+      package: 'שואל/ת על תוספת שלא מיועדת לחבילה שלו/ה',
+      unread: 'שואל/ת על תוספת, והמחירון לא נקרא מהפורטל',
+    }[m.why] ?? 'שואל/ת על תוספת שאין לה מחיר מאושר במחירון';
+    await askDiva({ reason: m.why === 'to_site' ? 'scope' : 'price', summary: `${who}: ${why}: "${String(words || message).slice(0, 300)}"` });
+    state.addon = { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+    return { ok: true, handed_to_diva: true, sent_to_client: true };
+  };
+
   const hold = async (reason, summary) => {
     await askDiva({ reason, summary });
     return isWorkingHours(now) ? playbook.voice.hold_phrase : playbook.voice.after_hours_phrase;
   };
+
+  // E2: the yes on an add-on quote — no model turn; the order is what he saw.
+  if (playbook?.addons) {
+    const ordered = await addonTurn({ message, history, call, askDiva, who: client?.name ?? 'לקוח', state });
+    if (ordered) {
+      return {
+        reply: ordered.reply, buttons: ordered.buttons, cost_usd: 0, escalated: state.asked, silence: false,
+        grounding: JSON.stringify(grounding), request_id: null,
+      };
+    }
+  }
 
   // E2: the yes on Lizi's numbered list, and the answer to the quota choices,
   // are handled in code — no model turn, the request is exactly what he saw.
@@ -428,7 +511,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
     max_tokens: 4000,
     output_config: { effort: 'low' },
     system: [{ type: 'text', text: buildSystemPrompt(playbook), cache_control: { type: 'ephemeral' } }],
-    tools: playbook?.request_count ? countingTools() : TOOL_DEFS,
+    tools: agentTools(playbook),
     messages,
     ...extra,
   });
@@ -454,13 +537,14 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
         results.push({ type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out), ...(out?.ok === false ? { is_error: true } : {}) });
       }
       messages.push({ role: 'user', content: results });
-      if (state.echo) break; // the list is the answer; no further model step
+      if (state.echo || state.addon) break; // code wrote the answer; no further model step
     }
+    if (state.addon) reply = state.addon.reply;
     if (state.echo) reply = echoText(state.echo, { perMonth: Number(quota?.requests_month) || undefined });
 
     // Outbound guard: no price / hours / date the portal did not give. One rewrite.
     // The echoed list repeats the client's own words, it promises nothing.
-    if (reply && !state.echo && findUngroundedCommitments(reply, JSON.stringify(grounding)).length) {
+    if (reply && !state.echo && !state.addon && findUngroundedCommitments(reply, JSON.stringify(grounding)).length) {
       const hits = findUngroundedCommitments(reply, JSON.stringify(grounding));
       messages.push({ role: 'user', content: `(בדיקה אוטומטית, לא מהלקוח) בתשובה יש ${hits.join(', ')} שלא הגיע מהפורטל. כתבי אותה מחדש בלי מחיר, שעות, תאריך או מועד. את מה שצריך אישור, דיוה מאשרת.` });
       const res = await createMessage(params({ tool_choice: { type: 'none' } }));
@@ -485,7 +569,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
 
   return {
     reply: stripWrappingQuotes(reply),
-    buttons: state.echo && parseEcho(reply) ? echoButtons(state.echo.length) : null,
+    buttons: state.addon ? state.addon.buttons : state.echo && parseEcho(reply) ? echoButtons(state.echo.length) : null,
     cost_usd: sumUsage(usage).cost_usd,
     escalated: state.asked,
     silence: state.wantsDiva, // the client asked for Diva: the chat stays quiet until she answers

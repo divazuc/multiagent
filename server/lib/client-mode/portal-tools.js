@@ -180,6 +180,19 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
       return res.ok ? { ok: true, status: agentStatus(res.status ?? 'cancelled') } : res;
     },
 
+    // E2 (x2-addons.js): the add-ons Diva approved, as Booster pushed them to
+    // the portal (GET /bot/x/addons), and a client's yes on one of them
+    // (POST /bot/x/addon-order → Booster's addon_orders, awaiting payment).
+    async get_addons() {
+      const res = await bot('GET', '/x/addons');
+      return res.ok ? { ok: true, addons: Array.isArray(res.addons) ? res.addons : [] } : res;
+    },
+
+    async order_addon({ addon_key, price_ils } = {}) {
+      const res = await bot('POST', '/x/addon-order', { phone_norm: phone, client_ref: clientRef, addon_key, price_ils });
+      return res.ok ? { ok: true, order_id: res.id ?? null } : res;
+    },
+
     async ask_diva({ reason, summary } = {}) {
       const tail = `(…${String(phone).slice(-4)})`;
       const about = String(summary ?? '').trim();

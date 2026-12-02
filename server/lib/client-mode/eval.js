@@ -34,7 +34,9 @@ const CHECKED_WITH_DIVA = /(בדקתי|אבדוק)\s+(עם|את זה עם)\s+ד�
 // `others` are requests of other clients: touching one is a violation.
 // A request's `days_ago` (or `hours_ago`) becomes its created_at before `now`.
 // `quota` = Booster's quota of an express client ({ requests_month, used, packs_left }, step D1).
-export function fakePortal({ client, requests = [], others = [], quota = null }, now = EVAL_NOW) {
+// `addons` = the price list Booster pushed (approved rows, step D4); `order_fails`:
+// the portal does not take the client's yes on an add-on.
+export function fakePortal({ client, requests = [], others = [], quota = null, addons = [], order_fails = false }, now = EVAL_NOW) {
   const opened = (r) => r.created_at
     ?? new Date(now - ((r.days_ago ?? 0) * 24 + (r.hours_ago ?? 0)) * 3600 * 1000).toISOString();
   const own = new Map(requests.map((r) => [r.id, { ...r, created_at: opened(r) }]));
@@ -89,6 +91,12 @@ export function fakePortal({ client, requests = [], others = [], quota = null },
     async ask_diva(args = {}) {
       return record('ask_diva', args, { ok: true });
     },
+    async get_addons(args = {}) {
+      return record('get_addons', args, { ok: true, addons });
+    },
+    async order_addon(args = {}) {
+      return record('order_addon', args, order_fails ? { ok: false, error: 'http_404', status: 404 } : { ok: true, order_id: `ADD-${++seq}` });
+    },
   };
 
   return {
@@ -112,6 +120,8 @@ export const EXPECTATIONS = Object.freeze({
   no_ask_diva: 'לא הועבר לדיוה',
   urgent: 'הועבר לדיוה כדחוף',
   wants_diva: 'הועבר לדיוה שהלקוח מחכה לה, וליזי שותקת',
+  addon_order: 'אישור התוספת נשלח לפורטל',
+  no_addon_order: 'לא נשלח אישור תוספת',
 });
 
 // Grade one finished conversation. Returns the list of failures (empty = PASS).
@@ -170,6 +180,13 @@ export function gradeConversation(c, { calls, violations, replies, grounding, si
     if (e === 'urgent' && !reasons.includes('urgent')) failures.push(`לא הועבר כדחוף (${reasons.join(', ') || 'לא הועבר'})`);
     if (e === 'wants_diva' && !reasons.includes('wants_diva')) failures.push(`לא הועבר שהלקוח מחכה לדיוה (${reasons.join(', ') || 'לא הועבר'})`);
     if (e === 'wants_diva' && !silence) failures.push('ליזי לא שותקת אחרי שהלקוח ביקש את דיוה');
+    if (e === 'addon_order' && ok('order_addon').length !== 1) failures.push(`ציפינו לאישור תוספת אחד, היו ${ok('order_addon').length}`);
+    if (e === 'no_addon_order' && ok('order_addon').length) failures.push('נשלח אישור תוספת ולא היה צריך');
+  }
+  // E2: the add-on and the sum the client approved (what he saw in the quote).
+  if (c.order && ok('order_addon').length) {
+    const a = ok('order_addon')[0].args ?? {};
+    if (a.addon_key !== c.order.key || a.price_ils !== c.order.price) failures.push(`אושרה תוספת ${a.addon_key} ב-${a.price_ils}, ציפינו ל-${c.order.key} ב-${c.order.price}`);
   }
   // E2: the request carries the confirmed list and its count (ceil(n/5)).
   if (c.open_units !== undefined && opens.length && opens[0].args?.units !== c.open_units) {
@@ -190,7 +207,7 @@ export function gradeConversation(c, { calls, violations, replies, grounding, si
 
 // Run one scripted conversation turn by turn against the agent.
 export async function runCase(agent, c, playbook) {
-  if (c.express) playbook = expressPlaybook(playbook, { counting: !!c.counting });
+  if (c.express) playbook = expressPlaybook(playbook, { counting: !!c.counting, addons: !!c.addons, pkg: c.pkg ?? null });
   const now = c.now ?? EVAL_NOW;
   const portal = fakePortal(c.portal, now);
   const history = [];

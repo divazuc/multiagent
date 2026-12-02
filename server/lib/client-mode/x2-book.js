@@ -10,6 +10,7 @@
 import { X2_SCRIPTS } from './x2-scripts.js';
 import { X2_UNSURE, X2_HANDOFF_DIVA, VOICE_LINE } from './x2-texts.js';
 import { requestsOn } from './x2-requests.js';
+import { addonsOn } from './x2-addons.js';
 
 // Scripts the agent writes itself. The ones code sends (menus, the daily
 // board, Booster's status messages) are in the book too, so Lizi knows what
@@ -19,9 +20,11 @@ const SENT_BY_SYSTEM = new Set(['menu', 'status', 'missing', 'pay-ready', 'pay-r
 // With the counted requests on (x2-requests.js) code sends the numbered list
 // and the quota answer too.
 const SENT_WHEN_COUNTING = new Set(['update-ask', 'update-multi', 'quota']);
+// With the price list on (x2-addons.js) code sends the add-on answer and its yes.
+const SENT_WHEN_ADDONS = new Set(['addon', 'addon-yes']);
 
-export function scriptsSection(scripts = X2_SCRIPTS, { counting = false } = {}) {
-  const bySystem = (id) => SENT_BY_SYSTEM.has(id) || (counting && SENT_WHEN_COUNTING.has(id));
+export function scriptsSection(scripts = X2_SCRIPTS, { counting = false, addons = false } = {}) {
+  const bySystem = (id) => SENT_BY_SYSTEM.has(id) || (counting && SENT_WHEN_COUNTING.has(id)) || (addons && SENT_WHEN_ADDONS.has(id));
   return scripts.map((s) => [
     `### ${s.id}${bySystem(s.id) ? ' (נשלח מהמערכת, לידיעה)' : ''}`,
     `מתי: ${s.when}`,
@@ -37,13 +40,17 @@ export function scriptSums(scripts = X2_SCRIPTS) {
 }
 
 // `counting` (LIZI_X2_REQUESTS=on): the numbered list and the request count
-// are code's (agents/client.js, echo_changes).
-export function expressPlaybook(playbook, { counting = requestsOn() } = {}) {
+// are code's (agents/client.js, echo_changes). `addons` (LIZI_X2_ADDONS=on):
+// the add-on answer is code's (quote_addon), from the price list for `pkg`
+// (x2_landing | x2_site, from the client's express state; null = unknown).
+export function expressPlaybook(playbook, { counting = requestsOn(), addons = addonsOn(), pkg = null } = {}) {
   const v = playbook.voice;
   return {
     ...playbook,
     express: true,
     request_count: counting,
+    addons,
+    pkg: pkg === 'x2_landing' || pkg === 'x2_site' ? pkg : null,
     voice_line: VOICE_LINE,
     voice: {
       ...v,
@@ -71,14 +78,16 @@ export function expressPlaybook(playbook, { counting = requestsOn() } = {}) {
     dont: [
       'אף פעם לא "אנחנו", ולא "חבילות אקספרס".',
       'אף פעם לא להציע "לדבר עם דיוה". רק מי שמבקש במפורש מקבל את משפט ההעברה.',
-      'מחיר: רק המחירים שכתובים בתסריטים (סקיצה נוספת, חבילת 5 עדכונים, כתובת לאתר), תמיד "X ₪ + מע"מ". כל מחיר אחר עובר לדיוה.',
+      addons
+        ? 'מחיר: רק המחירים שכתובים בתסריטים, תמיד "X ₪ + מע"מ". תוספת לאתר: quote_addon, אף פעם לא מחיר שלך. כל מחיר אחר עובר לדיוה.'
+        : 'מחיר: רק המחירים שכתובים בתסריטים (סקיצה נוספת, חבילת 5 עדכונים, כתובת לאתר), תמיד "X ₪ + מע"מ". כל מחיר אחר עובר לדיוה.',
       'לעולם לא "בדקתי עם דיוה". כשלא יודעים: המשפט הקבוע "' + X2_UNSURE + '"',
       // the 06.11 lines that this book changes: prices, "never אבדוק", "no lists"
       ...playbook.dont.filter((d) => !/לנקוב במחיר|אבדוק עם דיוה|לכתוב רשימות/.test(d)),
     ],
     // The 06.11 examples are singular and with emoji: the scripts replace them.
     examples: {},
-    scripts: scriptsSection(X2_SCRIPTS, { counting }),
+    scripts: scriptsSection(X2_SCRIPTS, { counting, addons }),
     // What the outbound guard accepts as said by Diva: the scripts' own sums
     // only ("99 ₪", "49 ₪", "100 ₪"), never their whole text.
     grounding: scriptSums().join(' · '),
