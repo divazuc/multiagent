@@ -122,7 +122,7 @@ test('outside the window, template approved: the template with its params and bu
   w.setNow(T0 + 24 * HOUR);
   await w.push('x2_materials_daily', { params: { ...PARAMS.x2_materials_daily, variant: 2 } });
   assert.equal(w.sent[1].templateName, 'x2_materials_reminder_2');
-  assert.deepEqual(w.sent[1].bodyParams, ['דיוה', 'סטודיו בדיקה', '2 פרטים', 'https://divazuc.com/express/q']);
+  assert.deepEqual(w.sent[1].bodyParams, ['דיוה', 'סטודיו בדיקה', '2 פרטים']);
 });
 
 test('"all" approves every template; purge warnings say "רק התשלום" when nothing is missing', async () => {
@@ -146,7 +146,7 @@ test('a response to the lead\'s own step goes out even after the day\'s reminder
   await w.push('x2_materials_daily');
   const r = await w.push('x2_materials_done', { lead: { status: 'x2_materials_done' } });
   assert.equal(r.body.status, 'sent');
-  assert.match(w.sent[1].text, /• דף נחיתה: 199 ₪ \+ מע"מ לחודש/);
+  assert.match(w.sent[1].text, /נשאר רק התשלום הראשון: 199 ₪ \+ מע"מ לחודש, בלי התחייבות/);
   // …and after it, no reminder that day.
   assert.equal((await w.push('x2_pay_reminder')).body.reason, 'already_today');
 });

@@ -69,15 +69,17 @@ export const X2_BUTTONS = {
   today: { id: 'x2:start', title: 'להשלים היום' },
   question: { id: 'x2:question', title: 'יש לי שאלה' },
   optOut: { id: 'x2:optout', title: 'לא מעוניינים' },
-  later: { id: 'x2:later', title: 'אתחיל מחדש בהמשך' },
-  noThanks: { id: 'x2p:no', title: 'לא, תודה' },
-  addMaterials: { id: 'x2p:add', title: 'להוסיף חומרים' },
-  sketch1: { id: 'x2s:1', title: 'סקיצה 1' },
-  sketch2: { id: 'x2s:2', title: 'סקיצה 2' },
-  sketchNotes: { id: 'x2s:notes', title: 'יש לי הערות' },
+  later: { id: 'x2:later', title: 'להתחיל מחדש בהמשך' },
+  extend: { id: 'x2:extend', title: 'להאריך ב-3 ימים' },
+  sendPayLink: { id: 'x2:paylink', title: 'כן, לשלוח קישור' },
+  noThanks: { id: 'x2p:no', title: 'לא, מחכים לסקיצות' },
+  addMaterials: { id: 'x2p:add', title: 'שליחת חומרים' },
+  sketch1: { id: 'x2s:1', title: 'בוחרים בסקיצה 1' },
+  sketch2: { id: 'x2s:2', title: 'בוחרים בסקיצה 2' },
+  sketchNotes: { id: 'x2s:notes', title: 'רוצים תיקונים' },
   publish: { id: 'x2c:publish', title: 'כן, לפרסם' },
   changeNotes: { id: 'x2c:notes', title: 'יש הערות' },
-  liveOk: { id: 'x2c:ok', title: 'כן, הכל טוב' },
+  liveOk: { id: 'x2c:ok', title: 'מאושר' },
   liveNote: { id: 'x2c:note', title: 'יש הערה' },
 };
 
@@ -86,16 +88,16 @@ export const X2_BUTTONS = {
 export const X2_FREE_TEXT = {
   x2_materials_daily: (p) => [
     p.variant === 2
-      ? `${hi(p.name)} עוד רגע והסקיצות של ${biz(p.business)} יוצאות לדרך. חסרים רק:`
-      : `${hi(p.name)} ההזמנה של האתר ל${biz(p.business)} מחכה רק לכמה פרטים:`,
+      ? `${hi(p.name)} השאלון של ${biz(p.business)} כמעט מוכן. נשאר להשלים:`
+      : `${hi(p.name)} כדי להתקדם לאתר של ${biz(p.business)} חסרים עוד:`,
     bullets(p.missing),
-    `לוקח כמה דקות: ${p.link}`,
+    `כשהכל מלא עוברים לתשלום, ומשם מתחילה העבודה על הסקיצות: ${p.link}`,
     'להשלים עכשיו?',
     `${VOICE_LINE} ${OPT_OUT_LINE}`,
   ].join('\n'),
   x2_pay_reminder: (p) => [
-    `${hi(p.name)} כל החומרים של ${biz(p.business)} אצלי, ונשאר רק התשלום כדי להתחיל את הסקיצות: ${p.pay_url}`,
-    'להמשיך לתשלום?',
+    `${hi(p.name)} כל החומרים לאתר של ${biz(p.business)} מוכנים ומחכים. העבודה על שתי הסקיצות מתחילה מיד אחרי התשלום: ${p.pay_url}`,
+    'להשלים עכשיו?',
     `${VOICE_LINE} ${OPT_OUT_LINE}`,
   ].join('\n'),
   x2_purge_d7: (p) => [
@@ -114,45 +116,38 @@ export const X2_FREE_TEXT = {
     `${VOICE_LINE} ${OPT_OUT_LINE}`,
   ].join('\n'),
   x2_purge_d1: (p) => [
-    `${p.name ? `שלום ${p.name},` : 'שלום,'} מחר התהליך כולו יימחק: התשובות, הקבצים והפרטים שמסרתם על ${biz(p.business)}. אחרי זה לא תקבלו ממני עוד הודעות.`,
+    `${hi(p.name)} מחר התהליך שהתחלתם יימחק כולו: התשובות, הקבצים והפרטים שמסרתם על ${biz(p.business)}. אחרי זה לא תקבלו ממני עוד הודעות.`,
     `רוצים להשלים היום? ${p.link}`,
-    'ואם לא עכשיו, תמיד אפשר להתחיל מחדש בהודעה אליי כאן.',
-    'מה מתאים לכם?',
+    'ואם לא עכשיו, תמיד אפשר להתחיל תהליך חדש, בהודעה אליי כאן. מה מתאים לכם?',
   ].join('\n'),
   x2_materials_done: (p) => [
-    `תודה${p.name ? `, ${p.name}` : ''}! כל הפרטים שצריך אצלי. נשאר רק התשלום, ואז מתחילים:`,
-    bullets([
-      `${p.package_name}: ${priceText(p.price)} לחודש`,
-      'שתי סקיצות עד 48 שעות (ימי עסקים בלבד) מרגע התשלום',
-      'החזר מלא עד 30 יום מהתשלום הראשון',
-    ]),
-    `לתשלום: ${p.pay_url}`,
-    ...(p.later?.length ? ['אפשר להשלים גם אחרי התשלום:', bullets(p.later)] : []),
-    'להמשיך לתשלום?',
+    hi(p.name),
+    `מעולה, יש את כל מה שצריך לאתר של ${biz(p.business)}. נשאר רק התשלום הראשון: ${priceText(p.price)} לחודש, בלי התחייבות.`,
+    'לשלוח קישור לתשלום?',
     VOICE_LINE,
   ].join('\n'),
   x2_paid: (p) => [
     hi(p.name),
-    `התשלום התקבל, תודה! שתי הסקיצות של ${biz(p.business)} יגיעו אליכם עד ${p.due}.`,
+    `התשלום התקבל, תודה. שתי הסקיצות של ${biz(p.business)} יגיעו לכאן עד ${p.due}.`,
     'רוצים להוסיף משהו בינתיים?',
     VOICE_LINE,
   ].join('\n'),
   x2_sketches_ready: (p) => [
     hi(p.name),
     `שתי הסקיצות של ${biz(p.business)} מוכנות: ${p.url}`,
-    'איזו מתאימה יותר?',
+    'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון. מה בוחרים?',
     VOICE_LINE,
   ].join('\n'),
   x2_change_ready: (p) => [
     hi(p.name),
-    `השינוי "${p.title}" מוכן, ככה הוא ייראה: ${p.url}`,
+    `השינוי "${p.title}" מוכן. כך הוא ייראה: ${p.url}`,
     'לפרסם באתר?',
     VOICE_LINE,
   ].join('\n'),
   x2_change_live: (p) => [
     hi(p.name),
     `השינוי "${p.title}" באוויר: ${p.url}`,
-    'הכל נראה טוב?',
+    'הכל נראה טוב? אנא אשרו.',
     VOICE_LINE,
   ].join('\n'),
 };

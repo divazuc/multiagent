@@ -47,7 +47,7 @@ export const X2_MESSAGES = {
     buttons: [B.start, B.question, B.optOut],
     template: (p) => ({
       name: p.variant === 2 ? 'x2_materials_reminder_2' : 'x2_materials_reminder',
-      params: [nm(p), bz(p), missingShort(p.missing), p.link],
+      params: [nm(p), bz(p), missingShort(p.missing)],
       buttons: qr(B.start, B.question, B.optOut),
     }),
   },
@@ -74,21 +74,24 @@ export const X2_MESSAGES = {
   },
   x2_purge_d1: {
     need: ['link'],
-    buttons: [B.today, B.later],
-    template: (p) => ({ name: 'x2_purge_d1', params: [nm(p), 'מחר', bz(p), p.link], buttons: qr(B.today, B.later) }),
+    // p.extended: the lead already used the one 3-day extension → the warning without its button.
+    buttons: [B.today, B.later, B.extend],
+    template: (p) => (p.extended
+      ? { name: 'x2_purge_d1_final', params: [nm(p), bz(p), p.link], buttons: qr(B.today, B.later) }
+      : { name: 'x2_purge_d1', params: [nm(p), bz(p), p.link], buttons: qr(B.today, B.later, B.extend) }),
   },
   x2_materials_done: {
     need: ['package_name', 'price', 'pay_url', 'pay_token'],
-    buttons: [B.question],
+    buttons: [B.sendPayLink, B.question],
     template: (p) => ({
-      name: 'x2_materials_done', params: [nm(p), bz(p), p.package_name, String(p.price)],
-      buttons: [urlBtn(p.pay_token), ...qr(B.question)],
+      name: 'x2_materials_done', params: [nm(p), bz(p), String(p.price)],
+      buttons: qr(B.sendPayLink, B.question),
     }),
   },
   x2_paid: {
     need: ['due'],
-    buttons: [B.noThanks, B.addMaterials],
-    template: (p) => ({ name: 'x2_paid', params: [nm(p), bz(p), p.due], buttons: qr(B.noThanks, B.addMaterials) }),
+    buttons: [B.addMaterials, B.noThanks],
+    template: (p) => ({ name: 'x2_paid', params: [nm(p), bz(p), p.due], buttons: qr(B.addMaterials, B.noThanks) }),
   },
   x2_sketches_ready: {
     need: ['url'],
