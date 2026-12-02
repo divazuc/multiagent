@@ -175,3 +175,22 @@ test('answerTurn: the answer to "מה צריך לתקן?" is recorded as the fix
   assert.equal(fixes[0].note, 'הלוגו קטן מדי');
   assert.deepEqual([s.agentCalls.length, s.sent.length], [0, 0]);
 });
+
+test('answerTurn: the agent\'s buttons (E2 numbered list) go out as a button message; too long → plain text', async () => {
+  const buttons = [{ id: 'x2r:yes', title: 'כן, לבצע' }, { id: 'x2r:fix', title: 'לתקן את הרשימה' }];
+  for (const [reply, viaButtons] of [['הנה מה שהבנתי מהבקשה שלכם:\n1. א', true], ['x'.repeat(1100), false]]) {
+    const sent = [];
+    const withButtons = [];
+    h._setDbForTest({ async recentRows() { return [inRow('שינוי', 1_000)]; }, async requestOfSent() { return null; }, async saveOut() {} });
+    h._setDepsForTest({
+      standdown: async () => false, shadow: { isShadow: async () => false }, sendTelegram: async () => true, tools: {}, playbook: { voice: {} },
+      send: async (m) => { sent.push(m); return {}; },
+      sendButtons: async (m) => { withButtons.push(m); return {}; },
+      agent: async () => ({ reply, buttons }),
+    });
+    await h.answerTurn({ businessId: BIZ, from: FROM, contact });
+    assert.equal(withButtons.length, viaButtons ? 1 : 0);
+    assert.equal(sent.length, viaButtons ? 0 : 1);
+    if (viaButtons) assert.deepEqual(withButtons[0].buttons, buttons);
+  }
+});

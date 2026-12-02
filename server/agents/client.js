@@ -34,6 +34,11 @@ import {
   confirmsOpening, confirmsApproval, confirmsCancel, findUngroundedCommitments, questionsInARow, MAX_CLARIFY,
 } from '../lib/client-mode/guards.js';
 import { expectedText, isOverdue, isWorkingHours, nowText } from '../lib/client-mode/deadline.js';
+import {
+  cleanChanges, unitsOf, quotaLeft, echoText, echoButtons, parseEcho, lastEcho, shortText, shortButtons,
+  isShortMessage, shortChoice, requestTitle, requestDetails, OPENED_TEXT, WAIT_TEXT, PACK_TEXT, PACK_BUTTONS, CHANGES_PER_REQUEST,
+} from '../lib/client-mode/x2-requests.js';
+import { isPlainYes, lastAssistantText } from '../lib/client-mode/guards.js';
 
 export const CLIENT_MODEL = 'claude-sonnet-5-5';
 export const MAX_STEPS = 6;
@@ -93,6 +98,17 @@ export const TOOL_DEFS = [
     }, ['reason', 'summary']) },
 ].map((t) => ({ ...t, strict: true }));
 
+// E2 (LIZI_X2_REQUESTS=on, express clients): the agent lists the changes and
+// code sends the numbered list and opens the request after the client's yes
+// (lib/client-mode/x2-requests.js). It gets this tool instead of open_request.
+export const ECHO_TOOL = {
+  name: 'echo_changes',
+  description: 'רשימת השינויים שהלקוח ביקש באתר, לפני ביצוע. כל פריט = דבר אחד שמשתנה (גם אם בכמה מקומות), במילים של הלקוח. הקוד שולח ללקוח את הרשימה הממוספרת והשאלה בנוסח הקבוע, ואחרי "כן" שלו הבקשה נפתחת לבד. הלקוח תיקן, הוסיף או קיצר: שוב, עם כל הרשימה המתוקנת.',
+  input_schema: obj({ changes: { type: 'array', items: { type: 'string' } } }, ['changes']),
+  strict: true,
+};
+export const countingTools = () => [...TOOL_DEFS.filter((t) => t.name !== 'open_request'), ECHO_TOOL];
+
 // ── prompt ───────────────────────────────────────────────────────────────────
 
 const exampleLines = (list = []) => list.map((e) => `  לקוח: ${e.client}\n  את: ${e.assistant}`).join('\n');
@@ -130,8 +146,16 @@ export function buildSystemPrompt(playbook) {
     [
       '## כלים',
       '- כל מה שאת אומרת על בקשה (שם, מצב, קישור) מגיע מהכלים או מההקשר, לא מהדמיון.',
-      '- בקשה חדשה: קודם הבהרה, אחר כך סיכום במשפט אחד "לפתוח בקשה: X באתר Y?". open_request רק אחרי "כן" על הסיכום הזה. ענו לך משהו אחר? אל תפתחי.',
-      '- ברור מה צריך ואיפה, וחסר רק חומר (תמונה, טקסט, קובץ)? לא מחכים לו: מסכמים ושואלים לפתוח, והחומר יצורף לבקשה כשיגיע.',
+      ...(playbook.request_count ? [
+        '- בקשת שינוי באתר, בכתב או בהקלטה: echo_changes עם רשימת השינויים. ברור מה ואיפה? מיד, בלי שאלת הבהרה ובלי "זה נכון?". הקוד שולח ללקוח את הרשימה הממוספרת ואת השאלה (update-ask / update-multi), ואת לא כותבת אותן בעצמך.',
+        '- שינוי אחד = דבר אחד שמשתנה, גם אם במקום אחד או בכמה ("הטלפון החדש בראש ובתחתית" = שינוי אחד). אל תאחדי שני דברים שונים לשורה אחת ואל תפצלי דבר אחד לשניים.',
+        '- הלקוח מתקן, מוסיף או מקצר את הרשימה: echo_changes מיד, עם כל הרשימה המתוקנת, בלי "נכון?" באמצע. לא ברור מה לתקן: שאלה אחת.',
+        '- אין לך כלי לפתיחת בקשה: היא נפתחת מהקוד אחרי שהלקוח מאשר את הרשימה. אל תכתבי "נשלח לביצוע" בעצמך.',
+        '- ברור מה צריך, וחסר רק חומר (תמונה, טקסט, קובץ)? לא מחכים לו: echo_changes, והחומר יצורף לבקשה כשיגיע.',
+      ] : [
+        '- בקשה חדשה: קודם הבהרה, אחר כך סיכום במשפט אחד "לפתוח בקשה: X באתר Y?". open_request רק אחרי "כן" על הסיכום הזה. ענו לך משהו אחר? אל תפתחי.',
+        '- ברור מה צריך ואיפה, וחסר רק חומר (תמונה, טקסט, קובץ)? לא מחכים לו: מסכמים ושואלים לפתוח, והחומר יצורף לבקשה כשיגיע.',
+      ]),
       '- נשאלת על מחיר, עלות, שעות, היקף, ביטול, פרויקט חדש, תלונה: קודם שאלה אחת או שתיים לפירוט (מחיר: איזה עמוד ומה יהיה בו. פרויקט חדש: משפט על העסק). כשיש פירוט, או שהכול כבר ידוע: ask_diva, ואז משפט ההעברה. אפשר באותה תשובה גם להמשיך את הבקשה עצמה.',
       '- תקלה דחופה (האתר לא עולה, האתר נפל, טופס שלא עובד ולקוחות לא מגיעים): ask_diva עם reason urgent מיד, בלי שאלות.',
       playbook.express
@@ -215,6 +239,49 @@ function historyMessages(history = []) {
   return out;
 }
 
+// ── E2: counted requests (x2-requests.js) ───────────────────────────────────
+
+// Open the confirmed list as ONE portal request with its changes and units,
+// or, when the quota does not cover it, offer the three choices of D1.
+async function openCounted(changes, { quota, call, hold, who, state }) {
+  const units = unitsOf(changes.length);
+  const perMonth = Number(quota?.requests_month) || 10;
+  const left = quotaLeft(quota);
+  if (left !== null && units > left) return { reply: shortText(units, left, perMonth), buttons: shortButtons(left) };
+  const res = await call('open_request', {
+    title: requestTitle(changes), details: requestDetails(changes), changes, units,
+  });
+  if (res?.ok) { state.opened = res.request_id; return { reply: OPENED_TEXT }; }
+  if (res?.error === 'quota_short' && Number.isFinite(Number(res.units_left))) {
+    const l = Math.max(0, Number(res.units_left));
+    return { reply: shortText(units, l, perMonth), buttons: shortButtons(l) };
+  }
+  return { reply: await hold('other', `${who}: אישר/ה רשימה של ${changes.length} שינויים (${units} בקשות), והפתיחה בפורטל נכשלה (${res?.error ?? 'לא ידוע'}).\n${requestDetails(changes)}`) };
+}
+
+async function countedTurn({ message, history, quota, call, askDiva, who, hold, state }) {
+  const last = lastAssistantText(history);
+  const echoed = parseEcho(last);
+  if (echoed && isPlainYes(message)) return openCounted(echoed, { quota, call, hold, who, state });
+  if (!isShortMessage(last)) return null;
+  const choice = shortChoice(message);
+  const list = lastEcho(history);
+  if (choice === 'wait') return { reply: WAIT_TEXT };
+  if (choice === 'pack') {
+    await askDiva({
+      reason: 'price',
+      summary: `${who}: מבקש/ת להוסיף חבילה של 5 עדכונים (49 ₪ + מע"מ), כי המכסה של החודש לא מספיקה${list ? ` לרשימה של ${list.length} שינויים:\n${requestDetails(list)}` : '.'}`,
+    });
+    return { reply: PACK_TEXT, buttons: PACK_BUTTONS };
+  }
+  if (choice === 'part' && list) {
+    const left = quotaLeft(quota);
+    if (!left) return null; // nothing left, or unknown: the agent answers
+    return openCounted(list.slice(0, left * CHANGES_PER_REQUEST), { quota, call, hold, who, state });
+  }
+  return null;
+}
+
 // ── the run ──────────────────────────────────────────────────────────────────
 
 export async function runClientAgent({ message, quoted_request_id = null, media = null, pending_files = 0, history = [], client, playbook, tools, first_meeting = false, now = Date.now() }) {
@@ -222,7 +289,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
   // What the outbound guard accepts as given: tool results, the expected-by
   // rule. Never the client's own text: a date he wrote is not a promise Lizi may repeat.
   const grounding = [{ expected_new: expectedText(now) }, ...(playbook?.grounding ? [playbook.grounding] : [])];
-  const state = { opened: null, attached: null, asked: false, decided: false, cancelled: null, wantsDiva: false };
+  const state = { opened: null, attached: null, asked: false, decided: false, cancelled: null, wantsDiva: false, echo: null };
 
   const call = async (name, args) => {
     const res = await tools[name](args);
@@ -234,9 +301,11 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
   // model may use, and gives the follow-up rule its list without an extra step.
   let requests = [];
   let sites = client?.sites ?? [];
+  let quota = null;
   try {
     const s = await call('get_status', {});
     if (s?.ok && Array.isArray(s.requests)) requests = s.requests.map((r) => withExpected(r, now));
+    if (s?.ok && s.quota) quota = s.quota;
     grounding.push(requests);
     if (!sites.length && Array.isArray(s?.sites)) sites = s.sites;
   } catch { /* the agent can still answer; ids just will not validate */ }
@@ -314,12 +383,31 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
       return { ...res, handed_to_diva: true, hint: 'לא בוטלה. משפט ההעברה ללקוח, בלי "בוטלה".' };
     },
     ask_diva: askDiva,
+    async echo_changes(args = {}) {
+      if (!playbook?.request_count) return { ok: false, error: `unknown tool echo_changes` };
+      const changes = cleanChanges(args.changes);
+      if (!changes.length) return { ok: false, error: 'empty_list' };
+      state.echo = changes;
+      return { ok: true, count: changes.length, units: unitsOf(changes.length), sent_to_client: true };
+    },
   };
 
   const hold = async (reason, summary) => {
     await askDiva({ reason, summary });
     return isWorkingHours(now) ? playbook.voice.hold_phrase : playbook.voice.after_hours_phrase;
   };
+
+  // E2: the yes on Lizi's numbered list, and the answer to the quota choices,
+  // are handled in code — no model turn, the request is exactly what he saw.
+  if (playbook?.request_count) {
+    const counted = await countedTurn({ message, history, quota, call, askDiva, who: client?.name ?? 'לקוח', hold, state, now });
+    if (counted) {
+      return {
+        reply: counted.reply, buttons: counted.buttons ?? null, cost_usd: 0, escalated: state.asked, silence: false,
+        grounding: JSON.stringify(grounding), request_id: state.opened ?? null,
+      };
+    }
+  }
 
   const questions = questionsInARow(history);
   const userText = [
@@ -340,7 +428,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
     max_tokens: 4000,
     output_config: { effort: 'low' },
     system: [{ type: 'text', text: buildSystemPrompt(playbook), cache_control: { type: 'ephemeral' } }],
-    tools: TOOL_DEFS,
+    tools: playbook?.request_count ? countingTools() : TOOL_DEFS,
     messages,
     ...extra,
   });
@@ -366,10 +454,13 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
         results.push({ type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(out), ...(out?.ok === false ? { is_error: true } : {}) });
       }
       messages.push({ role: 'user', content: results });
+      if (state.echo) break; // the list is the answer; no further model step
     }
+    if (state.echo) reply = echoText(state.echo, { perMonth: Number(quota?.requests_month) || undefined });
 
     // Outbound guard: no price / hours / date the portal did not give. One rewrite.
-    if (reply && findUngroundedCommitments(reply, JSON.stringify(grounding)).length) {
+    // The echoed list repeats the client's own words, it promises nothing.
+    if (reply && !state.echo && findUngroundedCommitments(reply, JSON.stringify(grounding)).length) {
       const hits = findUngroundedCommitments(reply, JSON.stringify(grounding));
       messages.push({ role: 'user', content: `(בדיקה אוטומטית, לא מהלקוח) בתשובה יש ${hits.join(', ')} שלא הגיע מהפורטל. כתבי אותה מחדש בלי מחיר, שעות, תאריך או מועד. את מה שצריך אישור, דיוה מאשרת.` });
       const res = await createMessage(params({ tool_choice: { type: 'none' } }));
@@ -394,6 +485,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
 
   return {
     reply: stripWrappingQuotes(reply),
+    buttons: state.echo && parseEcho(reply) ? echoButtons(state.echo.length) : null,
     cost_usd: sumUsage(usage).cost_usd,
     escalated: state.asked,
     silence: state.wantsDiva, // the client asked for Diva: the chat stays quiet until she answers

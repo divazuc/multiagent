@@ -9,15 +9,21 @@
 // guard); a price list item is the add-ons step's job, not the book's.
 import { X2_SCRIPTS } from './x2-scripts.js';
 import { X2_UNSURE, X2_HANDOFF_DIVA, VOICE_LINE } from './x2-texts.js';
+import { requestsOn } from './x2-requests.js';
 
 // Scripts the agent writes itself. The ones code sends (menus, the daily
 // board, Booster's status messages) are in the book too, so Lizi knows what
 // the client already got, but marked as sent by the system.
 const SENT_BY_SYSTEM = new Set(['menu', 'status', 'missing', 'pay-ready', 'pay-remind', 'clock', 'sketches', 'update-ready', 'update-live', 'failed']);
 
-export function scriptsSection(scripts = X2_SCRIPTS) {
+// With the counted requests on (x2-requests.js) code sends the numbered list
+// and the quota answer too.
+const SENT_WHEN_COUNTING = new Set(['update-ask', 'update-multi', 'quota']);
+
+export function scriptsSection(scripts = X2_SCRIPTS, { counting = false } = {}) {
+  const bySystem = (id) => SENT_BY_SYSTEM.has(id) || (counting && SENT_WHEN_COUNTING.has(id));
   return scripts.map((s) => [
-    `### ${s.id}${SENT_BY_SYSTEM.has(s.id) ? ' (נשלח מהמערכת, לידיעה)' : ''}`,
+    `### ${s.id}${bySystem(s.id) ? ' (נשלח מהמערכת, לידיעה)' : ''}`,
     `מתי: ${s.when}`,
     `הנוסח:\n${s.text}`,
     s.buttons.length ? `האפשרויות: ${s.buttons.join(' · ')}` : '',
@@ -30,11 +36,14 @@ export function scriptSums(scripts = X2_SCRIPTS) {
   return [...sums];
 }
 
-export function expressPlaybook(playbook) {
+// `counting` (LIZI_X2_REQUESTS=on): the numbered list and the request count
+// are code's (agents/client.js, echo_changes).
+export function expressPlaybook(playbook, { counting = requestsOn() } = {}) {
   const v = playbook.voice;
   return {
     ...playbook,
     express: true,
+    request_count: counting,
     voice_line: VOICE_LINE,
     voice: {
       ...v,
@@ -69,7 +78,7 @@ export function expressPlaybook(playbook) {
     ],
     // The 06.11 examples are singular and with emoji: the scripts replace them.
     examples: {},
-    scripts: scriptsSection(),
+    scripts: scriptsSection(X2_SCRIPTS, { counting }),
     // What the outbound guard accepts as said by Diva: the scripts' own sums
     // only ("99 ₪", "49 ₪", "100 ₪"), never their whole text.
     grounding: scriptSums().join(' · '),

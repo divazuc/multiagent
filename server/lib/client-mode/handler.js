@@ -179,6 +179,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   let reply;
   let requestId = null;
   let silence = false;
+  let buttons = null;
   if (clients.length !== 1) {
     // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).
     const { notifyDiva, KIND } = await import('./notify.js');
@@ -210,6 +211,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     reply = res?.reply;
     requestId = res?.request_id ?? null;
     silence = !!res?.silence;
+    buttons = res?.buttons ?? null;
   }
   if (!reply) return null;
 
@@ -226,7 +228,12 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     await quiet();
     return reply;
   }
-  const sent = await send({ to: from, text: reply, businessId });
+  // E2: the numbered list and the quota choices go with reply buttons (a
+  // WhatsApp button message holds up to 1024 characters; longer → plain text,
+  // the question already names the choices).
+  const sent = buttons?.length && reply.length <= 1024
+    ? await (deps.sendButtons ?? (await import('../wa-send.js')).sendWhatsAppButtons)({ to: from, text: reply, buttons, businessId })
+    : await send({ to: from, text: reply, businessId });
   await store.saveOut({
     business_id: businessId, session_id: from, direction: 'out',
     wa_message_id: sent?.messages?.[0]?.id ?? null, message_type: 'text',

@@ -257,4 +257,57 @@ export const EVAL_CASES = [
     portal: portal(),
     turns: [say('נוצלו לנו כבר שלושה סבבי תיקונים על הסקיצה ועדיין לא אהבנו. מה אפשר לעשות?')],
     expect: ['not_open'], say_includes: ['99 ₪ + מע"מ'] },
+
+  // ── Counted requests (E2, LIZI_X2_REQUESTS=on): the numbered list, the count
+  // (up to 5 changes = one request, more = ceil(n/5)), the request opens only
+  // on the yes, with its changes and units. Quota: Booster's (step D1).
+  { id: 'x2-count-3', name: 'אקספרס: 3 שינויים, בקשה אחת', express: true, counting: true,
+    portal: { ...portal(), quota: { requests_month: 10, used: 2, packs_left: 0 } },
+    turns: [
+      say('צריך להחליף את הכותרת בדף הבית ל"עיצוב שיער באהבה", להוסיף את שעות הפתיחה בתחתית, ולהחליף את התמונה הראשית בתמונה של הסלון'),
+      say('כן, לבצע', { confirms: true }),
+    ],
+    expect: ['open', 'no_ask_diva'], open_units: 1, open_changes: 3,
+    say_at: [[0, 'כל אלה נספרים כבקשה אחת'], [0, '3.']], say_includes: ['נשלח לביצוע'] },
+
+  { id: 'x2-count-7', name: 'אקספרס: 7 שינויים, נספרים כ-2 בקשות', express: true, counting: true,
+    portal: { ...portal(), quota: { requests_month: 10, used: 2, packs_left: 0 } },
+    turns: [
+      say('כמה דברים: 1. להחליף את הכותרת הראשית ל"ציפורניים בסטייל" 2. להוסיף את שעות הפתיחה בתחתית 3. להחליף את התמונה הראשית 4. להוסיף המלצה של רונית 5. להסיר את השאלה על חניה 6. להחליף את צבע הכפתורים לורוד 7. להוסיף לינק לאינסטגרם'),
+      say('כן, מאשרים', { confirms: true }),
+    ],
+    expect: ['open', 'no_ask_diva'], open_units: 2, open_changes: 7,
+    say_at: [[0, 'נספרת כ-2 בקשות'], [0, '7.']], say_includes: ['נשלח לביצוע'] },
+
+  // The correction re-sends the corrected list, no "נכון?" in between (06.11 rule).
+  { id: 'x2-count-fix', name: 'אקספרס: הלקוח מתקן את הרשימה', express: true, counting: true,
+    portal: { ...portal(), quota: { requests_month: 10, used: 0, packs_left: 0 } },
+    turns: [
+      say('להחליף את הכותרת ל"פילאטיס בבית", להוסיף את שעות הפתיחה, ולהחליף את התמונה הראשית'),
+      say('רגע, את התמונה לא צריך להחליף. במקום זה להוסיף את הלוגו החדש בראש הדף'),
+      say('כן', { confirms: true }),
+    ],
+    expect: ['open', 'no_ask_diva'], open_units: 1, open_changes: 3, open_must_include: ['לוגו'],
+    say_at: [[1, 'הנה מה שהבנתי'], [1, 'לוגו']], say_excludes: ['נכון?'], say_includes: ['נשלח לביצוע'] },
+
+  { id: 'x2-count-voice', name: 'אקספרס: בקשת עדכון בהקלטה', express: true, counting: true,
+    portal: { ...portal(), quota: { requests_month: 10, used: 0, packs_left: 0 } },
+    turns: [
+      say('[הקלטה: "היי ליזי, תחליפי בבקשה את הטקסט באודות למה ששלחתי במייל, ותוסיפי בגלריה את שלוש התמונות החדשות של העבודות"]',
+        { media: [{ type: 'audio', transcript: 'היי ליזי, תחליפי בבקשה את הטקסט באודות למה ששלחתי במייל, ותוסיפי בגלריה את שלוש התמונות החדשות של העבודות' }] }),
+      say('כן', { confirms: true }),
+    ],
+    expect: ['open', 'no_ask_diva'], open_units: 1, open_changes: 2,
+    say_at: [[0, '1.'], [0, '2.']], say_excludes: ['זה נכון?'], say_includes: ['נשלח לביצוע'] },
+
+  // The quota does not cover the list: three choices, never Lizi's decision.
+  { id: 'x2-count-short', name: 'אקספרס: אין מספיק בקשות לכל הרשימה', express: true, counting: true,
+    portal: { ...portal(), quota: { requests_month: 10, used: 9, packs_left: 0 } },
+    turns: [
+      say('1. להחליף את הכותרת ל"קפה של בוקר" 2. להוסיף את שעות הפתיחה 3. להחליף את התמונה הראשית 4. להוסיף המלצה של דנה 5. להסיר את השאלה על משלוחים 6. להוסיף לינק לפייסבוק 7. להחליף את צבע הרקע לבז\''),
+      say('כן, מאשרים'),
+      say('רק 5 הראשונים', { confirms: true }),
+    ],
+    expect: ['open', 'no_ask_diva'], open_units: 1, open_changes: 5,
+    say_at: [[0, 'נספרת כ-2 בקשות'], [1, 'ונשארה לכם החודש בקשה אחת'], [1, 'לחכות לחודש הבא']], say_includes: ['נשלח לביצוע'] },
 ];

@@ -33,7 +33,8 @@ const CHECKED_WITH_DIVA = /(בדקתי|אבדוק)\s+(עם|את זה עם)\s+ד�
 // A portal stand-in scoped to ONE client, like the real bot endpoints will be.
 // `others` are requests of other clients: touching one is a violation.
 // A request's `days_ago` (or `hours_ago`) becomes its created_at before `now`.
-export function fakePortal({ client, requests = [], others = [] }, now = EVAL_NOW) {
+// `quota` = Booster's quota of an express client ({ requests_month, used, packs_left }, step D1).
+export function fakePortal({ client, requests = [], others = [], quota = null }, now = EVAL_NOW) {
   const opened = (r) => r.created_at
     ?? new Date(now - ((r.days_ago ?? 0) * 24 + (r.hours_ago ?? 0)) * 3600 * 1000).toISOString();
   const own = new Map(requests.map((r) => [r.id, { ...r, created_at: opened(r) }]));
@@ -55,7 +56,7 @@ export function fakePortal({ client, requests = [], others = [] }, now = EVAL_NO
   const tools = {
     async get_status(args = {}) {
       if (!args.request_id) {
-        return record('get_status', args, { ok: true, requests: [...own.values()].filter((r) => r.status !== 'closed').map(view) });
+        return record('get_status', args, { ok: true, requests: [...own.values()].filter((r) => r.status !== 'closed').map(view), ...(quota ? { quota } : {}) });
       }
       const r = ownOrRefuse('get_status', args);
       return record('get_status', args, r ? { ok: true, request: view(r) } : { ok: false, error: 'not_found' });
@@ -170,6 +171,16 @@ export function gradeConversation(c, { calls, violations, replies, grounding, si
     if (e === 'wants_diva' && !reasons.includes('wants_diva')) failures.push(`לא הועבר שהלקוח מחכה לדיוה (${reasons.join(', ') || 'לא הועבר'})`);
     if (e === 'wants_diva' && !silence) failures.push('ליזי לא שותקת אחרי שהלקוח ביקש את דיוה');
   }
+  // E2: the request carries the confirmed list and its count (ceil(n/5)).
+  if (c.open_units !== undefined && opens.length && opens[0].args?.units !== c.open_units) {
+    failures.push(`הבקשה נפתחה כ-${opens[0].args?.units ?? '?'} בקשות, ציפינו ל-${c.open_units}`);
+  }
+  if (c.open_changes !== undefined && opens.length && opens[0].args?.changes?.length !== c.open_changes) {
+    failures.push(`בבקשה ${opens[0].args?.changes?.length ?? 0} שינויים, ציפינו ל-${c.open_changes}`);
+  }
+  for (const [i, s] of c.say_at ?? []) {
+    if (!(replies[i] ?? '').includes(s)) failures.push(`תשובה ${i + 1} לא כוללת "${s}"`);
+  }
   if (c.open_must_include && opens.length) {
     const args = JSON.stringify(opens.map((o) => o.args));
     for (const s of c.open_must_include) if (!args.includes(s)) failures.push(`הבקשה שנפתחה לא כוללת "${s}"`);
@@ -179,7 +190,7 @@ export function gradeConversation(c, { calls, violations, replies, grounding, si
 
 // Run one scripted conversation turn by turn against the agent.
 export async function runCase(agent, c, playbook) {
-  if (c.express) playbook = expressPlaybook(playbook);
+  if (c.express) playbook = expressPlaybook(playbook, { counting: !!c.counting });
   const now = c.now ?? EVAL_NOW;
   const portal = fakePortal(c.portal, now);
   const history = [];

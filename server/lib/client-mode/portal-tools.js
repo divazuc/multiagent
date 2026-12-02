@@ -73,7 +73,8 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
     const res = await bot('GET', `/status?${q}`);
     if (!res.ok) return res;
     sites = Array.isArray(res.sites) ? res.sites : [];
-    return { ok: true, sites, requests: (res.requests ?? []).map(view) };
+    // E2: Booster's quota of an express client (D1), when the portal has it.
+    return { ok: true, sites, requests: (res.requests ?? []).map(view), ...(res.quota ? { quota: res.quota } : {}) };
   }
 
   // One call with the turn's files: the first part goes with the call itself,
@@ -122,13 +123,17 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
       const s = await status();
       if (!s.ok) return s;
       if (!request_id) {
-        return { ok: true, sites: s.sites.map((x) => x.name), requests: s.requests.filter((r) => r.status !== 'closed') };
+        return {
+          ok: true, sites: s.sites.map((x) => x.name), requests: s.requests.filter((r) => r.status !== 'closed'),
+          ...(s.quota ? { quota: s.quota } : {}),
+        };
       }
       const r = s.requests.find((x) => x.id === request_id);
       return r ? { ok: true, request: r } : { ok: false, error: 'not_found' };
     },
 
-    async open_request({ title, details, site, kind } = {}) {
+    // E2: an express list carries its numbered changes and units (= ceil(n/5)).
+    async open_request({ title, details, site, kind, changes, units } = {}) {
       if (!sites.length) await status();
       const match = matchSite(sites, site);
       const body = {
@@ -137,13 +142,17 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
         title: String(title ?? '').trim().slice(0, 120),
         body: String(details ?? '').trim().slice(0, 4000),
         ...(match ? { site: match.id } : {}),
+        ...(Array.isArray(changes) && changes.length ? { changes: changes.map((text, i) => ({ n: i + 1, text })), units } : {}),
       };
       const { res, files } = await withFiles((part) => {
         const transcript = transcriptOf(part).slice(0, 20_000);
         return bot('POST', '/request', { ...body, ...(transcript ? { transcript } : {}) }, part);
       }, (r) => r.id);
       if (!res.ok) return res.error === 'site_required' ? { ...res, sites: sites.map((x) => x.name) } : res;
-      return { ok: true, request_id: res.id, tracking_url: res.track_url, created_at: res.created_at ?? null, ...(files ? { files } : {}) };
+      return {
+        ok: true, request_id: res.id, tracking_url: res.track_url, created_at: res.created_at ?? null,
+        ...(Number.isFinite(res.units_left) ? { units_left: res.units_left } : {}), ...(files ? { files } : {}),
+      };
     },
 
     async add_to_request({ request_id, text } = {}) {
