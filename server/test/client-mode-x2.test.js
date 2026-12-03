@@ -25,7 +25,7 @@ const txt = (body, id = crypto.randomUUID()) => ({ id, type: 'text', text: { bod
 const tap = (id, title) => ({ id: crypto.randomUUID(), type: 'interactive', interactive: { type: 'button_reply', button_reply: { id, title } } });
 
 // One world: the switches, the portal, Booster, the bot's store and WhatsApp.
-function world({ x2On = true, clientMode = true, contact = null, lead = null, leadsBot = false,
+function world({ x2On = true, clientMode = true, contact = null, lead = null, leadLookupErr = null,
   portal = 'ok', sessionErr = null } = {}) {
   process.env.LIZI_X2 = x2On ? 'on' : '';
   process.env.LIZI_X2_BUSINESS_ID = BIZ;
@@ -44,7 +44,7 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
     async saveClientMessage() {},
   });
   gate._setPortalLookupForTest(async () => contact);
-  gate._setBoosterLookupForTest(async () => lead);
+  gate._setBoosterLookupForTest(async () => { if (leadLookupErr) throw leadLookupErr; return lead; });
   gate._setStanddownForTest(async () => false);
   gate._setHandlerForTest(async (a) => { clientTurns.push(a); });
   gate._setX2HandlerForTest(null);
@@ -52,7 +52,6 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
   x2._setDbForTest({
     async getSession(b, p) { if (sessionErr) throw sessionErr; return sessions.get(`${b}|${p}`) ?? null; },
     async saveSession(row) { sessions.set(`${row.business_id}|${row.phone}`, { ...row }); },
-    async knownToLeadsBot() { return leadsBot; },
   });
   x2._setDepsForTest({
     now: () => now,
@@ -88,6 +87,12 @@ test('parseX2: package and campaign from the ready message', () => {
   assert.deepEqual(x2.parseX2('קוד x2-s-fb1'), { pkg: 'x2_site', campaign: 'fb1' });
   assert.equal(x2.parseX2('שלום'), null);
   assert.equal(x2.parseX2('AX2-L'), null);
+  // no code: the package from the words of the site's message (03.12.2026)
+  assert.deepEqual(x2.parseX2('היי, אני רוצה להתחיל אתר · דף נחיתה'), { pkg: 'x2_landing', campaign: null });
+  assert.deepEqual(x2.parseX2('היי, אני רוצה להתחיל אתר · אתר תדמית'), { pkg: 'x2_site', campaign: null });
+  assert.equal(x2.parseX2('היי, אני רוצה להתחיל אתר בחבילות אקספרס'), null);
+  // a code still wins over the words
+  assert.deepEqual(x2.parseX2('אתר תדמית (קוד X2-L-fb1)'), { pkg: 'x2_landing', campaign: 'fb1' });
   assert.equal(x2.parseX2('X2-Q'), null);
 });
 
@@ -167,7 +172,7 @@ test('conversation: a new number → welcome with the link, then a code in the t
 });
 
 test('conversation: X2 code in the text → package and campaign go to the portal', async () => {
-  const w = world({ lead: { status: 'awaiting_payment' }, leadsBot: true }); // X2 wins over an old lead
+  const w = world({ lead: { status: 'awaiting_payment' } }); // X2 wins over an old lead
   assert.equal(await w.say(txt('היי, אני רוצה להתחיל אתר · אתר תדמית (קוד X2-S-fb1)')), true);
   assert.deepEqual(w.codeCalls[0], { phone: PHONE, name: 'דיוה', pkg: 'x2_site', campaign: 'fb1' });
   assert.equal(w.session().pkg, 'x2_site');
@@ -189,13 +194,44 @@ test('conversation: a client while client mode is off → leads, as before', asy
   assert.equal(w.sent.length, 0);
 });
 
-test('conversation: a lead of the leads bot without X2 stays there', async () => {
-  assert.equal(await world({ leadsBot: true }).say(txt('שלום')), false);
-  assert.equal(await world({ lead: { status: 'awaiting_meeting' } }).say(txt('שלום')), false);
+test('conversation: an old lead (Booster status not express) is now claimed, with or without a code', async () => {
+  const w = world({ lead: { status: 'awaiting_meeting' } });
+  assert.equal(await w.say(txt('היי')), true);
+  assert.equal(w.sent[0].kind, 'buttons');
+  assert.match(w.sent[0].text, /כיף שכתבתם/);
+  assert.equal(w.sent.filter((s) => s.kind === 'code').length, 1);
+  assert.deepEqual(w.codeCalls[0], { phone: PHONE, name: 'דיוה', pkg: null, campaign: null });
+  const w2 = world({ lead: { status: 'awaiting_payment' } });
+  assert.equal(await w2.say(txt('היי, אני רוצה להתחיל אתר · דף נחיתה')), true);
+  assert.equal(w2.codeCalls[0].pkg, 'x2_landing');
+  assert.equal(w2.clientTurns.length, 0);
+});
+
+test('conversation: the order button without a code — package from the words, none for "בחבילות אקספרס"', async () => {
+  const w = world();
+  await w.say(txt('היי, אני רוצה להתחיל אתר · אתר תדמית'));
+  assert.equal(w.codeCalls[0].pkg, 'x2_site');
+  assert.equal(w.session().pkg, 'x2_site');
+  const w2 = world();
+  await w2.say(txt('היי, אני רוצה להתחיל אתר בחבילות אקספרס'));
+  assert.equal(w2.codeCalls[0].pkg, null);
+});
+
+test('claimsX2: a number known to the leads bot is claimed (no leads-bot lookup any more)', async () => {
+  const w = world();
+  assert.equal(typeof (await x2.claimsX2({ businessId: BIZ, from: FROM, message: txt('שלום') }, { lookupLead: async () => null })), 'object');
+  assert.equal(await w.say(txt('שלום')), true);
+});
+
+test('conversation: a Booster lookup failure no longer sends the message to the leads bot', async () => {
+  const w = world({ leadLookupErr: new Error('booster down') });
+  assert.equal(await w.say(txt('שלום')), true);
+  assert.equal(w.sent[0].kind, 'buttons');
+  assert.equal(w.sent.filter((s) => s.kind === 'code').length, 1);
 });
 
 test('conversation: a pre-payment x2 lead in Booster → X2 flow', async () => {
-  const w = world({ lead: { status: 'x2_filling' }, leadsBot: true });
+  const w = world({ lead: { status: 'x2_filling' } });
   assert.equal(await w.say(txt('שלום')), true);
   assert.equal(w.sent[0].kind, 'buttons');
 });
@@ -261,8 +297,8 @@ test('conversation: the portal is down → the welcome, the "not sure" sentence,
   assert.match(w.notes[0].text, /קוד כניסה/);
 });
 
-test('store error: without X2 → leads; with X2 → still the X2 flow', async () => {
-  assert.equal(await world({ sessionErr: new Error('no table') }).say(txt('שלום')), false);
+test('store error: claimed anyway, with or without a code', async () => {
+  assert.equal(await world({ sessionErr: new Error('no table') }).say(txt('שלום')), true);
   const w = world({ sessionErr: new Error('no table') });
   assert.equal(await w.say(txt('X2-L')), true);
   assert.equal(w.sent[0].kind, 'buttons');

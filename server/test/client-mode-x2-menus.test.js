@@ -62,7 +62,6 @@ function world({ menusOn = true, contact = null, lead = null, state = null, stat
   x2._setDbForTest({
     async getSession(b, p) { return sessions.get(`${b}|${p}`) ?? null; },
     async saveSession(r) { sessions.set(`${r.business_id}|${r.phone}`, { ...r }); },
-    async knownToLeadsBot() { return false; },
   });
   let issued = 0;
   x2._setDepsForTest({

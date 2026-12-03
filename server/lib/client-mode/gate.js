@@ -12,8 +12,8 @@
 //   contact WITH an active express lead (meeting..materials) → leads (spec assumption 3)
 //   portal (or booster) error                           → leads + a log line (assumption 2)
 //   contact → client mode: stored in client_messages, never in the leads tables
-//   not a contact, LIZI_X2=on for this business (LIZI_X2_BUSINESS_ID), an express
-//   lead or a new number → x2-entry.js
+//   not a contact, LIZI_X2=on for this business (LIZI_X2_BUSINESS_ID) → x2-entry.js
+//   (every such sender, old leads included — the old funnel is cancelled, 03.12.2026)
 //
 // FAILS SOFT toward the leads pipeline, the opposite of the contact gate: a
 // lead that gets no answer is a lead lost, a client who once gets a leads

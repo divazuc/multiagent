@@ -7,10 +7,14 @@
 // contact — existing clients keep client mode. Off unless LIZI_X2=on, and only
 // for the business in LIZI_X2_BUSINESS_ID (the 055 number; other tenants never).
 //
+// Since 03.12.2026 the old sales funnel is cancelled: on this business EVERY
+// sender who is not a portal contact gets the express flow — old leads of the
+// leads bot too, with or without a code. A failed lookup never sends the
+// message to the leads pipeline.
+//
 //   the text carries X2-L / X2-S (also with a campaign suffix, X2-L-fb1)  → X2
-//   a Booster lead in a pre-payment x2_* status, or an open X2 session    → X2
-//   a number nobody knows (no Booster lead, never talked to the leads bot) → X2
-//   anyone else (a lead of the leads bot)                                → leads, as today
+//   the text names the package ("דף נחיתה" / "אתר תדמית")                  → X2, with that package
+//   anyone else (any Booster status, any history with the leads bot)      → X2
 //
 // In the X2 flow:
 //   first message                    → x2_welcome (free text + 2 buttons), then a code
@@ -47,10 +51,15 @@ export const X2_PREPAID_STATUSES = new Set(['x2_contacted', 'x2_filling', 'x2_ma
 
 // X2-L (landing page) / X2-S (site), optionally with a campaign: X2-L-fb1.
 const X2_RE = /(?:^|[^A-Za-z0-9])X2-([LS])(?:-([A-Za-z0-9_]{1,20}))?(?![A-Za-z0-9])/i;
+// Without a code the package comes from the words of the site's message
+// ("היי, אני רוצה להתחיל אתר · דף נחיתה" / "· אתר תדמית"); no package named → null.
 export function parseX2(text) {
-  const m = String(text ?? '').match(X2_RE);
-  if (!m) return null;
-  return { pkg: m[1].toUpperCase() === 'L' ? 'x2_landing' : 'x2_site', campaign: m[2] ?? null };
+  const t = String(text ?? '');
+  const m = t.match(X2_RE);
+  if (m) return { pkg: m[1].toUpperCase() === 'L' ? 'x2_landing' : 'x2_site', campaign: m[2] ?? null };
+  if (/דף נחיתה/.test(t)) return { pkg: 'x2_landing', campaign: null };
+  if (/אתר תדמית/.test(t)) return { pkg: 'x2_site', campaign: null };
+  return null;
 }
 
 export const asksForCode = (text) => /קוד/.test(String(text ?? ''));
@@ -89,13 +98,6 @@ export function _realDbWith(supabase) {
     async saveSession(row) {
       const { error } = await supabase.from('x2_sessions').upsert(row, { onConflict: 'business_id,phone' });
       if (error) throw error;
-    },
-    // Has this number ever talked to the leads bot of this business?
-    async knownToLeadsBot(businessId, phone) {
-      const { data, error } = await supabase.from('contacts')
-        .select('id').eq('business_id', businessId).eq('phone', phone).limit(1).maybeSingle();
-      if (error) throw error;
-      return Boolean(data);
     },
   };
 }
@@ -143,9 +145,10 @@ export async function requestCode({ phone, name, pkg, campaign }, { fetchFn = fe
   return { code: String(data.code) };
 }
 
-// Does this message belong to the X2 flow? Fails soft to the leads pipeline
-// (false) when it cannot tell — unless the text carries an X2 code, which only
-// the express buttons on the site put there.
+// Does this message belong to the X2 flow? Always, for a valid Israeli phone
+// (the old leads funnel is cancelled, 03.12.2026). The Booster lookup only
+// attaches the lead when it is still before payment; a failed lookup or session
+// read is logged and the message is claimed anyway.
 export async function claimsX2({ businessId, from, message }, { lookupLead } = {}) {
   const phone = normalizeIlPhone(from);
   if (!phone) return null;
@@ -154,16 +157,13 @@ export async function claimsX2({ businessId, from, message }, { lookupLead } = {
   let session = null;
   try { session = await store.getSession(businessId, phone); } catch (e) {
     console.error('[x2] session read failed:', e.message);
-    if (!x2) return null;
   }
-  if (x2 || session) return { phone, x2, session };
+  if (session) return { phone, x2, session };
   try {
     const lead = await (lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
-    if (lead) return X2_PREPAID_STATUSES.has(lead.status) ? { phone, x2, session, lead } : null;
-    if (await store.knownToLeadsBot(businessId, from)) return null;
+    if (lead && X2_PREPAID_STATUSES.has(lead.status)) return { phone, x2, session, lead };
   } catch (e) {
-    console.error('[x2] lead lookup failed — leads pipeline:', e.message);
-    return null;
+    console.error('[x2] lead lookup failed — claimed anyway:', e.message);
   }
   return { phone, x2, session };
 }
