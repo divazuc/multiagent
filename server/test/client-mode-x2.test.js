@@ -26,7 +26,7 @@ const tap = (id, title) => ({ id: crypto.randomUUID(), type: 'interactive', inte
 
 // One world: the switches, the portal, Booster, the bot's store and WhatsApp.
 function world({ x2On = true, clientMode = true, contact = null, lead = null, leadsBot = false,
-  portal = 'ok', sessionErr = null, extend = { ok: true, keepUntil: '2026-12-07' } } = {}) {
+  portal = 'ok', sessionErr = null, extend = { ok: true, keepUntil: '2026-12-07' }, optOut = { ok: true } } = {}) {
   process.env.LIZI_X2 = x2On ? 'on' : '';
   process.env.LIZI_X2_BUSINESS_ID = BIZ;
   const sessions = new Map();
@@ -35,6 +35,7 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
   const codeCalls = [];
   const clientTurns = [];
   const extendCalls = [];
+  const optOutCalls = [];
   let now = T0;
   let issued = 0;
 
@@ -59,6 +60,7 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
     now: () => now,
     env: { X2_QUESTIONNAIRE_URL: 'https://divazuc.com/express/start' },
     async extendLead(args) { extendCalls.push(args); return extend; },
+    async optOutLead(args) { optOutCalls.push(args); return optOut; },
     async requestCode(args) {
       codeCalls.push(args);
       if (portal === 'down') throw new Error('portal 500');
@@ -78,7 +80,7 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
   const say = (message, profileName = 'דיוה צוקר') =>
     gate.routeClientMessage({ phoneNumberId: PNID, from: FROM, message, profileName }, now);
   return {
-    say, sent, notes, codeCalls, clientTurns, sessions, extendCalls,
+    say, sent, notes, codeCalls, clientTurns, sessions, extendCalls, optOutCalls,
     tick(ms) { now += ms; },
     session: () => sessions.get(`${BIZ}|${PHONE}`),
   };
@@ -293,22 +295,39 @@ test('wantsOptOut: the whole message only', () => {
   for (const t of ['מה קורה אם לא מעוניינים בדומיין?', 'איך מסירים את הלוגו', 'הסר את התמונה מהשאלון', 'שלום', '']) assert.equal(x2.wantsOptOut(t), false, t);
 });
 
-test('conversation: "לא מעוניינים" tap → a short confirmation, opted out, Diva told once; "הסר" again → the confirmation only', async () => {
+test('conversation: "לא מעוניינים" tap → a short confirmation, opted out, marked in Booster once, no line to Diva; "הסר" again → the confirmation only', async () => {
   const w = world({ lead: { status: 'x2_filling' } });
   await w.say(txt('X2-L'));
   const notesBefore = w.notes.length;
   assert.equal(await w.say(tap('x2:optout', 'לא מעוניינים')), true);
   assert.deepEqual(w.sent.at(-1), { kind: 'text', to: FROM, text: texts.X2_OPTED_OUT });
   assert.ok(w.session().opted_out_at);
-  assert.equal(w.notes.length, notesBefore + 1);
-  assert.match(w.notes.at(-1).text, /להפסיק לקבל הודעות/);
+  assert.deepEqual(w.optOutCalls, [{ phone: PHONE, at: w.session().opted_out_at }]);
+  assert.equal(w.notes.length, notesBefore);
   w.tick(60 * 1000);
   await w.say(txt('הסר'));
   assert.equal(w.sent.at(-1).text, texts.X2_OPTED_OUT);
-  assert.equal(w.notes.length, notesBefore + 1);
+  assert.equal(w.optOutCalls.length, 1);
+  assert.equal(w.notes.length, notesBefore);
   // later messages keep the mark (the reminders stay stopped)
   await w.say(txt('שלום'));
   assert.ok(w.session().opted_out_at);
+});
+
+test('conversation: Booster cannot mark the opt-out → the client still gets the confirmation, Diva gets one line to mark it by hand', async () => {
+  const w = world({ lead: { status: 'x2_filling' }, optOut: { ok: false, error: 'timeout' } });
+  await w.say(txt('X2-L'));
+  const notesBefore = w.notes.length;
+  await w.say(txt('הסר'));
+  assert.equal(w.sent.at(-1).text, texts.X2_OPTED_OUT);
+  assert.ok(w.session().opted_out_at);
+  assert.equal(w.notes.length, notesBefore + 1);
+  assert.match(w.notes.at(-1).text, /להפסיק לקבל הודעות/);
+  assert.match(w.notes.at(-1).text, /לא הצליחה לסמן את זה בבוסטר/);
+  w.tick(60 * 1000);
+  await w.say(txt('הסר'));
+  assert.equal(w.optOutCalls.length, 1);
+  assert.equal(w.notes.length, notesBefore + 1);
 });
 
 test('conversation: "הסר" as the very first message → the confirmation, no welcome and no code', async () => {

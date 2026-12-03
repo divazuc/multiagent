@@ -17,7 +17,7 @@
 //   asks for a code / "מתחילים" late → the link again + a new code
 //   anything else                    → Diva's "not sure" sentence + a line to Diva
 //   asks explicitly for Diva         → Diva's handoff sentence + a line to Diva
-//   "לא מעוניינים" / "הסר"           → a short confirmation, reminders stop, a line to Diva
+//   "לא מעוניינים" / "הסר"           → a short confirmation, reminders stop, marked in Booster (else a line to Diva)
 //   "להאריך ב-3 ימים" (last warning) → Booster extends the purge by 3 days, once per lead
 //
 // The code is never stored here: the portal makes it, keeps only its hash and
@@ -232,15 +232,20 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   };
 
   // 0. "לא מעוניינים" / "הסר": a short confirmation, no more reminders from
-  //    Lizi (x2-outbox.js reads opted_out_at), and Diva told once — in Booster
-  //    when its notifications are on — to mark the lead there too.
+  //    Lizi (x2-outbox.js reads opted_out_at), and the lead marked in Booster
+  //    by Lizi herself (Diva 03.12). Only when Booster could not mark it is
+  //    Diva told once — in Booster when its notifications are on — to do it.
   if (tap === 'x2:optout' || wantsOptOut(text)) {
     const first = !row.opted_out_at;
     if (first) row.opted_out_at = iso;
     await save();
     await out.sendText({ to: from, text: X2_OPTED_OUT, businessId });
-    if (first) {
-      await out.notify('question', `${who} ביקש/ה להפסיק לקבל הודעות ("${(text || 'לא מעוניינים').slice(0, 60)}"). ליזי אישרה לו/ה ועצרה את התזכורות. בבוסטר: בליד, "להסיר מההודעות". המחיקה נשארת במועד.`);
+    const marked = first
+      ? await (deps.optOutLead ?? (await import('../booster-client.js')).optOutX2Lead)({ phone, at: iso })
+      : null;
+    if (first && !marked?.ok) {
+      console.error('[x2] booster opt-out failed:', marked?.error);
+      await out.notify('question', `${who} ביקש/ה להפסיק לקבל הודעות ("${(text || 'לא מעוניינים').slice(0, 60)}"). ליזי אישרה לו/ה ועצרה את התזכורות, אבל לא הצליחה לסמן את זה בבוסטר. בבוסטר: בליד, "להסיר מההודעות". המחיקה נשארת במועד.`);
     }
     return 'opt_out';
   }
