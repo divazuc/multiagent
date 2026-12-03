@@ -76,8 +76,10 @@ export const X2_MESSAGES = {
   },
   x2_purge_d1: {
     need: ['link'],
-    // p.extended: the lead already used the one 3-day extension → the warning without its button.
+    // p.extended (Booster's flag, or Lizi's extended_at on the X2 session): the lead already used
+    // the one 3-day extension → the warning without its button, also inside the 24-hour window.
     buttons: [B.today, B.later, B.extend],
+    buttonsExtended: [B.today, B.later],
     template: (p) => (p.extended
       ? { name: 'x2_purge_d1_final', params: [nm(p), bz(p), p.link], buttons: qr(B.today, B.later) }
       : { name: 'x2_purge_d1', params: [nm(p), bz(p), p.link], buttons: qr(B.today, B.later, B.extend) }),
@@ -164,6 +166,12 @@ export function _realDbWith(supabase) {
       const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
       if (error) throw error;
       return Boolean(data?.opted_out_at);
+    },
+    // The lead tapped "להאריך ב-3 ימים" before (x2-entry.js). '*' as above.
+    async extended(businessId, phone) {
+      const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
+      if (error) throw error;
+      return Boolean(data?.extended_at);
     },
     async lastInbound(businessId, phone) {
       const [s, c] = await Promise.all([
@@ -265,15 +273,21 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   try { lastIn = latest(lastIn, await db.lastInbound(businessId, phone)); } catch (e) {
     console.error('[x2-outbox] last inbound read failed — Booster\'s time only:', e.message);
   }
+  if (def.buttonsExtended && !params.extended) {
+    try { params.extended = Boolean(await db.extended?.(businessId, phone)); } catch (e) {
+      console.error('[x2-outbox] extended read failed — Booster flag only:', e.message);
+    }
+  }
   const text = (payload?.text && String(payload.text).trim()) || X2_FREE_TEXT[key](params);
+  const buttons = params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons;
 
   let res;
   let channel;
   try {
     if (inWindow(lastIn, now)) {
       channel = 'text';
-      res = def.buttons.length
-        ? await out.sendButtons({ to, text, buttons: def.buttons, businessId })
+      res = buttons.length
+        ? await out.sendButtons({ to, text, buttons, businessId })
         : await out.sendText({ to, text, businessId });
     } else {
       const tpl = def.template(params);

@@ -212,6 +212,36 @@ export async function executeApproval({ kind, leadId }) {
   }
 }
 
+// The one 3-day extension before the purge (decisions 02.12: "להאריך ב-3 ימים"
+// on the last warning, once per lead). Booster owns the purge date and the
+// daily board, so it is Booster that extends:
+//   POST /api/bot/x2/extend
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm: '05XXXXXXXX' }
+//   → 200 { ok: true, keep_until: 'YYYY-MM-DD' }            — extended now; the last day the order is kept
+//   → 409 { error: 'already_extended', keep_until? }          — the one extension was used before
+//   → 404 { error: 'not_found' } · 409 { error: 'not_purgeable' } · 401 / 400 { error }
+// NEVER throws — resolves { ok:true, keepUntil } | { ok:false, error, keepUntil? }.
+export const EXTEND_TIMEOUT_MS = 5000;
+
+export async function extendX2Lead({ phone }) {
+  try {
+    const res = await fetch(`${BASE()}/api/bot/x2/extend`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({ phone_norm: normalizeIlPhone(phone) }),
+      signal: AbortSignal.timeout(EXTEND_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    const keepUntil = /^\d{4}-\d{2}-\d{2}$/.test(data.keep_until ?? '') ? data.keep_until : null;
+    if (res.ok && data.ok === true) return { ok: true, keepUntil };
+    return { ok: false, error: data.error ?? `http_${res.status}`, keepUntil };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
 // Lizi's messages to Diva (decisions 06.11 §7) — a Booster notification by her
 // settings per kind, Telegram as backup (lib/client-mode/notify.js decides):
 //   POST /api/bot/notify

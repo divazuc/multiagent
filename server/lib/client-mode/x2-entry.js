@@ -18,6 +18,7 @@
 //   anything else                    → Diva's "not sure" sentence + a line to Diva
 //   asks explicitly for Diva         → Diva's handoff sentence + a line to Diva
 //   "לא מעוניינים" / "הסר"           → a short confirmation, reminders stop, a line to Diva
+//   "להאריך ב-3 ימים" (last warning) → Booster extends the purge by 3 days, once per lead
 //
 // The code is never stored here: the portal makes it, keeps only its hash and
 // limits it to 3 an hour per phone (429). Lizi asks for a code only when the
@@ -33,13 +34,14 @@ import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
 import {
   x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT,
-  WELCOME_BUTTONS, RESEND_BUTTONS,
+  WELCOME_BUTTONS, RESEND_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS,
 } from './x2-texts.js';
 
 export const CODE_GAP_MS = 60 * 1000;           // at most one code request a minute
 export const CODE_TTL_MS = 10 * 60 * 1000;      // the template says 10 minutes
 export const UNSURE_GAP_MS = 30 * 60 * 1000;    // the "not sure" sentence once in 30 minutes
 export const SESSION_DAYS = 30;                 // a lead is purged on day 30 (spec §9)
+export const EXTEND_DAYS = 3;                   // the one extension before the purge (decisions 02.12)
 export const DEFAULT_QUESTIONNAIRE_URL = 'https://divazuc.com/express/start';
 
 // Booster statuses of an express lead before payment: still Lizi's X2 flow.
@@ -192,7 +194,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   const store = await getDb();
   const out = await io();
   const { phone, x2 } = claim;
-  const fresh = (s) => s && now - Date.parse(s.created_at) < SESSION_DAYS * 24 * 3600 * 1000;
+  const fresh = (s) => s && now - Date.parse(s.created_at) < (SESSION_DAYS + (s.extended_at ? EXTEND_DAYS : 0)) * 24 * 3600 * 1000;
   const session = fresh(claim.session) ? claim.session : null;
   const name = firstName(profileName) ?? session?.name ?? null;
   const link = (deps.env ?? process.env).X2_QUESTIONNAIRE_URL || DEFAULT_QUESTIONNAIRE_URL;
@@ -211,6 +213,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     last_unsure_at: session?.last_unsure_at ?? null,
     last_inbound_at: iso,
     opted_out_at: session?.opted_out_at ?? null,
+    extended_at: session?.extended_at ?? null,
   };
   const save = async () => { try { await store.saveSession(row); } catch (e) { console.error('[x2] session save failed:', e.message); } };
   const codeGapOk = !row.last_code_at || now - Date.parse(row.last_code_at) >= CODE_GAP_MS;
@@ -240,6 +243,35 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       await out.notify('question', `${who} ביקש/ה להפסיק לקבל הודעות ("${(text || 'לא מעוניינים').slice(0, 60)}"). ליזי אישרה לו/ה ועצרה את התזכורות. בבוסטר: בליד, "להסיר מההודעות". המחיקה נשארת במועד.`);
     }
     return 'opt_out';
+  }
+
+  // 0b. "להאריך ב-3 ימים" on the last purge warning: once per lead. Booster
+  //     owns the purge date and the daily board, so Booster extends; Lizi
+  //     keeps extended_at so the next last warning goes without the button
+  //     (x2-outbox.js) and a second tap gets "already used".
+  if (tap === X2_BUTTONS.extend.id) {
+    const out2 = [X2_BUTTONS.today, X2_BUTTONS.later];
+    if (row.extended_at) {
+      await save();
+      await out.sendButtons({ to: from, text: x2ExtendUsed({ link }), buttons: out2, businessId });
+      return 'extend_used';
+    }
+    const r = await (deps.extendLead ?? (await import('../booster-client.js')).extendX2Lead)({ phone });
+    if (r.ok || r.error === 'already_extended') {
+      row.extended_at = iso;
+      await save();
+      if (r.ok) {
+        await out.sendButtons({ to: from, text: x2Extended({ keepUntil: r.keepUntil, link }), buttons: [X2_BUTTONS.start, X2_BUTTONS.question], businessId });
+        return 'extended';
+      }
+      await out.sendButtons({ to: from, text: x2ExtendUsed({ link }), buttons: out2, businessId });
+      return 'extend_used';
+    }
+    console.error('[x2] extend failed:', r.error);
+    await save();
+    await out.sendText({ to: from, text: X2_UNSURE, businessId });
+    await out.notify('question', `${who} לחץ/ה "להאריך ב-3 ימים" בהתראה האחרונה לפני המחיקה, וליזי לא הצליחה לרשום את ההארכה בבוסטר (${r.error}). ללקוח נאמר שתבדקי. אם מאריכים: בליד בבוסטר, ולכתוב לו/ה עד מתי.`);
+    return 'extend_failed';
   }
 
   // 1. The first message: the welcome, then the code.

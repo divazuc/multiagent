@@ -26,7 +26,7 @@ const tap = (id, title) => ({ id: crypto.randomUUID(), type: 'interactive', inte
 
 // One world: the switches, the portal, Booster, the bot's store and WhatsApp.
 function world({ x2On = true, clientMode = true, contact = null, lead = null, leadsBot = false,
-  portal = 'ok', sessionErr = null } = {}) {
+  portal = 'ok', sessionErr = null, extend = { ok: true, keepUntil: '2026-12-07' } } = {}) {
   process.env.LIZI_X2 = x2On ? 'on' : '';
   process.env.LIZI_X2_BUSINESS_ID = BIZ;
   const sessions = new Map();
@@ -34,6 +34,7 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
   const notes = [];      // { kind, text }
   const codeCalls = [];
   const clientTurns = [];
+  const extendCalls = [];
   let now = T0;
   let issued = 0;
 
@@ -57,6 +58,7 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
   x2._setDepsForTest({
     now: () => now,
     env: { X2_QUESTIONNAIRE_URL: 'https://divazuc.com/express/start' },
+    async extendLead(args) { extendCalls.push(args); return extend; },
     async requestCode(args) {
       codeCalls.push(args);
       if (portal === 'down') throw new Error('portal 500');
@@ -76,7 +78,7 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
   const say = (message, profileName = 'דיוה צוקר') =>
     gate.routeClientMessage({ phoneNumberId: PNID, from: FROM, message, profileName }, now);
   return {
-    say, sent, notes, codeCalls, clientTurns, sessions,
+    say, sent, notes, codeCalls, clientTurns, sessions, extendCalls,
     tick(ms) { now += ms; },
     session: () => sessions.get(`${BIZ}|${PHONE}`),
   };
@@ -315,4 +317,73 @@ test('conversation: "הסר" as the very first message → the confirmation, no 
   assert.deepEqual(w.sent.map((s) => s.kind), ['text']);
   assert.equal(w.sent[0].text, texts.X2_OPTED_OUT);
   assert.equal(w.codeCalls.length, 0);
+});
+
+// ── "להאריך ב-3 ימים" on the last purge warning (decisions 02.12) ───────────
+const extendTap = () => tap('x2:extend', 'להאריך ב-3 ימים');
+
+test('ymdDayText: a calendar day without an hour', () => {
+  assert.equal(texts.ymdDayText('2026-12-07'), 'יום שני 7.12');
+  assert.equal(texts.ymdDayText('bad'), null);
+});
+
+test('conversation: "להאריך ב-3 ימים" → Booster extends once, the new day and the daily reminder; a second tap → already used, no second call', async () => {
+  const w = world({ lead: { status: 'x2_filling' } });
+  await w.say(txt('X2-L'));
+  const notesBefore = w.notes.length;
+  assert.equal(await w.say(extendTap()), true);
+  assert.deepEqual(w.extendCalls, [{ phone: PHONE }]);
+  const reply = w.sent.at(-1);
+  assert.equal(reply.kind, 'buttons');
+  assert.match(reply.text, /הארכתי ב-3 ימים/);
+  assert.match(reply.text, /עד יום שני 7\.12/);
+  assert.match(reply.text, /תזכורת אחת ביום/);
+  assert.ok(reply.text.endsWith(texts.VOICE_LINE));
+  assert.deepEqual(reply.buttons.map((b) => b.id), ['x2:start', 'x2:question']);
+  assert.ok(w.session().extended_at);
+  assert.equal(w.notes.length, notesBefore);
+
+  w.tick(24 * 3600 * 1000);
+  await w.say(extendTap());
+  assert.equal(w.extendCalls.length, 1);
+  assert.match(w.sent.at(-1).text, /כבר נוצלה/);
+  assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), ['x2:start', 'x2:later']);
+});
+
+test('conversation: Booster says the extension was used before → "already used", marked here too', async () => {
+  const w = world({ lead: { status: 'x2_filling' }, extend: { ok: false, error: 'already_extended' } });
+  await w.say(txt('X2-L'));
+  await w.say(extendTap());
+  assert.match(w.sent.at(-1).text, /כבר נוצלה/);
+  assert.ok(w.session().extended_at);
+});
+
+test('conversation: Booster cannot extend → the "not sure" sentence, a line to Diva, nothing marked (a later tap tries again)', async () => {
+  const w = world({ lead: { status: 'x2_filling' }, extend: { ok: false, error: 'timeout' } });
+  await w.say(txt('X2-L'));
+  await w.say(extendTap());
+  assert.deepEqual(w.sent.at(-1), { kind: 'text', to: FROM, text: texts.X2_UNSURE });
+  assert.match(w.notes.at(-1).text, /להאריך ב-3 ימים/);
+  assert.equal(w.session().extended_at, null);
+  w.tick(60 * 1000);
+  await w.say(extendTap());
+  assert.equal(w.extendCalls.length, 2);
+});
+
+test('conversation: an extended lead still has its X2 session on day 31', async () => {
+  const w = world({ lead: { status: 'x2_filling' } });
+  await w.say(txt('X2-L'));
+  await w.say(extendTap());
+  const welcomes = w.sent.filter((s) => s.text?.includes('כיף שכתבתם')).length;
+  w.tick(31 * 24 * 3600 * 1000);
+  await w.say(txt('שלום'));
+  assert.equal(w.sent.filter((s) => s.text?.includes('כיף שכתבתם')).length, welcomes);
+});
+
+test('texts of the extension: plural, no "אנחנו"', () => {
+  for (const t of [texts.x2Extended({ keepUntil: '2026-12-07', link: 'L' }), texts.x2Extended({ keepUntil: null, link: 'L' }), texts.x2ExtendUsed({ link: 'L' })]) {
+    assert.ok(!/אנחנו/.test(t), t);
+    assert.match(t, /\?/);
+  }
+  assert.match(texts.x2Extended({ keepUntil: null, link: 'L' }), /עוד 3 ימים/);
 });

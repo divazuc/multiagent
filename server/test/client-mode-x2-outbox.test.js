@@ -34,7 +34,7 @@ const PARAMS = {
   x2_change_live: { title: 'החלפת תמונה', url: 'https://example.com' },
 };
 
-function world({ optedOut = false, on = true, approved = '', lastInbound = null, standdown = false, logDown = false, sendOk = true } = {}) {
+function world({ optedOut = false, extended = false, on = true, approved = '', lastInbound = null, standdown = false, logDown = false, sendOk = true } = {}) {
   const rows = new Map();
   const sent = [];
   const notes = [];
@@ -53,6 +53,7 @@ function world({ optedOut = false, on = true, approved = '', lastInbound = null,
       async mark(id, patch) { rows.set(id, { ...rows.get(id), ...patch }); },
       async lastInbound() { return lastInbound; },
       async optedOut() { return optedOut; },
+      async extended() { return extended; },
     },
     io: {
       async sendText(a) { sent.push({ via: 'text', ...a }); return msg(); },
@@ -254,4 +255,23 @@ test('opted out ("הסר" to Lizi): no reminder or purge warning, skipped opted_
   assert.equal(w.sent.length, 0);
   assert.equal((await w.push('x2_paid')).body.status, 'sent');
   assert.equal(w.sent.length, 1);
+});
+
+// ── "להאריך ב-3 ימים" (decisions 02.12: once per lead) ──────────────────────
+test('last warning after the extension (Lizi’s own mark): the free text without the extend button, the template without it', async () => {
+  const inWin = world({ extended: true, lastInbound: new Date(T0 - 2 * HOUR).toISOString() });
+  await inWin.push('x2_purge_d1');
+  assert.deepEqual(inWin.sent[0].buttons.map((b) => b.id), ['x2:start', 'x2:later']);
+  const outWin = world({ extended: true, approved: 'all' });
+  await outWin.push('x2_purge_d1');
+  assert.equal(outWin.sent[0].templateName, 'x2_purge_d1_final');
+  assert.ok(!outWin.sent[0].buttonParams.some((b) => b.value === 'x2:extend'));
+  // Booster's flag alone does the same
+  const flag = world({ approved: 'all' });
+  await flag.push('x2_purge_d1', { params: { ...PARAMS.x2_purge_d1, extended: true } });
+  assert.equal(flag.sent[0].templateName, 'x2_purge_d1_final');
+  // never extended: the button is there
+  const first = world({ lastInbound: new Date(T0 - 2 * HOUR).toISOString() });
+  await first.push('x2_purge_d1');
+  assert.deepEqual(first.sent[0].buttons.map((b) => b.id), ['x2:start', 'x2:later', 'x2:extend']);
 });
