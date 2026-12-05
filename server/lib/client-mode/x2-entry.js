@@ -43,7 +43,7 @@ export const CODE_GAP_MS = 60 * 1000;           // at most one code request a mi
 export const CODE_TTL_MS = 10 * 60 * 1000;      // the template says 10 minutes
 export const UNSURE_GAP_MS = 30 * 60 * 1000;    // the "not sure" sentence once in 30 minutes
 export const SESSION_DAYS = 30;                 // a lead is purged on day 30 (spec §9)
-export const DEFAULT_QUESTIONNAIRE_URL = 'https://divazuc.com/express/start';
+export const DEFAULT_QUESTIONNAIRE_URL = 'https://divazuc.com/express/questionnaire';
 
 // Booster statuses of an express lead before payment: still Lizi's X2 flow.
 // From x2_paid on the lead is a portal contact and reaches client mode.

@@ -66,7 +66,7 @@ function world({ menusOn = true, contact = null, lead = null, state = null, stat
   let issued = 0;
   x2._setDepsForTest({
     now: () => now,
-    env: { X2_QUESTIONNAIRE_URL: 'https://divazuc.com/express/start', LIZI_X2_MENUS: menusOn ? 'on' : '' },
+    env: { X2_QUESTIONNAIRE_URL: 'https://divazuc.com/express/questionnaire', LIZI_X2_MENUS: menusOn ? 'on' : '' },
     async requestCode() { issued++; return { code: String(200000 + issued) }; },
     lookupLead: async () => lead,
     io,

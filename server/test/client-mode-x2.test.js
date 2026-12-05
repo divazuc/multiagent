@@ -55,7 +55,7 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
   });
   x2._setDepsForTest({
     now: () => now,
-    env: { X2_QUESTIONNAIRE_URL: 'https://divazuc.com/express/start' },
+    env: { X2_QUESTIONNAIRE_URL: 'https://divazuc.com/express/questionnaire' },
     async requestCode(args) {
       codeCalls.push(args);
       if (portal === 'down') throw new Error('portal 500');
@@ -162,7 +162,7 @@ test('conversation: a new number → welcome with the link, then a code in the t
   assert.equal(w.sent.length, 2);
   assert.equal(w.sent[0].kind, 'buttons');
   assert.match(w.sent[0].text, /^שלום דיוה, כאן ליזי, העוזרת של דיוה אוסט\. כיף שכתבתם!/);
-  assert.match(w.sent[0].text, /https:\/\/divazuc\.com\/express\/start/);
+  assert.match(w.sent[0].text, /https:\/\/divazuc\.com\/express\/questionnaire/);
   assert.deepEqual(w.sent[0].buttons.map((b) => b.id), ['x2:start', 'x2:question']);
   assert.deepEqual(w.sent[1], { kind: 'code', to: FROM, code: '100001' });
   assert.deepEqual(w.codeCalls[0], { phone: PHONE, name: 'דיוה', pkg: null, campaign: null });
