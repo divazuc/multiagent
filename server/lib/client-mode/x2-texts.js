@@ -56,6 +56,11 @@ export const X2_ASK = `בשמחה. מה השאלה? ${VOICE_LINE}`;
 // confirmation with no question and no buttons, the purge stays on its day.
 export const X2_OPTED_OUT = 'בסדר, הסרתי אתכם ולא אשלח לכם עוד הודעות. מה שמילאתם עד עכשיו יימחק בסוף 30 הימים. אם תרצו לחזור, אפשר לכתוב לי כאן.';
 
+// "להתחיל מחדש בהמשך" on the last purge warning: no script of Diva's for it —
+// a short confirmation and how to come back, no question and no buttons. "קוד
+// חדש" works before the purge (the link + a code) and after it (the welcome + a code).
+export const X2_LATER = 'בסדר גמור. מה שמילאתם יימחק במועד שכתבתי.\nכשתרצו להתחיל מחדש, כתבו לי כאן "קוד חדש", ואשלח לכם קישור לשאלון וקוד כניסה.';
+
 // "להאריך ב-3 ימים" on the last purge warning (decisions 02.12: once per lead,
 // a daily reminder in the three days, then the warning without the button).
 // No script of Diva's for the answers: the voice of her purge warnings.

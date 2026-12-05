@@ -19,6 +19,7 @@
 //   asks explicitly for Diva         → Diva's handoff sentence + a line to Diva
 //   "לא מעוניינים" / "הסר"           → a short confirmation, reminders stop, marked in Booster (else a line to Diva)
 //   "להאריך ב-3 ימים" (last warning) → Booster extends the purge by 3 days, once per lead
+//   "להתחיל מחדש בהמשך" (last warning) → a short confirmation and how to come back ("קוד חדש")
 //
 // The code is never stored here: the portal makes it, keeps only its hash and
 // limits it to 3 an hour per phone (429). Lizi asks for a code only when the
@@ -34,7 +35,7 @@ import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
 import {
   x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT,
-  WELCOME_BUTTONS, RESEND_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS,
+  WELCOME_BUTTONS, RESEND_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER,
 } from './x2-texts.js';
 
 export const CODE_GAP_MS = 60 * 1000;           // at most one code request a minute
@@ -277,6 +278,14 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     await out.sendText({ to: from, text: X2_UNSURE, businessId });
     await out.notify('question', `${who} לחץ/ה "להאריך ב-3 ימים" בהתראה האחרונה לפני המחיקה, וליזי לא הצליחה לרשום את ההארכה בבוסטר (${r.error}). ללקוח נאמר שתבדקי. אם מאריכים: בליד בבוסטר, ולכתוב לו/ה עד מתי.`);
     return 'extend_failed';
+  }
+
+  // 0c. "להתחיל מחדש בהמשך" on the last purge warning: a short confirmation
+  //     and how to come back. Nothing changes: the purge stays on its day.
+  if (tap === X2_BUTTONS.later.id) {
+    await save();
+    await out.sendText({ to: from, text: X2_LATER, businessId });
+    return 'later';
   }
 
   // 1. The first message: the welcome, then the code.

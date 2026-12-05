@@ -406,3 +406,20 @@ test('texts of the extension: plural, no "אנחנו"', () => {
   }
   assert.match(texts.x2Extended({ keepUntil: null, link: 'L' }), /עוד 3 ימים/);
 });
+
+// ── "להתחיל מחדש בהמשך" on the last purge warning ──────────────────────────
+test('conversation: "להתחיל מחדש בהמשך" → a short confirmation and how to come back, no line to Diva; "קוד חדש" then brings the link and a code', async () => {
+  const w = world({ lead: { status: 'x2_filling' } });
+  await w.say(txt('X2-L'));
+  const notesBefore = w.notes.length;
+  const codesBefore = w.codeCalls.length;
+  assert.equal(await w.say(tap('x2:later', 'להתחיל מחדש בהמשך')), true);
+  assert.deepEqual(w.sent.at(-1), { kind: 'text', to: FROM, text: texts.X2_LATER });
+  assert.ok(!/לא בטוחה|אנחנו/.test(texts.X2_LATER));
+  assert.match(texts.X2_LATER, /"קוד חדש"/);
+  assert.equal(w.notes.length, notesBefore);
+  assert.equal(w.session().opted_out_at, null);
+  w.tick(2 * 60 * 1000);
+  await w.say(txt('קוד חדש'));
+  assert.equal(w.codeCalls.length, codesBefore + 1);
+});
