@@ -62,12 +62,12 @@ test('match: by name or alias (longest wins), with Hebrew prefixes; package; "mo
   assert.deepEqual(A.matchAddon(rows, 'חנות אונליין', 'x2_landing'), { why: 'none' });
 });
 
-test('quote: yes · what is included as bullets · the price · later use · "להזמין?" · the voice line; parse reads it back', () => {
+test('quote: yes · what is included as bullets · the price · later use · "להזמין?" (a choice: no voice line); parse reads it back', () => {
   const [blog, domain] = A.cleanAddons([BLOG, DOMAIN]);
   const q = A.quoteText(blog);
   assert.equal(q, [
     'כן, אפשר להוסיף בלוג מאמרים.', 'מה כלול:', '• עמוד בלוג באתר', '• תבנית קבועה למאמר',
-    'המחיר: 390 ₪ + מע"מ, תשלום חד-פעמי.', 'אחר כך, כל שינוי בזה נספר כבקשה מתוך הבקשות של החודש.', 'להזמין?', VOICE_LINE,
+    'המחיר: 390 ₪ + מע"מ, תשלום חד-פעמי.', 'אחר כך, כל שינוי בזה נספר כבקשה מתוך הבקשות של החודש.', 'להזמין?',
   ].join('\n'));
   assert.ok(A.quoteText(domain).includes('המחיר: 100 ₪ + מע"מ לשנה.\nמתחדש כל שנה.'));
   assert.deepEqual(A.parseQuote(q), { name: 'בלוג מאמרים', price_ils: 390 });

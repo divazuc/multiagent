@@ -47,13 +47,13 @@ test('the window: refund_until from Booster, else 30 days from paid_at, else unk
   assert.equal(C.inRefundWindow(null, NOW), null);
 });
 
-test('Diva\'s wording: the refund question and its yes, buttons up to 20 characters, the voice line last', () => {
+test('Diva\'s wording: the refund question and its yes, buttons up to 20 characters, a choice without the voice line', () => {
   assert.match(C.REFUND_TEXT, /תקבלו החזר מלא/);
   assert.match(C.REFUND_TEXT, /יימחק/);
   assert.match(C.REFUND_TEXT, /מאשרים את הביטול\?/);
   assert.deepEqual(C.REFUND_BUTTONS.map((b) => b.title), ['כן, לבטל ולקבל החזר', 'להמשיך עם האתר']);
   for (const t of [C.REFUND_TEXT, C.REFUND_YES_TEXT, C.KEEP_TEXT]) {
-    assert.ok(t.endsWith(VOICE_LINE));
+    assert.ok(t.endsWith('?') && !t.includes(VOICE_LINE), t); // Diva 06.12: a choice, buttons only
     assert.doesNotMatch(t, /אנחנו|חבילות אקספרס/);
   }
   for (const b of [...C.REFUND_BUTTONS, ...C.REFUND_YES_BUTTONS, ...C.KEEP_BUTTONS]) assert.ok([...b.title].length <= 20, b.title);

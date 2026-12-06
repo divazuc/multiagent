@@ -18,7 +18,6 @@
 //   it → the same line goes straight to Diva, so no approval is lost.
 //
 // No price lives here: every sum comes from the row the portal returned.
-import { VOICE_LINE } from './x2-texts.js';
 import { isPlainYes } from './guards.js';
 
 export const addonsOn = (env = process.env) => env.LIZI_X2_ADDONS === 'on';
@@ -93,7 +92,6 @@ export function quoteText(row) {
     row.recurring === 'yearly' ? `המחיר: ${priceText(row)}.` : `המחיר: ${priceText(row)}, תשלום חד-פעמי.`,
     ...(later ? [later] : []),
     QUOTE_ASK,
-    VOICE_LINE,
   ].join('\n');
 }
 
@@ -129,6 +127,5 @@ export function orderLine(who, row, price) {
     '‹קישור התשלום›',
     `הסכום: ${sum}${row.recurring === 'yearly' ? '' : ', תשלום חד-פעמי'}.`,
     'מיד אחרי התשלום מתחילים לעבוד על זה.',
-    VOICE_LINE,
   ].join('\n');
 }

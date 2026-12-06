@@ -66,7 +66,8 @@ if (out) {
     lines.push(`## ${r.pass ? '✅' : '❌'} ${r.name} (${r.id})`);
     lines.push(`_מצופה: ${c.expect.map((e) => EXPECTATIONS[e]).join(' · ')}_`, '');
     for (const t of r.transcript) {
-      lines.push(`**לקוחה:** ${t.client}`, `**עוזרת:** ${t.reply ?? '(אין תשובה)'}`);
+      lines.push(`**לקוחה:** ${t.client}`, `**עוזרת:** ${t.reply ?? '(אין תשובה)'}${t.buttons?.length ? `
+[${t.buttons.join(' · ')}]` : ''}`);
       if (t.calls.length) lines.push(`<sub>כלים: ${t.calls.join(', ')}</sub>`);
       lines.push('');
     }

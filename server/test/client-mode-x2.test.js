@@ -117,11 +117,22 @@ test('firstName: a plain first word only', () => {
 test('texts: plural, no "אנחנו", no service name, the fixed sentences word for word', () => {
   const all = [texts.x2Welcome({ name: 'דנה', link: 'L' }), texts.x2Resume({ link: 'L', newCode: true }),
     texts.x2Resume({ link: 'L', newCode: false }), texts.X2_CODE_WAIT, texts.X2_ASK];
-  for (const t of all) {
-    assert.doesNotMatch(t, /אנחנו|חבילות אקספרס|לדבר עם דיוה/);
-    assert.match(t, /\?/); // ends with a question
-  }
-  assert.match(all[0], /^שלום דנה, כאן ליזי, העוזרת של דיוה אוסט\./);
+  for (const t of all) assert.doesNotMatch(t, /אנחנו|חבילות אקספרס|לדבר עם דיוה/);
+  // Diva 06.12: a choice shows its buttons and never the voice line; "יש לי שאלה" wants a free answer.
+  for (const t of all.slice(0, 4)) assert.ok(!t.includes(texts.VOICE_LINE), t);
+  assert.ok(texts.X2_ASK.endsWith(texts.VOICE_LINE));
+  assert.match(all[1], /הכל עובד, או לשלוח קוד חדש\?$/);
+  // The welcome, Diva's wording of 06.12, word for word.
+  assert.equal(all[0], [
+    'היי, נעים מאוד דנה! אני ליזי, מנהלת האתר הווירטואלית של דיוה, ואני כאן ללוות אתכם בתהליך.',
+    'כדי להתחיל, לחצו על הקישור וענו על שאלון קצר של כ-5 דקות: L',
+    'כדאי להכין מראש: פרטי העסק (שם, ח"פ או מספר עוסק, טלפון, מייל ואיש קשר), לוגו ותמונות אם יש.',
+    'קוד הכניסה מגיע אליכם בהודעה הבאה.',
+  ].join('\n'));
+  assert.match(texts.x2Welcome({ name: null, link: 'L' }), /^היי, נעים מאוד! אני ליזי,/);
+  assert.deepEqual(texts.WELCOME_BUTTONS.map((b) => b.title), ['יאללה, מתחילים', 'יש לי שאלה']);
+  // every option of "הכל עובד, או לשלוח קוד חדש?" has a button
+  assert.deepEqual(texts.RESEND_BUTTONS.map((b) => b.title), ['הכל עובד', 'לשלוח קוד חדש', 'יש לי שאלה']);
   assert.equal(texts.X2_UNSURE, 'אני לא בטוחה לגבי זה. אבדוק עם דיוה ואחזור אליכם.');
   assert.equal(texts.X2_HANDOFF_DIVA, 'אין שום בעיה, אני מעבירה את זה לדיוה, והיא תיצור איתכם קשר בקרוב.');
   for (const b of [...texts.WELCOME_BUTTONS, ...texts.RESEND_BUTTONS]) assert.ok(b.title.length <= 20, b.title);
@@ -165,7 +176,8 @@ test('conversation: a new number → welcome with the link, then a code in the t
   assert.equal(await w.say(txt('שלום, כמה עולה אתר?')), true);
   assert.equal(w.sent.length, 2);
   assert.equal(w.sent[0].kind, 'buttons');
-  assert.match(w.sent[0].text, /^שלום דיוה, כאן ליזי, העוזרת של דיוה אוסט\. כיף שכתבתם!/);
+  assert.match(w.sent[0].text, /^היי, נעים מאוד דיוה! אני ליזי, מנהלת האתר הווירטואלית של דיוה/);
+  assert.ok(!w.sent[0].text.includes(texts.VOICE_LINE));
   assert.match(w.sent[0].text, /https:\/\/divazuc\.com\/express\/questionnaire/);
   assert.deepEqual(w.sent[0].buttons.map((b) => b.id), ['x2:start', 'x2:question']);
   assert.deepEqual(w.sent[1], { kind: 'code', to: FROM, code: '100001' });
@@ -202,7 +214,7 @@ test('conversation: an old lead (Booster status not express) is now claimed, wit
   const w = world({ lead: { status: 'awaiting_meeting' } });
   assert.equal(await w.say(txt('היי')), true);
   assert.equal(w.sent[0].kind, 'buttons');
-  assert.match(w.sent[0].text, /כיף שכתבתם/);
+  assert.match(w.sent[0].text, /נעים מאוד/);
   assert.equal(w.sent.filter((s) => s.kind === 'code').length, 1);
   assert.deepEqual(w.codeCalls[0], { phone: PHONE, name: 'דיוה', pkg: null, campaign: null });
   const w2 = world({ lead: { status: 'awaiting_payment' } });
@@ -273,6 +285,10 @@ test('conversation: repeat requests for a code — one a minute, then the portal
   assert.equal(w.codeCalls.length, 4);
   assert.equal(w.sent.filter((s) => s.kind === 'code').length, 3);
   assert.equal(w.sent.at(-1).text, texts.X2_CODE_WAIT);
+  // a button for "לשלוח קוד חדש", no option only by typing, no voice line
+  assert.equal(w.sent.at(-1).kind, 'buttons');
+  assert.ok(w.sent.at(-1).buttons.some((b) => b.id === 'x2:code'));
+  assert.ok(!w.sent.at(-1).text.includes(texts.VOICE_LINE));
 });
 
 test('conversation: "מתחילים" while the code is live → the link, no new code', async () => {
@@ -285,6 +301,19 @@ test('conversation: "מתחילים" while the code is live → the link, no new
   w.tick(15 * 60 * 1000);                         // expired → a new one
   await w.say(tap('x2:start', 'יאללה, מתחילים'));
   assert.equal(w.codeCalls.length, 2);
+});
+
+test('conversation: "הכל עובד" under the link → a short closing line, no code, nothing to Diva', async () => {
+  const w = world();
+  await w.say(txt('X2-L'));
+  w.tick(3 * 60 * 1000);
+  await w.say(tap('x2:start', 'יאללה, מתחילים'));
+  assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), ['x2:ok', 'x2:code', 'x2:question']);
+  const notes = w.notes.length;
+  await w.say(tap('x2:ok', 'הכל עובד'));
+  assert.equal(w.sent.at(-1).text, texts.X2_ALL_GOOD);
+  assert.equal(w.codeCalls.length, 1);
+  assert.equal(w.notes.length, notes);
 });
 
 test('conversation: a question, then something Lizi does not know, then Diva by name', async () => {
@@ -325,7 +354,7 @@ test('a session older than 30 days starts over with the welcome', async () => {
   await w.say(txt('X2-L'));
   w.tick(31 * 24 * 3600 * 1000);
   await w.say(txt('שלום שוב'));
-  assert.equal(w.sent.filter((s) => s.kind === 'buttons' && /כיף שכתבתם/.test(s.text)).length, 2);
+  assert.equal(w.sent.filter((s) => s.kind === 'buttons' && /נעים מאוד/.test(s.text)).length, 2);
 });
 
 test('another business on the same server: LIZI_X2=on never takes its new numbers', async () => {
@@ -405,7 +434,7 @@ test('conversation: "להאריך ב-3 ימים" → Booster extends once, the n
   assert.match(reply.text, /הארכתי ב-3 ימים/);
   assert.match(reply.text, /עד יום שני 7\.12/);
   assert.match(reply.text, /תזכורת אחת ביום/);
-  assert.ok(reply.text.endsWith(texts.VOICE_LINE));
+  assert.ok(reply.text.endsWith('להשלים עכשיו?') && !reply.text.includes(texts.VOICE_LINE)); // a choice: buttons only
   assert.deepEqual(reply.buttons.map((b) => b.id), ['x2:start', 'x2:question']);
   assert.ok(w.session().extended_at);
   assert.equal(w.notes.length, notesBefore);
@@ -441,10 +470,10 @@ test('conversation: an extended lead still has its X2 session on day 31', async 
   const w = world({ lead: { status: 'x2_filling' } });
   await w.say(txt('X2-L'));
   await w.say(extendTap());
-  const welcomes = w.sent.filter((s) => s.text?.includes('כיף שכתבתם')).length;
+  const welcomes = w.sent.filter((s) => s.text?.includes('נעים מאוד')).length;
   w.tick(31 * 24 * 3600 * 1000);
   await w.say(txt('שלום'));
-  assert.equal(w.sent.filter((s) => s.text?.includes('כיף שכתבתם')).length, welcomes);
+  assert.equal(w.sent.filter((s) => s.text?.includes('נעים מאוד')).length, welcomes);
 });
 
 test('texts of the extension: plural, no "אנחנו"', () => {

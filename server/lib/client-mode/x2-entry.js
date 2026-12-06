@@ -17,7 +17,7 @@
 //   anyone else (any Booster status, any history with the leads bot)      → X2
 //
 // In the X2 flow:
-//   first message                    → x2_welcome (free text + 2 buttons), then a code
+//   first message                    → x2_welcome (Diva's 06.12 wording + 2 buttons), then a code
 //   asks for a code / "מתחילים" late → the link again + a new code
 //   anything else                    → Diva's "not sure" sentence + a line to Diva
 //   asks explicitly for Diva         → Diva's handoff sentence + a line to Diva
@@ -39,7 +39,7 @@ import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
 import {
   x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT,
-  WELCOME_BUTTONS, RESEND_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER,
+  WELCOME_BUTTONS, RESEND_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER, X2_ALL_GOOD,
 } from './x2-texts.js';
 
 export const CODE_GAP_MS = 60 * 1000;           // at most one code request a minute
@@ -227,7 +227,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     row.last_code_at = iso;
     await save(); // before the portal call: a parallel message sees the gap at once
     const r = await sendCode({ businessId, from, phone, name, pkg: row.pkg, campaign: row.campaign }, out);
-    if (r === 'limited') await out.sendText({ to: from, text: X2_CODE_WAIT, businessId });
+    if (r === 'limited') await out.sendButtons({ to: from, text: X2_CODE_WAIT, buttons: RESEND_BUTTONS, businessId });
     if (r === 'failed') {
       await out.sendText({ to: from, text: X2_UNSURE, businessId });
       await out.notify('question', `ליזי לא הצליחה לשלוח קוד כניסה לשאלון ל${who}. אפשר לשלוח לו קוד מבוסטר ("ליד חדש מוואטסאפ").`);
@@ -317,6 +317,13 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     await save();
     await out.sendText({ to: from, text: X2_ASK, businessId });
     return 'ask';
+  }
+
+  // 3b. "הכל עובד" under the link: a short closing line.
+  if (tap === 'x2:ok') {
+    await save();
+    await out.sendText({ to: from, text: X2_ALL_GOOD, businessId });
+    return 'all_good';
   }
 
   // 4. The code again: an X2 code, "קוד", "לשלוח קוד חדש", or "מתחילים" after the code expired.
