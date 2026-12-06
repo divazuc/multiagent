@@ -1,13 +1,20 @@
 // Lizi's fixed wording for the express leads (spec 2026-12-01 §9, decisions
 // 01.12 evening). Plural address, simple Hebrew, never "אנחנו", never the
-// service's name. Every message ends with a question and its choices; the
-// two fixed sentences of Diva are word for word.
+// service's name. The two fixed sentences of Diva are word for word.
+//
+// The voice line (Diva 06.12): a message that only asks for a choice shows a
+// button for every option and NEVER the voice line; the line stays only where
+// a free answer is really wanted ("יש לי שאלה", what to change, what to send,
+// "כן, אכתוב").
 //
 // One place for the wording: the E2 menus add their keys here. When Booster's
 // text bank (D2) is live, these are the fallback.
 
-// Diva's scripts 02.12: the last line of every answer.
+// The last line of a message that wants a free answer (never of a choice).
 export const VOICE_LINE = 'אפשר גם לכתוב או להקליט הודעה קולית.';
+// The text without a trailing voice line (Diva's scripts carry it on every
+// message; a choice goes out without it).
+export const withoutVoiceLine = (text) => String(text ?? '').replace(/\s*אפשר גם לכתוב או להקליט הודעה קולית\.\s*$/, '');
 
 // Diva's two fixed sentences (decisions 01.12 evening).
 export const X2_UNSURE = 'אני לא בטוחה לגבי זה. אבדוק עם דיוה ואחזור אליכם.';
@@ -19,19 +26,19 @@ export const WELCOME_BUTTONS = [
   { id: 'x2:question', title: 'יש לי שאלה' },
 ];
 export const RESEND_BUTTONS = [
+  { id: 'x2:ok', title: 'הכל עובד' },
   { id: 'x2:code', title: 'לשלוח קוד חדש' },
   { id: 'x2:question', title: 'יש לי שאלה' },
 ];
 
-const hello = (name) => (name ? `שלום ${name}, כאן ליזי, העוזרת של דיוה אוסט.` : 'שלום, כאן ליזי, העוזרת של דיוה אוסט.');
-
-// x2_welcome — the answer to the first message (free text: the lead just wrote).
+// x2_welcome — the answer to the first message, Diva's wording of 06.12
+// (plural, no "אנחנו"); its two buttons are the choice, no voice line.
 export function x2Welcome({ name, link }) {
   return [
-    `${hello(name)} כיף שכתבתם!`,
-    `כדי להתחיל, עונים על שאלון קצר על העסק, בערך 5 דקות: ${link}`,
+    `${name ? `היי, נעים מאוד ${name}!` : 'היי, נעים מאוד!'} אני ליזי, מנהלת האתר הווירטואלית של דיוה, ואני כאן ללוות אתכם בתהליך.`,
+    `כדי להתחיל, לחצו על הקישור וענו על שאלון קצר של כ-5 דקות: ${link}`,
+    'כדאי להכין מראש: פרטי העסק (שם, ח"פ או מספר עוסק, טלפון, מייל ואיש קשר), לוגו ותמונות אם יש.',
     'קוד הכניסה מגיע אליכם בהודעה הבאה.',
-    `מתחילים? ${VOICE_LINE}`,
   ].join('\n');
 }
 
@@ -40,15 +47,15 @@ export function x2Resume({ link, newCode }) {
   return [
     `הנה הקישור לשאלון: ${link}`,
     newCode ? 'קוד כניסה חדש מגיע אליכם בהודעה הבאה.' : 'הקוד נמצא בהודעה הקודמת, והוא בתוקף 10 דקות.',
-    `הכל עובד, או לשלוח קוד חדש? ${VOICE_LINE}`,
+    'הכל עובד, או לשלוח קוד חדש?',
   ].join('\n');
 }
+// "הכל עובד" under the link.
+export const X2_ALL_GOOD = 'מעולה, בהצלחה בשאלון. אני כאן אם תצטרכו משהו.';
 
-// The portal refused a new code: 3 codes an hour per phone.
-export const X2_CODE_WAIT = [
-  'כבר נשלחו כמה קודים בשעה האחרונה, ואפשר לבקש קוד חדש בעוד שעה לכל היותר.',
-  `לשלוח קוד חדש אחר כך? כתבו לי "קוד חדש". ${VOICE_LINE}`,
-].join('\n');
+// The portal refused a new code: 3 codes an hour per phone. Goes with
+// RESEND_BUTTONS: "לשלוח קוד חדש" works again in an hour.
+export const X2_CODE_WAIT = 'כבר נשלחו כמה קודים בשעה האחרונה. אפשר לבקש קוד חדש בעוד שעה לכל היותר, בכפתור "לשלוח קוד חדש".';
 
 // "יש לי שאלה"
 export const X2_ASK = `בשמחה. מה השאלה? ${VOICE_LINE}`;
@@ -71,7 +78,6 @@ export function x2Extended({ keepUntil, link }) {
     `בכיף, הארכתי ב-3 ימים. ההזמנה של האתר שמורה ${until ? `עד ${until}` : 'עוד 3 ימים'}, ועד אז אשלח לכם תזכורת אחת ביום.`,
     `ממשיכים מאיפה שעצרתם: ${link}`,
     'להשלים עכשיו?',
-    VOICE_LINE,
   ].join('\n');
 }
 export function x2ExtendUsed({ link }) {
@@ -122,19 +128,19 @@ export const X2_FREE_TEXT = {
     bullets(p.missing),
     `כשהכל מלא עוברים לתשלום, ומשם מתחילה העבודה על הסקיצות: ${p.link}`,
     'להשלים עכשיו?',
-    `${VOICE_LINE} ${OPT_OUT_LINE}`,
+    OPT_OUT_LINE,
   ].join('\n'),
   x2_pay_reminder: (p) => [
     `${hi(p.name)} כל החומרים לאתר של ${biz(p.business)} מוכנים ומחכים. העבודה על שתי הסקיצות מתחילה מיד אחרי התשלום: ${p.pay_url}`,
     'להשלים עכשיו?',
-    `${VOICE_LINE} ${OPT_OUT_LINE}`,
+    OPT_OUT_LINE,
   ].join('\n'),
   x2_purge_d7: (p) => [
     `${hi(p.name)} ההזמנה של האתר ל${biz(p.business)} שמורה עד ${p.date}, ואחרי זה תימחק.`,
     'מה נשאר:',
     bullets(leftItems(p.missing)),
     `להמשיך מאיפה שעצרתם? ${p.link}`,
-    `${VOICE_LINE} ${OPT_OUT_LINE}`,
+    OPT_OUT_LINE,
   ].join('\n'),
   x2_purge_d5: (p) => [
     `${p.name ? `שלום ${p.name},` : 'שלום,'} נשארו ${p.days_left ?? 5} ימים. ב-${p.date} התשובות והקבצים ששלחתם על ${biz(p.business)} יימחקו.`,
@@ -142,7 +148,7 @@ export const X2_FREE_TEXT = {
     bullets(leftItems(p.missing)),
     `כדי לשמור אותם, משלימים כאן: ${p.link}`,
     'להמשיך עכשיו?',
-    `${VOICE_LINE} ${OPT_OUT_LINE}`,
+    OPT_OUT_LINE,
   ].join('\n'),
   x2_purge_d1: (p) => [
     `${hi(p.name)} מחר התהליך שהתחלתם יימחק כולו: התשובות, הקבצים והפרטים שמסרתם על ${biz(p.business)}. אחרי זה לא תקבלו ממני עוד הודעות.`,
@@ -153,31 +159,26 @@ export const X2_FREE_TEXT = {
     hi(p.name),
     `מעולה, יש את כל מה שצריך לאתר של ${biz(p.business)}. נשאר רק התשלום הראשון: ${priceText(p.price)} לחודש, בלי התחייבות.`,
     'לשלוח קישור לתשלום?',
-    VOICE_LINE,
   ].join('\n'),
   x2_paid: (p) => [
     hi(p.name),
     `התשלום התקבל, תודה. שתי הסקיצות של ${biz(p.business)} יגיעו לכאן עד ${p.due}.`,
     'רוצים להוסיף משהו בינתיים?',
-    VOICE_LINE,
   ].join('\n'),
   x2_sketches_ready: (p) => [
     hi(p.name),
     `שתי הסקיצות של ${biz(p.business)} מוכנות: ${p.url}`,
     'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון. מה בוחרים?',
-    VOICE_LINE,
   ].join('\n'),
   x2_change_ready: (p) => [
     hi(p.name),
     `השינוי "${p.title}" מוכן. כך הוא ייראה: ${p.url}`,
     'לפרסם באתר?',
-    VOICE_LINE,
   ].join('\n'),
   x2_change_live: (p) => [
     hi(p.name),
     `השינוי "${p.title}" באוויר: ${p.url}`,
     'הכל נראה טוב? אנא אשרו.',
-    VOICE_LINE,
   ].join('\n'),
 };
 
@@ -188,10 +189,7 @@ export const X2_FREE_TEXT = {
 // buttons up to 3, 20 characters each. No row and no button "לדבר עם דיוה" — ever.
 export const MENU_BUTTON = 'בחירה מהתפריט';
 // [menu]
-export const menuText = (name) => [
-  `${name ? `שלום ${name}` : 'שלום'}, כאן ליזי, העוזרת של דיוה אוסט. במה אוכל לעזור?`,
-  VOICE_LINE,
-].join('\n');
+export const menuText = (name) => `${name ? `שלום ${name}` : 'שלום'}, כאן ליזי, העוזרת של דיוה אוסט. במה אוכל לעזור?`;
 
 // Main menu of a lead before payment, and of a paying client ([menu]).
 export const MENU_PREPAID = [
@@ -204,6 +202,7 @@ export const MENU_PAID = [
   { id: 'x2m:request', title: 'בקשת עדכון' },
   { id: 'x2m:materials', title: 'שליחת חומרים' },
   { id: 'x2m:billing', title: 'חיוב וביטול' },
+  { id: 'x2m:question', title: 'יש לי שאלה' },
 ];
 export const MENU_MATERIALS = [
   { id: 'x2m:mat:logo', title: 'לוגו' },
@@ -229,10 +228,10 @@ export const MENU_BUTTONS = {
 };
 
 // [unknown] — Diva's fixed sentence, then her question.
-export const X2_UNKNOWN_MSG = [`${X2_UNSURE} רוצים להוסיף פרטים בינתיים?`, VOICE_LINE].join('\n');
+export const X2_UNKNOWN_MSG = `${X2_UNSURE} רוצים להוסיף פרטים בינתיים?`;
 export const X2_UNKNOWN_BUTTONS = [{ id: 'x2u:add', title: 'כן, אוסיף' }, { id: 'x2u:wait', title: 'לא, מחכים' }];
 // [human] — only on an explicit wish to talk to Diva.
-export const X2_HUMAN_MSG = [`${X2_HANDOFF_DIVA} רוצים לכתוב לה על מה מדובר?`, VOICE_LINE].join('\n');
+export const X2_HUMAN_MSG = `${X2_HANDOFF_DIVA} רוצים לכתוב לה על מה מדובר?`;
 export const X2_HUMAN_BUTTONS = [{ id: 'x2h:write', title: 'כן, אכתוב' }, { id: 'x2h:no', title: 'לא צריך' }];
 // After "כן, אוסיף" / "כן, אכתוב": the next message goes to Diva as it is.
 export const X2_WRITE_PROMPT = ['מה להעביר לדיוה?', VOICE_LINE].join('\n');
@@ -307,7 +306,7 @@ export function prepaidStatusText({ status, missing = null, business = null, lin
       ? ['כדי להתקדם חסרים עוד:', bullets(missingLabels(missing)), 'כשהכל מלא עוברים לתשלום, ומשם מתחילה העבודה על הסקיצות. להשלים עכשיו?']
       : [`מה עוד חסר אפשר לראות בשאלון: ${link}`, 'כשהכל מלא עוברים לתשלום, ומשם מתחילה העבודה על הסקיצות. להשלים עכשיו?'])
     : ['יש את כל מה שצריך. נשאר רק התשלום, ומשם מתחילה העבודה על הסקיצות. צריך עוד משהו?'];
-  return [...statusLines({ business, stage, now }), VOICE_LINE].join('\n');
+  return statusLines({ business, stage, now }).join('\n');
 }
 
 // After payment, from Booster's state for the personal area (x_state).
@@ -323,7 +322,7 @@ export function paidStatusText(state) {
     5: 'האתר נבנה לפי הסקיצה שבחרתם, ותקבלו כאן קישור לאישור לפני שהוא עולה.',
     6: left !== null ? `נשארו לכם ${left} בקשות החודש.` : null,
   }[stage];
-  return [...statusLines({ business: state.business_name ?? null, stage, now: [now, 'צריך עוד משהו?'].filter(Boolean) }), VOICE_LINE].join('\n');
+  return statusLines({ business: state.business_name ?? null, stage, now: [now, 'צריך עוד משהו?'].filter(Boolean) }).join('\n');
 }
 
 export const X2_MATERIALS_PROMPT = {
@@ -336,12 +335,9 @@ export const X2_REQUEST_PROMPT = ['מה לשנות באתר?', VOICE_LINE].join(
 
 // "חיוב וביטול", from the same state.
 export function nextChargeText({ next_charge_at, next_charge_ils }) {
-  return [`החיוב הבא: ${dateText(next_charge_at)}, ${priceText(next_charge_ils)}. צריך עוד משהו?`, VOICE_LINE].join('\n');
+  return `החיוב הבא: ${dateText(next_charge_at)}, ${priceText(next_charge_ils)}. צריך עוד משהו?`;
 }
 export function refundText({ refund_until }, now = Date.now()) {
   const open = Date.parse(refund_until) >= now;
-  return [
-    `${open ? `אפשר לקבל החזר מלא עד ${dateText(refund_until)}.` : `תקופת ההחזר המלא הסתיימה ב-${dateText(refund_until)}.`} צריך עוד משהו?`,
-    VOICE_LINE,
-  ].join('\n');
+  return `${open ? `אפשר לקבל החזר מלא עד ${dateText(refund_until)}.` : `תקופת ההחזר המלא הסתיימה ב-${dateText(refund_until)}.`} צריך עוד משהו?`;
 }

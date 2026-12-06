@@ -16,7 +16,7 @@
 // triage decides; a portal answer `quota_short` gets the same three choices.
 //
 // Pure wording and parsing; the flow itself is in agents/client.js.
-import { VOICE_LINE } from './x2-texts.js';
+import { MENU_BUTTONS } from './x2-texts.js';
 
 export const requestsOn = (env = process.env) => env.LIZI_X2_REQUESTS === 'on';
 
@@ -55,7 +55,7 @@ export function echoText(changes, { perMonth } = {}) {
   const ask = units <= 1
     ? `כל אלה נספרים כבקשה אחת מתוך ${Number.isFinite(perMonth) && perMonth > 0 ? perMonth : 10} החודשיות. לבצע?`
     : `בקשה אחת כוללת עד 5 שינויים, ולכן הרשימה הזאת נספרת כ-${units} בקשות. מאשרים ${units} בקשות לביצוע של כל הרשימה?`;
-  return [ECHO_HEAD, numbered(changes), ask, VOICE_LINE].join('\n');
+  return [ECHO_HEAD, numbered(changes), ask].join('\n');
 }
 
 export function echoButtons(n) {
@@ -96,7 +96,6 @@ export function shortText(units, left, perMonth = 10) {
   if (left <= 0) {
     return [
       `${perMonth} העדכונים של החודש נוצלו. אפשר להוסיף עכשיו חבילה של 5 עדכונים ב-${PACK_PRICE}, והיא נשמרת עד שמנצלים אותה. להוסיף?`,
-      VOICE_LINE,
     ].join('\n');
   }
   const leftText = left === 1 ? 'ונשארה לכם החודש בקשה אחת' : `ונשארו לכם החודש ${left} בקשות`;
@@ -105,7 +104,6 @@ export function shortText(units, left, perMonth = 10) {
     `• לבצע עכשיו את ${left * CHANGES_PER_REQUEST} השינויים הראשונים`,
     `• להוסיף 5 עדכונים ב-${PACK_PRICE} ולבצע הכל`,
     '• לחכות לחודש הבא',
-    VOICE_LINE,
   ].join('\n');
 }
 
@@ -138,19 +136,12 @@ export function requestTitle(changes) {
 export const requestDetails = (changes) => numbered(changes);
 
 // After the yes (Lizi's own wording, in the scripts' voice).
-export const OPENED_TEXT = [
-  'מעולה, נשלח לביצוע. כשהשינויים יהיו מוכנים אשלח לכם קישור לראות אותם לפני שהם עולים לאתר. צריך עוד משהו?',
-  VOICE_LINE,
-].join('\n');
+export const OPENED_TEXT = 'מעולה, נשלח לביצוע. כשהשינויים יהיו מוכנים אשלח לכם קישור לראות אותם לפני שהם עולים לאתר. צריך עוד משהו?';
 
-export const WAIT_TEXT = [
-  'אין בעיה, הרשימה לא נשלחה לביצוע. אפשר לשלוח אותה שוב כשתרצו. צריך עוד משהו?',
-  VOICE_LINE,
-].join('\n');
+export const WAIT_TEXT = 'אין בעיה, הרשימה לא נשלחה לביצוע. אפשר לשלוח אותה שוב כשתרצו. צריך עוד משהו?';
+// Under "צריך עוד משהו?": the menu or "הכל בסדר" (a choice: no voice line).
+export const MORE_BUTTONS = [MENU_BUTTONS.menu, MENU_BUTTONS.allGood];
 
 // addon-yes, word for word: the pack goes through Diva and a payment link.
-export const PACK_TEXT = [
-  'הבקשה נשלחה לדיוה לאישור. מכיוון שזו בקשה מותאמת אישית, היא עוברת לדיוה, וברגע שהיא תאשר תקבלו כאן עדכון וקישור לתשלום עבור הבקשה. רוצים להוסיף פרטים בינתיים?',
-  VOICE_LINE,
-].join('\n');
+export const PACK_TEXT = 'הבקשה נשלחה לדיוה לאישור. מכיוון שזו בקשה מותאמת אישית, היא עוברת לדיוה, וברגע שהיא תאשר תקבלו כאן עדכון וקישור לתשלום עבור הבקשה. רוצים להוסיף פרטים בינתיים?';
 export const PACK_BUTTONS = [{ id: 'x2u:add', title: 'כן, אוסיף' }, { id: 'x2u:wait', title: 'לא, מחכים' }];

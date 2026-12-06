@@ -8,7 +8,7 @@
 //     מה מצב האתר → the stage and what is missing, from Booster's lead
 //   after payment (gate.js, a portal contact with an express state):
 //     "תפריט" or a menu tap → the main menu (מה מצב האתר · בקשת עדכון ·
-//     שליחת חומרים · חיוב וביטול); the fixed answers come from Booster's state
+//     שליחת חומרים · חיוב וביטול · יש לי שאלה); the fixed answers come from Booster's state
 //     for the personal area (x_state), read through the portal's signed
 //     GET /bot/x/state. Anything the state does not hold → Diva's "not sure"
 //     sentence and a line to her. Cancelling and the 5-updates pack go on to
@@ -20,7 +20,7 @@ import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
 import { normalizeIlPhone } from '../booster-client.js';
 import {
   menuText, MENU_BUTTON, MENU_PREPAID, MENU_PAID, MENU_MATERIALS, MENU_BILLING, MENU_BUTTONS,
-  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_MATERIALS_PROMPT, X2_REQUEST_PROMPT,
+  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_ASK, X2_MATERIALS_PROMPT, X2_REQUEST_PROMPT,
   stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText,
 } from './x2-texts.js';
 import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS } from './x2-cancel.js';
@@ -106,7 +106,7 @@ export async function handlePrepaidMenu({ businessId, from, text, tap, who, name
       return 'unsure';
     }
     const text2 = prepaidStatusText({ status: lead.status, missing: lead.requiredMissing, link });
-    const buttons = stageOf(lead.status) === 1 ? [MENU_BUTTONS.complete, MENU_BUTTONS.question] : [MENU_BUTTONS.question, MENU_BUTTONS.menu];
+    const buttons = stageOf(lead.status) === 1 ? [MENU_BUTTONS.complete, MENU_BUTTONS.question] : [MENU_BUTTONS.question, MENU_BUTTONS.menu, MENU_BUTTONS.allGood];
     await out.sendButtons({ to: from, text: text2, buttons, businessId });
     return 'status';
   }
@@ -181,6 +181,9 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
     case 'x2m:request':
       await send(X2_REQUEST_PROMPT);
       return { handled: true, done: 'request' };
+    case 'x2m:question':
+      await send(X2_ASK);
+      return { handled: true, done: 'ask' };
     case 'x2m:billing': return list(MENU_BILLING);
     case 'x2u:add': case 'x2h:write':
       await send(X2_WRITE_PROMPT);
@@ -190,11 +193,11 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
       return { handled: true, done: 'done' };
     case 'x2m:bill:next':
       if (!state.next_charge_at || !Number.isFinite(state.next_charge_ils)) return unsure('את מועד החיוב הבא');
-      await send(nextChargeText(state), [MENU_BUTTONS.menu]);
+      await send(nextChargeText(state), [MENU_BUTTONS.menu, MENU_BUTTONS.allGood]);
       return { handled: true, done: 'next_charge' };
     case 'x2m:bill:refund':
       if (!state.refund_until || Number.isNaN(Date.parse(state.refund_until))) return unsure('עד מתי אפשר לקבל החזר מלא');
-      await send(refundText(state, now), [MENU_BUTTONS.menu]);
+      await send(refundText(state, now), [MENU_BUTTONS.menu, MENU_BUTTONS.allGood]);
       return { handled: true, done: 'refund' };
     // E2d (LIZI_X2_CANCEL=on, x2-cancel.js): inside the 30 days, Diva's refund
     // question with its buttons; its yes is the agent's turn (no model). After

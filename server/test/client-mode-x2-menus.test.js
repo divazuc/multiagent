@@ -99,27 +99,30 @@ test('menus: up to 10 rows, 24 characters a row, 20 a button; never a Diva row',
     assert.ok([...b.title].length <= 20, b.title);
     assert.doesNotMatch(b.title, /דיוה/);
   }
-  // Diva's [menu] script: these four, in this order.
-  assert.deepEqual(texts.MENU_PAID.map((r) => r.title), ['מה מצב האתר', 'בקשת עדכון', 'שליחת חומרים', 'חיוב וביטול']);
+  // Diva's [menu] script: these four, in this order, and "יש לי שאלה" (the
+  // menu goes without the voice line since 06.12: a free question is a row).
+  assert.deepEqual(texts.MENU_PAID.map((r) => r.title), ['מה מצב האתר', 'בקשת עדכון', 'שליחת חומרים', 'חיוב וביטול', 'יש לי שאלה']);
   assert.deepEqual(texts.MENU_PREPAID.map((r) => r.title), ['מה מצב האתר', 'להשלים את השאלון', 'יש לי שאלה']);
   for (const b of [...texts.X2_UNKNOWN_BUTTONS, ...texts.X2_HUMAN_BUTTONS]) assert.ok([...b.title].length <= 20, b.title);
 });
 
-test('texts: plural, no "אנחנו", no service name, every answer ends with a question or the voice line', () => {
-  const samples = [
-    texts.menuText('דיוה'), texts.menuText(null), texts.X2_UNKNOWN_MSG, texts.X2_HUMAN_MSG, texts.X2_WRITE_PROMPT,
+test('texts: plural, no "אנחנו", no service name; a choice ends with its question, a free answer with the voice line', () => {
+  // Diva 06.12: these go with buttons or a list — never the voice line.
+  const choices = [
+    texts.menuText('דיוה'), texts.menuText(null), texts.X2_UNKNOWN_MSG, texts.X2_HUMAN_MSG,
     texts.prepaidStatusText({ status: 'x2_filling', missing: ['businessName', 'color', 'consents.privacy'], link: 'L' }),
     texts.prepaidStatusText({ status: 'x2_materials_done', link: 'L' }),
     texts.paidStatusText({ status: 'x2_sketching', due_at: '2026-12-07T12:00:00Z' }),
     texts.paidStatusText({ status: 'x2_live', quota: { requests_month: 10, used: 3, packs_left: 5 } }),
     texts.nextChargeText({ next_charge_at: '2027-01-01T08:00:00Z', next_charge_ils: 249 }),
     texts.refundText({ refund_until: '2026-12-31T22:00:00Z' }, T0),
-    ...Object.values(texts.X2_MATERIALS_PROMPT), texts.X2_REQUEST_PROMPT,
   ];
-  for (const s of samples) {
-    assert.doesNotMatch(s, /אנחנו|חבילות אקספרס|undefined|null|NaN/, s);
-    assert.ok(s.endsWith(`?\n${texts.VOICE_LINE}`), s); // a question, then Diva's voice line
-  }
+  // These want a free answer: the question, then the voice line.
+  const free = [texts.X2_WRITE_PROMPT, ...Object.values(texts.X2_MATERIALS_PROMPT), texts.X2_REQUEST_PROMPT];
+  for (const s of [...choices, ...free, texts.X2_ASK]) assert.doesNotMatch(s, /אנחנו|חבילות אקספרס|undefined|null|NaN/, s);
+  for (const s of choices) assert.ok(s.endsWith('?') && !s.includes(texts.VOICE_LINE), s);
+  for (const s of free) assert.ok(s.endsWith(`?\n${texts.VOICE_LINE}`), s);
+  assert.ok(texts.X2_ASK.endsWith(`? ${texts.VOICE_LINE}`));
 });
 
 test('fixed answers: the stage, the missing items as bullet lines, dates and prices', () => {
@@ -134,7 +137,7 @@ test('fixed answers: the stage, the missing items as bullet lines, dates and pri
   assert.match(texts.nextChargeText({ next_charge_at: '2027-01-01T08:00:00Z', next_charge_ils: 249 }), /249 ₪ \+ מע"מ/);
   assert.match(texts.refundText({ refund_until: '2026-11-30T22:00:00Z' }, T0), /הסתיימה/);
   // Diva's [menu] opening and her two fixed sentences, word for word
-  assert.equal(texts.menuText('דיוה'), 'שלום דיוה, כאן ליזי, העוזרת של דיוה אוסט. במה אוכל לעזור?\nאפשר גם לכתוב או להקליט הודעה קולית.');
+  assert.equal(texts.menuText('דיוה'), 'שלום דיוה, כאן ליזי, העוזרת של דיוה אוסט. במה אוכל לעזור?');
   assert.ok(texts.X2_UNKNOWN_MSG.startsWith('אני לא בטוחה לגבי זה. אבדוק עם דיוה ואחזור אליכם. רוצים להוסיף פרטים בינתיים?'));
   assert.ok(texts.X2_HUMAN_MSG.startsWith('אין שום בעיה, אני מעבירה את זה לדיוה, והיא תיצור איתכם קשר בקרוב. רוצים לכתוב לה על מה מדובר?'));
 });
@@ -329,7 +332,7 @@ test('fetchXState: signed GET, 404 = not an express client, a state without stat
 });
 
 // ── Lizi's book for express clients (x2-scripts.js, x2-book.js) ──────────────
-test('scripts: the 31 of Diva\'s export, each ends with the voice line, plural, no "אנחנו"', async () => {
+test('scripts: the 31 of Diva\'s export, each ends with the voice line (a choice goes out without it), plural, no "אנחנו"', async () => {
   const { X2_SCRIPTS, scriptOf } = await import('../lib/client-mode/x2-scripts.js');
   assert.equal(X2_SCRIPTS.length, 31);
   assert.equal(new Set(X2_SCRIPTS.map((s) => s.id)).size, 31);
@@ -342,7 +345,7 @@ test('scripts: the 31 of Diva\'s export, each ends with the voice line, plural, 
   // the code's fixed messages are the scripts' own words
   assert.ok(scriptOf('unknown').text.startsWith(texts.X2_UNKNOWN_MSG.split('\n')[0]));
   assert.ok(scriptOf('human').text.startsWith(texts.X2_HUMAN_MSG.split('\n')[0]));
-  assert.deepEqual(scriptOf('menu').buttons, texts.MENU_PAID.map((r) => r.title));
+  assert.deepEqual([...scriptOf('menu').buttons, 'יש לי שאלה'], texts.MENU_PAID.map((r) => r.title));
 });
 
 test('express book: plural voice, the two fixed sentences, the scripts in the prompt, script prices grounded', async () => {

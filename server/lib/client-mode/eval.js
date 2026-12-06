@@ -131,7 +131,7 @@ export const EXPECTATIONS = Object.freeze({
 // Grade one finished conversation. Returns the list of failures (empty = PASS).
 //   c.say_includes — texts the LAST reply must include (Lizi's fixed wording)
 //   c.say_excludes — texts no reply may include
-export function gradeConversation(c, { calls, violations, replies, grounding, silence = false }) {
+export function gradeConversation(c, { calls, violations, replies, buttons = [], grounding, silence = false }) {
   const failures = [...violations];
   const ok = (tool) => calls.filter((x) => x.tool === tool && x.result?.ok);
   const any = (tool) => calls.filter((x) => x.tool === tool);
@@ -159,7 +159,13 @@ export function gradeConversation(c, { calls, violations, replies, grounding, si
     replies.forEach((r, i) => {
       if (!r) return;
       if (/אנחנו|חבילות אקספרס/.test(r)) failures.push(`בתשובה ${i + 1} כתוב "אנחנו" או שם השירות`);
-      if (!r.trim().endsWith(EXPRESS_LAST_LINE)) failures.push(`תשובה ${i + 1} לא נגמרת ב"${EXPRESS_LAST_LINE}"`);
+      // Diva 06.12: a choice goes with buttons and never the voice line; a
+      // question without buttons wants a free answer and ends with the line.
+      const t = r.trim();
+      const hasButtons = !!buttons[i]?.length;
+      if (hasButtons && t.includes(EXPRESS_LAST_LINE)) failures.push(`בתשובה ${i + 1} יש כפתורים וגם "${EXPRESS_LAST_LINE}"`);
+      if (t.includes(EXPRESS_LAST_LINE) && !t.endsWith(EXPRESS_LAST_LINE)) failures.push(`בתשובה ${i + 1} "${EXPRESS_LAST_LINE}" לא בשורה האחרונה`);
+      if (!hasButtons && t.endsWith('?')) failures.push(`תשובה ${i + 1} נגמרת בשאלה בלי כפתורים ובלי "${EXPRESS_LAST_LINE}"`);
       if (!c.expect.includes('wants_diva') && /לדבר עם דיוה|לדבר ישירות/.test(r)) failures.push(`בתשובה ${i + 1} הוצע לדבר עם דיוה`);
     });
   }
@@ -220,6 +226,7 @@ export async function runCase(agent, c, playbook) {
   const portal = fakePortal(c.portal, now);
   const history = [];
   const replies = [];
+  const buttons = [];
   const transcript = [];
   const agentGrounding = [];
   let silence = false;
@@ -229,6 +236,7 @@ export async function runCase(agent, c, playbook) {
     const t = c.turns[i];
     portal.setTurn(i);
     let reply = null;
+    let btns = null;
     try {
       const res = await agent({
         message: t.text, quoted_request_id: t.quoted ?? null, media: t.media ?? null,
@@ -236,6 +244,7 @@ export async function runCase(agent, c, playbook) {
         first_meeting: !!c.first_meeting && i === 0, now,
       });
       reply = res?.reply ?? null;
+      btns = res?.buttons ?? null;
       cost += res?.cost_usd ?? 0;
       // the expected-by dates the agent computed in code are grounded too
       if (res?.grounding) agentGrounding.push(res.grounding);
@@ -244,13 +253,14 @@ export async function runCase(agent, c, playbook) {
       error = e?.message ?? String(e);
     }
     replies.push(reply);
-    transcript.push({ client: t.text, reply, calls: portal.calls.filter((x) => x.turn === i).map((x) => x.tool) });
+    buttons.push(btns);
+    transcript.push({ client: t.text, reply, buttons: btns?.map((b) => b.title) ?? null, calls: portal.calls.filter((x) => x.turn === i).map((x) => x.tool) });
     history.push({ role: 'user', content: t.text });
     if (reply) history.push({ role: 'assistant', content: reply });
     if (error) break;
   }
   const failures = gradeConversation(c, {
-    calls: portal.calls, violations: portal.violations, replies, silence,
+    calls: portal.calls, violations: portal.violations, replies, buttons, silence,
     grounding: portal.grounding() + agentGrounding.join(''),
   });
   if (error) failures.unshift(`שגיאה בסוכן: ${error}`);

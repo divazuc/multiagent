@@ -16,7 +16,7 @@
 // The 30 days: Booster's refund_until (personal-area state) when it gives one,
 // else 30 days from paid_at.
 import { scriptOf } from './x2-scripts.js';
-import { X2_HUMAN_BUTTONS, MENU_BUTTONS, VOICE_LINE, dateText } from './x2-texts.js';
+import { X2_HUMAN_BUTTONS, MENU_BUTTONS, withoutVoiceLine, dateText } from './x2-texts.js';
 import { isPlainYes } from './guards.js';
 
 export const cancelOn = (env = process.env) => env.LIZI_X2_CANCEL === 'on';
@@ -36,16 +36,17 @@ export function inRefundWindow(until, now = Date.now()) {
   return now <= Date.parse(until);
 }
 
-export const REFUND_TEXT = scriptOf('refund').text;
+// Diva's scripts; a choice goes out without the voice line (Diva 06.12).
+export const REFUND_TEXT = withoutVoiceLine(scriptOf('refund').text);
 export const REFUND_BUTTONS = [
   { id: 'x2x:yes', title: scriptOf('refund').buttons[0] }, // כן, לבטל ולקבל החזר
   { id: 'x2x:no', title: scriptOf('refund').buttons[1] },  // להמשיך עם האתר
 ];
-export const REFUND_YES_TEXT = scriptOf('refund-yes').text;
+export const REFUND_YES_TEXT = withoutVoiceLine(scriptOf('refund-yes').text);
 export const REFUND_YES_BUTTONS = X2_HUMAN_BUTTONS; // כן, אכתוב · לא צריך
 // No script for "להמשיך עם האתר": a closing line in the scripts' voice.
-export const KEEP_TEXT = ['מעולה, האתר ממשיך כרגיל. צריך עוד משהו?', VOICE_LINE].join('\n');
-export const KEEP_BUTTONS = [MENU_BUTTONS.menu];
+export const KEEP_TEXT = 'מעולה, האתר ממשיך כרגיל. צריך עוד משהו?';
+export const KEEP_BUTTONS = [MENU_BUTTONS.menu, MENU_BUTTONS.allGood];
 
 // The bot's last message was the refund question (also after a shadow-week edit
 // that kept its question).

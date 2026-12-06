@@ -42,11 +42,11 @@ test('count: 3, 5, 6, 11 changes are 1, 1, 2, 3 requests', () => {
   assert.deepEqual([3, 5, 6, 10, 11].map(R.unitsOf), [1, 1, 2, 2, 3]);
 });
 
-test('echo: up to 5 → "one request of 10" (update-ask); more → the count said twice (update-multi); ends with the voice line', () => {
+test('echo: up to 5 → "one request of 10" (update-ask); more → the count said twice (update-multi); a choice: no voice line', () => {
   const one = R.echoText(['א', 'ב', 'ג']);
   assert.match(one, /^הנה מה שהבנתי מהבקשה שלכם:\n1\. א\n2\. ב\n3\. ג\n/);
   assert.ok(one.includes('כל אלה נספרים כבקשה אחת מתוך 10 החודשיות. לבצע?'));
-  assert.ok(one.endsWith(VOICE_LINE));
+  assert.ok(one.endsWith('לבצע?') && !one.includes(VOICE_LINE));
   const multi = R.echoText(seven);
   assert.ok(multi.includes('7. לינק לאינסטגרם'));
   assert.ok(multi.includes('בקשה אחת כוללת עד 5 שינויים, ולכן הרשימה הזאת נספרת כ-2 בקשות. מאשרים 2 בקשות לביצוע של כל הרשימה?'));
