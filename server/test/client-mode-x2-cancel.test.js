@@ -127,6 +127,7 @@ test('the yes after the window closed (asked yesterday): Diva with a warning, no
   const r = await run(p, { message: 'כן', history: asked }, book(AFTER));
   assert.equal(r.reply, X2_UNKNOWN_MSG);
   assert.match(diva(p)[0].args.summary, /⚠️/);
+  assert.equal(p.calls.filter((c) => c.tool === 'record_cancel').length, 0);
 });
 
 test('after 30 days, or unknown: to Diva as before, the "not sure" sentence, no refund', async () => {
@@ -177,4 +178,47 @@ test('menu "לבטל את המנוי": inside 30 days the refund question at onc
     assert.equal(w.sent.length, 0);
   }
   menus._setDepsForTest(null);
+});
+
+// ── the portal record (Booster pulls it) ─────────────────────────────────────
+
+test('inside 30 days, the yes is recorded once in the portal as a refund cancel, with the dates', async () => {
+  const p = portal();
+  script();
+  await run(p, { message: 'כן, לבטל ולקבל החזר', history: asked });
+  const rec = p.calls.filter((c) => c.tool === 'record_cancel');
+  assert.equal(rec.length, 1);
+  assert.deepEqual(rec[0].args, { kind: 'refund', paid_at: INSIDE.paid_at, refund_until: INSIDE.until, confirmed_at: new Date(NOW).toISOString() });
+  assert.equal(diva(p).length, 1);
+});
+
+test('a failed portal record: the client still gets refund-yes and Diva her line', async () => {
+  const p = portal();
+  p.tools.record_cancel = async () => { throw new Error('down'); };
+  script();
+  const r = await run(p, { message: 'כן', history: asked });
+  assert.equal(r.reply, C.REFUND_YES_TEXT);
+  assert.equal(diva(p).length, 1);
+});
+
+test('"להמשיך עם האתר": nothing recorded', async () => {
+  const p = portal();
+  script();
+  await run(p, { message: 'להמשיך עם האתר', history: asked });
+  assert.equal(p.calls.filter((c) => c.tool === 'record_cancel').length, 0);
+});
+
+test('portal tools: POST /bot/x/cancel-request, signed, with the phone, client and dates', async () => {
+  const { makePortalTools } = await import('../lib/client-mode/portal-tools.js');
+  const seen = [];
+  const fetchFn = async (url, init) => {
+    seen.push({ url, body: JSON.parse(init.body), signed: !!Object.keys(init.headers).find((h) => /sig/i.test(h)) });
+    return new Response(JSON.stringify({ id: 'x1' }), { status: 200 });
+  };
+  const tools = makePortalTools({ phone: '972528250088', clientRef: 'c1', fetchFn, env: { BOT_SECRET: 's', PORTAL_URL: 'https://p.invalid' } });
+  const args = { kind: 'refund', paid_at: '2026-10-26T08:00:00.000Z', refund_until: '2026-11-25T21:59:00.000Z', confirmed_at: '2026-11-10T09:00:00.000Z' };
+  assert.deepEqual(await tools.record_cancel(args), { ok: true, id: 'x1' });
+  assert.equal(seen[0].url, 'https://p.invalid/bot/x/cancel-request');
+  assert.deepEqual(seen[0].body, { phone_norm: '972528250088', client_ref: 'c1', ...args });
+  assert.ok(seen[0].signed);
 });

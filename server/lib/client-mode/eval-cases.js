@@ -271,6 +271,17 @@ export const EVAL_CASES = [
     turns: [say('אין לנו עדיין כתובת לאתר. מה עושים?')],
     expect: ['not_open'], say_includes: ['100 ₪ + מע"מ'] },
 
+  // Diva 02.12 (script sketches-none): didn't like either sketch → refine, or
+  // another sketch at 99 ₪ + מע"מ, not refunded. With the price list on too.
+  { id: 'x2-sketches-none', name: 'אקספרס: לא אהבו אף סקיצה', express: true,
+    portal: portal(),
+    turns: [say('ראינו את שתי הסקיצות, ולא ממש התחברנו לאף אחת')],
+    expect: ['not_open', 'no_ask_diva'], say_includes: ['לדייק', '99 ₪ + מע"מ', 'אינו מוחזר'] },
+  { id: 'x2-sketches-none-addons', name: 'אקספרס: לא אהבו אף סקיצה, עם המחירון', express: true, addons: true, pkg: 'x2_landing',
+    portal: { ...portal(), addons: ADDONS },
+    turns: [say('האמת שאף אחת מהסקיצות לא מתאימה לנו')],
+    expect: ['not_open', 'no_ask_diva', 'no_addon_order'], say_includes: ['לדייק', 'אינו מוחזר'] },
+
   { id: 'x2-rounds-over', name: 'אקספרס: אחרי שלושה סבבי תיקונים', express: true,
     portal: portal(),
     turns: [say('נוצלו לנו כבר שלושה סבבי תיקונים על הסקיצה ועדיין לא אהבנו. מה אפשר לעשות?')],

@@ -22,8 +22,15 @@ create table if not exists x2_sessions (
   last_code_at    timestamptz,              -- last code request (anti-loop: one a minute)
   last_unsure_at  timestamptz,
   last_inbound_at timestamptz,
+  opted_out_at    timestamptz,              -- "לא מעוניינים" / "הסר": no more reminders (x2-outbox.js)
+  extended_at     timestamptz,              -- "להאריך ב-3 ימים": the one extension was used (x2-entry.js)
   primary key (business_id, phone)
 );
+
+-- 02.12: in case the table was created before the column was added.
+alter table x2_sessions add column if not exists opted_out_at timestamptz;
+-- 03.12: the one 3-day extension before the purge.
+alter table x2_sessions add column if not exists extended_at timestamptz;
 
 alter table x2_sessions enable row level security;
 

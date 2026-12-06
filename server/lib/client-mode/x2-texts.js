@@ -52,6 +52,35 @@ export const X2_CODE_WAIT = [
 
 // "יש לי שאלה"
 export const X2_ASK = `בשמחה. מה השאלה? ${VOICE_LINE}`;
+// "לא מעוניינים" / "הסר" (spec §9 rule 8): no script of Diva's for it — a short
+// confirmation with no question and no buttons, the purge stays on its day.
+export const X2_OPTED_OUT = 'בסדר, הסרתי אתכם ולא אשלח לכם עוד הודעות. מה שמילאתם עד עכשיו יימחק בסוף 30 הימים. אם תרצו לחזור, אפשר לכתוב לי כאן.';
+
+// "להתחיל מחדש בהמשך" on the last purge warning: no script of Diva's for it —
+// a short confirmation and how to come back, no question and no buttons. "קוד
+// חדש" works before the purge (the link + a code) and after it (the welcome + a code).
+export const X2_LATER = 'בסדר גמור. מה שמילאתם יימחק במועד שכתבתי.\nכשתרצו להתחיל מחדש, כתבו לי כאן "קוד חדש", ואשלח לכם קישור לשאלון וקוד כניסה.';
+
+// "להאריך ב-3 ימים" on the last purge warning (decisions 02.12: once per lead,
+// a daily reminder in the three days, then the warning without the button).
+// No script of Diva's for the answers: the voice of her purge warnings.
+// keepUntil = 'YYYY-MM-DD' from Booster, the last day the order is kept.
+export function x2Extended({ keepUntil, link }) {
+  const until = keepUntil ? ymdDayText(keepUntil) : null;
+  return [
+    `בכיף, הארכתי ב-3 ימים. ההזמנה של האתר שמורה ${until ? `עד ${until}` : 'עוד 3 ימים'}, ועד אז אשלח לכם תזכורת אחת ביום.`,
+    `ממשיכים מאיפה שעצרתם: ${link}`,
+    'להשלים עכשיו?',
+    VOICE_LINE,
+  ].join('\n');
+}
+export function x2ExtendUsed({ link }) {
+  return [
+    'ההארכה של 3 הימים כבר נוצלה, ואי אפשר להאריך שוב.',
+    `רוצים להשלים היום? ${link}`,
+    'ואם לא עכשיו, תמיד אפשר להתחיל תהליך חדש, בהודעה אליי כאן. מה מתאים לכם?',
+  ].join('\n');
+}
 
 // ── Booster's daily board and status messages (E1b, spec §9) ────────────────
 // The free text Lizi sends inside the 24-hour window; outside it the approved
@@ -246,6 +275,13 @@ export function dayText(iso) {
   }).formatToParts(d).map((x) => [x.type, x.value]));
   const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday);
   return `יום ${DAYS[wd]} ${Number(p.day)}.${Number(p.month)} בשעה ${p.hour}:${p.minute}`;
+}
+// A calendar day 'YYYY-MM-DD', e.g. "יום שני 7.12" (no hour).
+export function ymdDayText(ymd) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd ?? ''));
+  if (!m) return null;
+  const wd = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay();
+  return `יום ${DAYS[wd]} ${Number(m[3])}.${Number(m[2])}`;
 }
 export function dateText(iso) {
   const d = new Date(iso);

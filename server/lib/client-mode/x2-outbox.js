@@ -13,6 +13,8 @@
 //   200 { ok, status: 'sent', channel: 'text'|'template', wa_message_id }
 //   200 { ok, status: 'held', channel: 'diva', reason, text }
 //   200 { ok, status: 'skipped', reason }          — nothing went out, and a retry would not change it
+//                                                    (reason 'opted_out': the lead said "הסר" to Lizi — a reminder or a
+//                                                    purge warning never goes out after it; Booster may set contact_opt_out_at)
 //   409 { ok: false, status: 'off' }               — Lizi does not send these yet: Booster keeps its ready message
 //   502 { ok: false, status: 'failed', reason }    — try again
 //
@@ -74,8 +76,10 @@ export const X2_MESSAGES = {
   },
   x2_purge_d1: {
     need: ['link'],
-    // p.extended: the lead already used the one 3-day extension → the warning without its button.
+    // p.extended (Booster's flag, or Lizi's extended_at on the X2 session): the lead already used
+    // the one 3-day extension → the warning without its button, also inside the 24-hour window.
     buttons: [B.today, B.later, B.extend],
+    buttonsExtended: [B.today, B.later],
     template: (p) => (p.extended
       ? { name: 'x2_purge_d1_final', params: [nm(p), bz(p), p.link], buttons: qr(B.today, B.later) }
       : { name: 'x2_purge_d1', params: [nm(p), bz(p), p.link], buttons: qr(B.today, B.later, B.extend) }),
@@ -156,6 +160,19 @@ export function _realDbWith(supabase) {
       const { error } = await supabase.from('x2_outbox_log').update({ ...patch, updated_at: new Date().toISOString() }).eq('event_id', eventId);
       if (error) throw error;
     },
+    // The lead said "לא מעוניינים" / "הסר" to Lizi (x2-entry.js). '*' so a
+    // table without the column (the file not run yet) reads as "not opted out".
+    async optedOut(businessId, phone) {
+      const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
+      if (error) throw error;
+      return Boolean(data?.opted_out_at);
+    },
+    // The lead tapped "להאריך ב-3 ימים" before (x2-entry.js). '*' as above.
+    async extended(businessId, phone) {
+      const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
+      if (error) throw error;
+      return Boolean(data?.extended_at);
+    },
     async lastInbound(businessId, phone) {
       const [s, c] = await Promise.all([
         supabase.from('x2_sessions').select('last_inbound_at').eq('business_id', businessId).eq('phone', phone).maybeSingle(),
@@ -228,6 +245,12 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
       attempts = (prior.attempts ?? 1) + 1;
     }
     const base = { event_id: eventId, business_id: businessId, phone, day, key, kind: reminder ? 'reminder' : 'response', created_at: iso, updated_at: iso };
+    if (reminder && await db.optedOut(businessId, phone)) {
+      // Spec §9 rule 8: no reminder or warning after "הסר"; Booster learns why.
+      if (!prior) await db.claim({ ...base, status: 'skipped', reason: 'opted_out' });
+      else await db.mark(eventId, { status: 'skipped', reason: 'opted_out' });
+      return done({ status: 'skipped', reason: 'opted_out' });
+    }
     if (reminder && (await db.countToday(businessId, phone, day)) > 0) {
       if (!prior) await db.claim({ ...base, status: 'skipped', reason: 'already_today' });
       else await db.mark(eventId, { status: 'skipped', reason: 'already_today' });
@@ -250,15 +273,21 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   try { lastIn = latest(lastIn, await db.lastInbound(businessId, phone)); } catch (e) {
     console.error('[x2-outbox] last inbound read failed — Booster\'s time only:', e.message);
   }
+  if (def.buttonsExtended && !params.extended) {
+    try { params.extended = Boolean(await db.extended?.(businessId, phone)); } catch (e) {
+      console.error('[x2-outbox] extended read failed — Booster flag only:', e.message);
+    }
+  }
   const text = (payload?.text && String(payload.text).trim()) || X2_FREE_TEXT[key](params);
+  const buttons = params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons;
 
   let res;
   let channel;
   try {
     if (inWindow(lastIn, now)) {
       channel = 'text';
-      res = def.buttons.length
-        ? await out.sendButtons({ to, text, buttons: def.buttons, businessId })
+      res = buttons.length
+        ? await out.sendButtons({ to, text, buttons, businessId })
         : await out.sendText({ to, text, businessId });
     } else {
       const tpl = def.template(params);

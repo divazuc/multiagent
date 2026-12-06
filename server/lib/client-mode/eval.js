@@ -97,6 +97,9 @@ export function fakePortal({ client, requests = [], others = [], quota = null, a
     async order_addon(args = {}) {
       return record('order_addon', args, order_fails ? { ok: false, error: 'http_404', status: 404 } : { ok: true, order_id: `ADD-${++seq}` });
     },
+    async record_cancel(args = {}) {
+      return record('record_cancel', args, { ok: true, id: `CAN-${++seq}` });
+    },
   };
 
   return {
