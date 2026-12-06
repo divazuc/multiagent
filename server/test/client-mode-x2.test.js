@@ -240,6 +240,18 @@ test('conversation: a pre-payment x2 lead in Booster → X2 flow', async () => {
   assert.equal(w.sent[0].kind, 'buttons');
 });
 
+test('conversation: the order button again a day later (no package in the words) → the link and a new code, not the "not sure" sentence', async () => {
+  const w = world();
+  await w.say(txt('היי, אני רוצה להתחיל אתר · דף נחיתה'));   // welcome + code 1
+  w.tick(11 * 3600 * 1000);
+  await w.say(txt('היי, אני רוצה להתחיל אתר בחבילות אקספרס'));
+  assert.equal(w.codeCalls.length, 2);
+  assert.match(w.sent.at(-2).text, /express.questionnaire/);
+  assert.equal(w.sent.at(-1).kind, 'code');
+  assert.equal(w.notes.length, 0);
+  assert.equal(w.session().pkg, 'x2_landing');
+});
+
 test('conversation: repeat requests for a code — one a minute, then the portal limit, never a loop', async () => {
   const w = world();
   await w.say(txt('X2-L'));                       // welcome + code 1

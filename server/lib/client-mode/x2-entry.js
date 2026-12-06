@@ -67,6 +67,9 @@ export function parseX2(text) {
 }
 
 export const asksForCode = (text) => /קוד/.test(String(text ?? ''));
+// The site's order button again from a lead who already got the welcome
+// ("היי, אני רוצה להתחיל אתר בחבילות אקספרס"): the link and a new code, never the "not sure" sentence.
+export const wantsStart = (text) => /להתחיל אתר|רוצ\S* להתחיל/.test(String(text ?? ''));
 // "הסר" / "לא מעוניינים" as the whole message (spec §9 rule 8) — never a word
 // inside a longer question ("מה קורה אם לא מעוניינים בדומיין?").
 const OPT_OUT_RE = /^(?:הסר|הסירו|תסירו|להסיר|הסר אותי|הסירו אותי|תסירו אותי|לא מעוניין|לא מעוניינת|לא מעוניינים|לא מעונינים|לא מעונין|stop)$/i;
@@ -318,7 +321,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
 
   // 4. The code again: an X2 code, "קוד", "לשלוח קוד חדש", or "מתחילים" after the code expired.
   const lastCodeLive = row.last_code_at && now - Date.parse(row.last_code_at) < CODE_TTL_MS;
-  const wantsCode = tap === 'x2:code' || menuId === 'x2m:resume' || x2 || asksForCode(text) || (tap === 'x2:start' && !lastCodeLive);
+  const wantsCode = tap === 'x2:code' || menuId === 'x2m:resume' || x2 || asksForCode(text) || wantsStart(text) || (tap === 'x2:start' && !lastCodeLive);
   if (tap === 'x2:start' && lastCodeLive) {
     await save();
     await out.sendButtons({ to: from, text: x2Resume({ link, newCode: false }), buttons: RESEND_BUTTONS, businessId });
