@@ -122,6 +122,7 @@ export const X2_BUTTONS = {
   // The three choices when the month's requests do not cover the list (fixed titles for the templates; the free
   // text's own titles say how many, shortButtons below). The ids are the ones of Lizi's own quota message.
   shortPart: { id: 'x2r:part', title: 'רק הראשונים' },
+  shortPartOne: { id: 'x2r:part', title: 'רק הראשון' },
   shortPack: { id: 'x2r:pack', title: 'להוסיף 5 עדכונים' },
   shortPackYes: { id: 'x2r:pack', title: 'כן, להוסיף' },
   shortWait: { id: 'x2r:wait', title: 'לחכות לחודש הבא' },
@@ -186,7 +187,7 @@ export const X2_FREE_TEXT = {
   ].join('\n'),
   x2_change_live: (p) => [
     hi(p.name),
-    `השינוי "${p.title}" באוויר: ${p.url}`,
+    `השינוי "${p.title}" עלה לאתר: ${p.url}`,
     'הכל נראה טוב? אנא אשרו.',
   ].join('\n'),
   // A change request the client sent (from Lizi or the personal area), after Booster sorted it (x2-request-updates.ts):
@@ -207,6 +208,17 @@ export const X2_FREE_TEXT = {
     `העבודה על הבקשה לאתר של ${biz(p.business)} התחילה. כשהשינוי יעלה לאתר אשלח לכם הודעה עם קישור.`,
     'צריך עוד משהו?',
   ].join('\n'),
+  x2_pack_link: (p) => [
+    hi(p.name),
+    `זה הקישור לתשלום על 5 העדכונים הנוספים (${PACK_PRICE}): ${p.pay_url}`,
+    `העדכונים לניצול תוך ${PACK_DAYS} יום מרגע התשלום, ומיד אחרי התשלום הרשימה שלכם עוברת לעבודה.`,
+    'צריך עוד משהו?',
+  ].join('\n'),
+  x2_pack_paid: (p) => [
+    hi(p.name),
+    `קיבלתי את התשלום והרחבתי את החבילה ב-5 עדכונים. אפשר לנצל אותם עד ${p.until} (${PACK_DAYS} יום מהתשלום).`,
+    'הרשימה שלכם עוברת עכשיו לעבודה. צריך עוד משהו?',
+  ].join('\n'),
 };
 
 // "בקשה אחת" / "3 בקשות" — a request's size, and what is left of the month (also the template params).
@@ -225,18 +237,22 @@ export const CHANGES_PER_REQUEST = 5;
 export const PACK_PRICE = '49 ₪ + מע"מ';
 export const SHORT_MARK = 'מה מתאים לכם?';
 export const NONE_MARK = 'העדכונים של החודש נוצלו';
+export const PACK_DAYS = 60;
+// The first choice says what is left in fact (Diva 16.12): "השינוי הראשון" / "2 השינויים הראשונים" — the part that
+// opens now is that many changes from the top of the list (agents/client.js).
+export const firstChanges = (left) => (left === 1 ? 'השינוי הראשון' : `${left} השינויים הראשונים`);
 
 export function shortText(units, left, perMonth = 10) {
   if (left <= 0) {
     return [
-      `${perMonth} העדכונים של החודש נוצלו. אפשר להוסיף עכשיו חבילה של 5 עדכונים ב-${PACK_PRICE}, והיא נשמרת עד שמנצלים אותה. להוסיף?`,
+      `${perMonth} העדכונים של החודש נוצלו. אפשר להוסיף עכשיו חבילה של 5 עדכונים ב-${PACK_PRICE}, והעדכונים לניצול תוך ${PACK_DAYS} יום מרגע התשלום. להוסיף?`,
     ].join('\n');
   }
   const leftText = left === 1 ? 'ונשארה לכם החודש בקשה אחת' : `ונשארו לכם החודש ${left} בקשות`;
   return [
     `הרשימה נספרת כ-${units} בקשות, ${leftText}. ${SHORT_MARK}`,
-    `• לבצע עכשיו את ${left * CHANGES_PER_REQUEST} השינויים הראשונים`,
-    `• להוסיף 5 עדכונים ב-${PACK_PRICE} ולבצע הכל`,
+    `• לבצע עכשיו את ${firstChanges(left)}`,
+    `• להוסיף 5 עדכונים ב-${PACK_PRICE}, לניצול תוך ${PACK_DAYS} יום מהתשלום, ולבצע הכל`,
     '• לחכות לחודש הבא',
   ].join('\n');
 }
@@ -244,7 +260,7 @@ export function shortText(units, left, perMonth = 10) {
 export function shortButtons(left) {
   const pack = { id: 'x2r:pack', title: left <= 0 ? 'כן, להוסיף' : 'להוסיף 5 עדכונים' };
   const wait = { id: 'x2r:wait', title: 'לחכות לחודש הבא' };
-  return left <= 0 ? [pack, wait] : [{ id: 'x2r:part', title: `רק ${left * CHANGES_PER_REQUEST} הראשונים` }, pack, wait];
+  return left <= 0 ? [pack, wait] : [{ id: 'x2r:part', title: left === 1 ? 'רק הראשון' : `רק ${left} הראשונים` }, pack, wait];
 }
 
 // ── E2: Lizi's menus and fixed answers ──────────────────────────────────────

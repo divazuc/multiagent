@@ -71,13 +71,16 @@ test('quota left = month - used + packs; unknown → null', () => {
 test('short quota: three choices with the pack price; none left → Diva\'s quota script', () => {
   const t = R.shortText(2, 1);
   assert.ok(t.includes('הרשימה נספרת כ-2 בקשות, ונשארה לכם החודש בקשה אחת. מה מתאים לכם?'));
-  assert.ok(t.includes('• לבצע עכשיו את 5 השינויים הראשונים'));
-  assert.ok(t.includes('• להוסיף 5 עדכונים ב-49 ₪ + מע"מ ולבצע הכל'));
+  assert.ok(t.includes('• לבצע עכשיו את השינוי הראשון'));
+  assert.ok(t.includes('• להוסיף 5 עדכונים ב-49 ₪ + מע"מ, לניצול תוך 60 יום מהתשלום, ולבצע הכל'));
+  assert.ok(R.shortText(3, 2).includes('• לבצע עכשיו את 2 השינויים הראשונים'));
+  assert.deepEqual(R.shortButtons(2).map((b) => b.title), ['רק 2 הראשונים', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא']);
+  assert.ok(R.shortText(1, 0).includes('והעדכונים לניצול תוך 60 יום מרגע התשלום. להוסיף?'));
   assert.ok(t.includes('• לחכות לחודש הבא'));
   assert.ok(R.isShortMessage(t));
   assert.ok(R.shortText(3, 2).includes('ונשארו לכם החודש 2 בקשות'));
   assert.ok(R.shortText(1, 0).startsWith('10 העדכונים של החודש נוצלו.'));
-  assert.deepEqual(['רק 5 הראשונים', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא', 'כן, להוסיף', 'מה?'].map(R.shortChoice), ['part', 'pack', 'wait', 'pack', null]);
+  assert.deepEqual(['רק הראשון', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא', 'כן, להוסיף', 'מה?'].map(R.shortChoice), ['part', 'pack', 'wait', 'pack', null]);
 });
 
 // ── the agent ────────────────────────────────────────────────────────────────
@@ -131,19 +134,19 @@ test('not a plain yes on the echo ("לא, רגע…") → the agent answers, not
   assert.deepEqual(R.parseEcho(res.reply), ['כותרת חדשה', 'שעות פתיחה']); // the corrected list, straight away
 });
 
-test('quota short → no request, the three choices; "only the first 5" → opens 5 changes as 1 request', async () => {
+test('quota short → no request, the three choices; "only the first" → opens the first change as 1 request (Diva 16.12)', async () => {
   script();
   const portal = portalWith({ requests_month: 10, used: 9, packs_left: 0 });
   const echo = R.echoText(seven);
   const r1 = await run(portal, { message: 'כן', history: [{ role: 'user', content: '...' }, { role: 'assistant', content: echo }] });
   assert.equal(opens(portal).length, 0);
   assert.ok(R.isShortMessage(r1.reply));
-  assert.deepEqual(r1.buttons.map((b) => b.title), ['רק 5 הראשונים', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא']);
+  assert.deepEqual(r1.buttons.map((b) => b.title), ['רק הראשון', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא']);
   const history = [{ role: 'user', content: '...' }, { role: 'assistant', content: echo }, { role: 'user', content: 'כן' }, { role: 'assistant', content: r1.reply }];
-  const r2 = await run(portal, { message: 'רק 5 הראשונים', history });
+  const r2 = await run(portal, { message: 'רק הראשון', history });
   const [o] = opens(portal);
   assert.equal(o.args.units, 1);
-  assert.deepEqual(o.args.changes, seven.slice(0, 5));
+  assert.deepEqual(o.args.changes, seven.slice(0, 1));
   assert.equal(r2.reply, R.OPENED_TEXT);
 });
 

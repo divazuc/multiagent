@@ -99,7 +99,7 @@ export const isShortMessage = (text) => {
 export function shortChoice(message) {
   const t = String(message ?? '').trim();
   if (!t) return null;
-  if (/הראשונים|רק את ה?\d|חלק עכשיו/.test(t)) return 'part';
+  if (/הראשון|רק את ה?\d|חלק עכשיו/.test(t)) return 'part';
   if (/לחכות|נחכה|חודש הבא/.test(t)) return 'wait';
   if (/להוסיף|תוסיפי|חבילה|^כן[\s,.!]*$|^כן, להוסיף/.test(t)) return 'pack';
   return null;

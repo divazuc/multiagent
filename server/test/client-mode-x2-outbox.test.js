@@ -34,6 +34,8 @@ const PARAMS = {
   x2_change_live: { title: 'החלפת תמונה', url: 'https://example.com' },
   x2_request_received: { business: 'סטודיו בדיקה', state: 'queued', units: 1, left: 9 },
   x2_request_started: { business: 'סטודיו בדיקה' },
+  x2_pack_link: { pay_url: 'https://booster.divdev.co/pay/abc' },
+  x2_pack_paid: { until: 'יום ראשון 14.2' },
 };
 
 function world({ optedOut = false, extended = false, on = true, approved = '', lastInbound = null, standdown = false, logDown = false, sendOk = true } = {}) {
@@ -295,8 +297,8 @@ test('a change request\'s updates: received in each state, started — answers t
   await recv({ state: 'short', units: 3, left: 1 }, 's');
   m = w.sent.at(-1);
   assert.match(m.text, /הרשימה נספרת כ-3 בקשות, ונשארה לכם החודש בקשה אחת\. מה מתאים לכם\?/);
-  assert.match(m.text, /לבצע עכשיו את 5 השינויים הראשונים/);
-  assert.deepEqual(m.buttons.map((b) => b.title), ['רק 5 הראשונים', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא']);
+  assert.match(m.text, /לבצע עכשיו את השינוי הראשון/);
+  assert.deepEqual(m.buttons.map((b) => b.title), ['רק הראשון', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא']);
   await recv({ state: 'short', units: 1, left: 0 }, 's0');
   assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), ['x2r:pack', 'x2r:wait']);
   assert.match(w.sent.at(-1).text, /העדכונים של החודש נוצלו/);
@@ -322,10 +324,11 @@ test('a change request\'s updates outside the 24 hours: the template of the stat
   assert.equal(held.sent.length, 0);
   assert.match(held.notes[0], /דיוה עוברת עליה קודם/);
 
-  const w = world({ approved: 'x2_request_queued,x2_request_short,x2_request_none,x2_request_review,x2_request_started' });
+  const w = world({ approved: 'x2_request_queued,x2_request_short_1,x2_request_short,x2_request_none,x2_request_review,x2_request_started' });
   const cases = [
     [{ state: 'queued', units: 1, left: 9 }, 'x2_request_queued', ['דיוה', 'סטודיו בדיקה', 'בקשה אחת', '9']],
-    [{ state: 'short', units: 3, left: 2 }, 'x2_request_short', ['דיוה', 'סטודיו בדיקה', '3 בקשות', '2', '10']],
+    [{ state: 'short', units: 3, left: 1 }, 'x2_request_short_1', ['דיוה', 'סטודיו בדיקה', '3 בקשות']],
+    [{ state: 'short', units: 3, left: 2 }, 'x2_request_short', ['דיוה', 'סטודיו בדיקה', '3 בקשות', '2', '2 השינויים הראשונים']],
     [{ state: 'short', units: 2, left: 0 }, 'x2_request_none', ['דיוה', 'סטודיו בדיקה']],
     [{ state: 'review', units: 0, left: 9 }, 'x2_request_review', ['דיוה', 'סטודיו בדיקה']],
   ];
@@ -337,4 +340,25 @@ test('a change request\'s updates outside the 24 hours: the template of the stat
   await w.push('x2_request_started');
   assert.equal(w.sent.at(-1).templateName, 'x2_request_started');
   assert.deepEqual(w.sent.at(-1).buttonParams.map((b) => b.value), ['x2m:menu', 'x2m:ok']);
+});
+
+test('the 5-updates pack: the payment link, then "paid" with the last day — free text or template', async () => {
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+  await w.push('x2_pack_link', { lead: { status: 'x2_live' } });
+  assert.match(w.sent.at(-1).text, /הקישור לתשלום על 5 העדכונים הנוספים \(49 ₪ \+ מע"מ\): https:\/\/booster\.divdev\.co\/pay\/abc/);
+  assert.match(w.sent.at(-1).text, /לניצול תוך 60 יום מרגע התשלום/);
+  await w.push('x2_pack_paid', { lead: { status: 'x2_live' } });
+  assert.match(w.sent.at(-1).text, /קיבלתי את התשלום והרחבתי את החבילה ב-5 עדכונים\. אפשר לנצל אותם עד יום ראשון 14\.2/);
+  assert.equal((await w.push('x2_pack_link', { params: {} })).body.reason, 'missing_params');
+
+  const t = world({ approved: 'x2_pack_link,x2_pack_paid' });
+  await t.push('x2_pack_paid');
+  assert.equal(t.sent.at(-1).templateName, 'x2_pack_paid');
+  assert.deepEqual(t.sent.at(-1).bodyParams, ['דיוה', 'יום ראשון 14.2']);
+});
+
+test('the change is on the site: "עלה לאתר" with the link (Diva 16.12)', async () => {
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+  await w.push('x2_change_live');
+  assert.match(w.sent.at(-1).text, /השינוי "החלפת תמונה" עלה לאתר: https:\/\/example\.com/);
 });

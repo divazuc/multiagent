@@ -28,7 +28,7 @@
 import { normalizeIlPhone } from '../booster-client.js';
 import { waPhone, inWindow } from './updates.js';
 import { X2_PREPAID_STATUSES } from './x2-entry.js';
-import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, CHANGES_PER_REQUEST } from './x2-texts.js';
+import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges } from './x2-texts.js';
 
 export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
 
@@ -121,8 +121,11 @@ export const X2_MESSAGES = {
     buttonsOf: (p) => (p.state === 'short' ? shortButtons(Number(p.left)) : [B.menu, B.allGood]),
     template: (p) => {
       const left = Math.max(0, Number(p.left) || 0);
-      if (p.state === 'short' && left > 0) {
-        return { name: 'x2_request_short', params: [nm(p), bz(p), unitsText(p.units), String(left), String(left * CHANGES_PER_REQUEST)], buttons: qr(B.shortPart, B.shortPack, B.shortWait) };
+      if (p.state === 'short' && left === 1) {
+        return { name: 'x2_request_short_1', params: [nm(p), bz(p), unitsText(p.units)], buttons: qr(B.shortPartOne, B.shortPack, B.shortWait) };
+      }
+      if (p.state === 'short' && left > 1) {
+        return { name: 'x2_request_short', params: [nm(p), bz(p), unitsText(p.units), String(left), firstChanges(left)], buttons: qr(B.shortPart, B.shortPack, B.shortWait) };
       }
       if (p.state === 'short') return { name: 'x2_request_none', params: [nm(p), bz(p)], buttons: qr(B.shortPackYes, B.shortWait) };
       if (p.state === 'review') return { name: 'x2_request_review', params: [nm(p), bz(p)], buttons: qr(B.menu, B.allGood) };
@@ -133,6 +136,18 @@ export const X2_MESSAGES = {
     need: [],
     buttons: [B.menu, B.allGood],
     template: (p) => ({ name: 'x2_request_started', params: [nm(p), bz(p)], buttons: qr(B.menu, B.allGood) }),
+  },
+  // The 5-updates pack the client chose (Booster 208b5dc7): the one-time payment link, then "paid" with the last day
+  // to use them (`until`, e.g. "יום ראשון 14.2"). Answers to the client's own choice, not reminders.
+  x2_pack_link: {
+    need: ['pay_url'],
+    buttons: [B.menu, B.allGood],
+    template: (p) => ({ name: 'x2_pack_link', params: [nm(p), p.pay_url], buttons: qr(B.menu, B.allGood) }),
+  },
+  x2_pack_paid: {
+    need: ['until'],
+    buttons: [B.menu, B.allGood],
+    template: (p) => ({ name: 'x2_pack_paid', params: [nm(p), p.until], buttons: qr(B.menu, B.allGood) }),
   },
 };
 const REQUEST_STATES = new Set(['queued', 'short', 'review']);
