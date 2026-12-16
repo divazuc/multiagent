@@ -12,7 +12,7 @@ import * as boosterClientReal from '../booster-client.js';
 import { realLeadName } from '../booster-client.js';
 import { hebDateDMY } from '../heb-date.js';
 
-// Test seam — same convention as booster-webhook.js's _setSendForTest:
+// Test seam (inject a stub sender in tests):
 // production always uses the real HTTP client; tests inject a stub so
 // success/idempotent/not-found paths can be asserted without a network call.
 let boosterClient = boosterClientReal;
