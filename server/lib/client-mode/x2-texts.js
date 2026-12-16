@@ -109,6 +109,9 @@ export const X2_BUTTONS = {
   sendPayLink: { id: 'x2:paylink', title: 'כן, לשלוח קישור' },
   noThanks: { id: 'x2p:no', title: 'לא, מחכים לסקיצות' },
   addMaterials: { id: 'x2p:add', title: 'שליחת חומרים' },
+  // After payment, before the sketches start (16.12): the client confirms in WhatsApp.
+  confirmStart: { id: 'x2p:go', title: 'מאשרים, מתחילים' },
+  addMore: { id: 'x2p:more', title: 'רוצים להוסיף משהו' },
   sketch1: { id: 'x2s:1', title: 'בוחרים בסקיצה 1' },
   sketch2: { id: 'x2s:2', title: 'בוחרים בסקיצה 2' },
   sketchNotes: { id: 'x2s:notes', title: 'רוצים תיקונים' },
@@ -117,6 +120,33 @@ export const X2_BUTTONS = {
   liveOk: { id: 'x2c:ok', title: 'מאושר' },
   liveNote: { id: 'x2c:note', title: 'יש הערה' },
 };
+
+// ── After payment: the summary, additions, and the confirm (16.12) ───────────
+// Booster holds the sketch task until the client confirms in WhatsApp. Wording
+// NOT approved by Diva yet: nothing of it reaches a real client before she does.
+// p.summary is one line from Booster (parts joined by ' · ').
+export function x2PaidConfirm(p) {
+  return [
+    hi(p.name),
+    'התשלום התקבל, תודה!',
+    `זה מה שיש לי על ${biz(p.business)}:`,
+    String(p.summary ?? '').trim(),
+    'רוצים להוסיף משהו לפני שמתחילים את הסקיצות? אפשר לכתוב או להקליט הודעה קולית.',
+    `כשתאשרו, שתי הסקיצות יגיעו לכאן תוך 48 שעות עבודה (אם תאשרו עכשיו: עד ${p.due}).`,
+  ].join('\n');
+}
+// "רוצים להוסיף משהו": the free answer goes to the lead in Booster.
+export const X2_CONFIRM_ADD_PROMPT = `בשמחה, מה להוסיף? ${VOICE_LINE}`;
+// After each addition.
+export const X2_CONFIRM_ADDED = 'הוספתי, תודה. עוד משהו, או שמתחילים את הסקיצות?';
+// After the confirm; dueIso = Booster's sketch_due_at.
+export function x2ConfirmStarted({ dueIso, already = false }) {
+  const when = dueIso ? dayText(dueIso) : null;
+  return [
+    already ? 'העבודה על הסקיצות כבר התחילה.' : 'מעולה, מתחילים את הסקיצות!',
+    when ? `שתי הסקיצות יגיעו לכאן עד ${when}.` : 'שתי הסקיצות יגיעו לכאן תוך 48 שעות עבודה.',
+  ].join('\n');
+}
 
 // key → (params) => text. params: { name, business, missing[], later[], link,
 // pay_url, package_name, price, date, days_left, due, url, title, variant }
@@ -160,11 +190,11 @@ export const X2_FREE_TEXT = {
     `מעולה, יש את כל מה שצריך לאתר של ${biz(p.business)}. נשאר רק התשלום הראשון: ${priceText(p.price)} לחודש, בלי התחייבות.`,
     'לשלוח קישור לתשלום?',
   ].join('\n'),
-  x2_paid: (p) => [
+  x2_paid: (p) => (p.confirm === true ? x2PaidConfirm(p) : [
     hi(p.name),
     `התשלום התקבל, תודה. שתי הסקיצות של ${biz(p.business)} יגיעו לכאן עד ${p.due}.`,
     'רוצים להוסיף משהו בינתיים?',
-  ].join('\n'),
+  ].join('\n')),
   x2_sketches_ready: (p) => [
     hi(p.name),
     `שתי הסקיצות של ${biz(p.business)} מוכנות: ${p.url}`,

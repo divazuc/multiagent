@@ -87,6 +87,17 @@ export const X2_META_TEMPLATES = {
     example: ['דנה', 'סטודיו דנה לפילאטיס', 'יום רביעי 17.12'],
     buttons: qr('שליחת חומרים', 'לא, מחכים לסקיצות'),
   },
+  // 16.12, NOT approved by Diva and NOT submitted yet: after payment, the summary
+  // and the confirm that starts the sketches (x2-confirm.js). Submit only with
+  // her approval: scripts/create-x2-templates.mjs <waba> x2_paid_confirm
+  x2_paid_confirm: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'התשלום התקבל, תודה!', 'זה מה שיש לי על {{2}}: {{3}}',
+      'רוצים להוסיף משהו לפני שמתחילים את הסקיצות? אפשר לכתוב או להקליט הודעה קולית.',
+      'כשתאשרו, שתי הסקיצות יגיעו לכאן תוך 48 שעות עבודה (אם תאשרו עכשיו: עד {{4}}).'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס', 'דף נחיתה · שיעורי פילאטיס בתל אביב · צבעים: ירוק ושמנת · לוגו ו-6 תמונות', 'יום רביעי 17.12'],
+    buttons: qr('מאשרים, מתחילים', 'רוצים להוסיף משהו'),
+  },
   x2_sketches_ready: {
     category: 'UTILITY',
     body: ['שלום {{1}}, כאן ליזי.', 'שתי הסקיצות של {{2}} מוכנות: {{3}}', 'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון.', VOICE, 'מה בוחרים?'].join('\n'),

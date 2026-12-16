@@ -11,6 +11,7 @@ process.env.SUPABASE_URL = 'http://supabase.invalid';
 process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
 
 const gate = await import('../lib/client-mode/gate.js');
+gate._setConfirmWaitForTest(async () => false); // x2-confirm.js has its own tests
 const x2 = await import('../lib/client-mode/x2-entry.js');
 const menus = await import('../lib/client-mode/x2-menus.js');
 const texts = await import('../lib/client-mode/x2-texts.js');

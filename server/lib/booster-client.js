@@ -270,6 +270,38 @@ export async function optOutX2Lead({ phone, at }) {
   }
 }
 
+// After payment Booster holds the sketch task until the client confirms in
+// WhatsApp (16.12). Lizi sends what the client adds meanwhile, and the confirm:
+//   POST /api/bot/x2/start
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm, action: 'add', text, kind: 'text'|'voice', message_id }
+//     → 200 { ok, count } | { ok, repeat }
+//   body { phone_norm, action: 'confirm', message_id }
+//     → 200 { ok, confirmed_at, sketch_due_at, queued } | { ok, already: true, … }
+//   → 409 { error: 'already_started' | 'not_waiting' | 'wrong_status' } · 404 / 401 / 400 { error }
+// NEVER throws — resolves { ok:true, data } | { ok:false, error }.
+export const X2_START_TIMEOUT_MS = 5000;
+
+export async function x2StartAction({ phone, action, text, kind, messageId }) {
+  try {
+    const body = action === 'add'
+      ? { phone_norm: normalizeIlPhone(phone), action, text, kind, message_id: messageId }
+      : { phone_norm: normalizeIlPhone(phone), action, message_id: messageId };
+    const res = await fetch(`${BASE()}/api/bot/x2/start`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(X2_START_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok === true) return { ok: true, data };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
 // Lizi's messages to Diva (decisions 06.11 §7) — a Booster notification by her
 // settings per kind, Telegram as backup (lib/client-mode/notify.js decides):
 //   POST /api/bot/notify

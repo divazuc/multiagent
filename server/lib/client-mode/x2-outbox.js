@@ -92,10 +92,17 @@ export const X2_MESSAGES = {
       buttons: qr(B.sendPayLink, B.question),
     }),
   },
+  // p.confirm === true (Booster, 16.12): the summary of what was collected and the
+  // confirm button; the sketch task waits in Booster for the confirm (x2-confirm.js).
+  // Without it (older leads): today's message.
   x2_paid: {
     need: ['due'],
+    needConfirm: ['summary'],
     buttons: [B.addMaterials, B.noThanks],
-    template: (p) => ({ name: 'x2_paid', params: [nm(p), bz(p), p.due], buttons: qr(B.addMaterials, B.noThanks) }),
+    buttonsConfirm: [B.confirmStart, B.addMore],
+    template: (p) => (p.confirm === true
+      ? { name: 'x2_paid_confirm', params: [nm(p), bz(p), p.summary, p.due], buttons: qr(B.confirmStart, B.addMore) }
+      : { name: 'x2_paid', params: [nm(p), bz(p), p.due], buttons: qr(B.addMaterials, B.noThanks) }),
   },
   x2_sketches_ready: {
     need: ['url'],
@@ -117,7 +124,9 @@ export const X2_MESSAGES = {
 const present = (v) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null && String(v).trim() !== '');
 export function missingParams(key, params) {
   // 'missing' may be empty on a purge warning ("רק התשלום"); it must be a list when given.
-  return (X2_MESSAGES[key]?.need ?? []).filter((k) => {
+  const def = X2_MESSAGES[key];
+  const need = [...(def?.need ?? []), ...(params.confirm === true ? def?.needConfirm ?? [] : [])];
+  return need.filter((k) => {
     if (k === 'missing') return !(Array.isArray(params.missing) && params.missing.length);
     return !present(params[k]);
   });
@@ -220,6 +229,9 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   const def = X2_MESSAGES[key];
   const params = { name: lead?.name ?? null, ...(payload?.params ?? {}) };
   if (key === 'x2_materials_daily') params.variant = Number(params.variant) === 2 ? 2 : 1;
+  // One line for a template param: no line breaks, up to 500 characters.
+  if (params.summary != null) params.summary = String(params.summary).replace(/\s*[\r\n]+\s*/g, ' · ').replace(/\s{2,}/g, ' ').trim().slice(0, 500);
+  const confirm = key === 'x2_paid' && params.confirm === true;
   if (!def) return done({ status: 'skipped', reason: 'unknown_key' });
   const phone = normalizeIlPhone(lead?.phone ?? payload?.phone);
   const to = phone ? waPhone(phone) : null;
@@ -279,7 +291,15 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
     }
   }
   const text = (payload?.text && String(payload.text).trim()) || X2_FREE_TEXT[key](params);
-  const buttons = params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons;
+  const buttons = confirm ? def.buttonsConfirm
+    : params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons;
+  // From here the lead's text, voice note or confirm goes to Booster (x2-confirm.js).
+  const markWaiting = async () => {
+    if (!confirm) return;
+    try { await (deps.markConfirmWait ?? (await import('./x2-confirm.js')).markConfirmWait)({ businessId, phone, at: new Date(now).toISOString() }); } catch (e) {
+      console.error('[x2-outbox] confirm wait not saved:', e.message);
+    }
+  };
 
   let res;
   let channel;
@@ -296,6 +316,7 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
         await out.notify(`📭 ליזי · הודעה ל${who} לא יצאה: הוא לא כתב ב-24 השעות האחרונות, והנוסח הקבוע הזה עוד לא אושר בוואטסאפ. אפשר לשלוח בעצמך:\n\n${text}`)
           .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
         await mark({ status: 'held', channel: 'diva', reason: 'template_not_approved' });
+        await markWaiting(); // Diva sends it herself; the client's answer still reaches Booster
         return done({ status: 'held', channel: 'diva', reason: 'template_not_approved', text });
       }
       channel = 'template';
@@ -311,5 +332,6 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
     return done({ status: 'failed', reason: 'send_failed' }, 502);
   }
   await mark({ status: 'sent', channel, wa_message_id: id, sent_at: new Date(now).toISOString() });
+  await markWaiting();
   return done({ status: 'sent', channel, wa_message_id: id });
 }

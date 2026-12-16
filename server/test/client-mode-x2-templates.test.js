@@ -17,6 +17,7 @@ for (const def of Object.values(X2_MESSAGES)) {
   sent.push(def.template(sample));
   if (def.template({ ...sample, variant: 2 }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, variant: 2 }));
   if (def.template({ ...sample, extended: true }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, extended: true }));
+  if (def.template({ ...sample, confirm: true, summary: 'דף נחיתה · צבעים: ירוק' }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, confirm: true, summary: 'דף נחיתה · צבעים: ירוק' }));
 }
 
 test('every approved template is sent, and only approved ones', () => {
