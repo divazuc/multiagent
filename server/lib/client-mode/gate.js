@@ -51,6 +51,8 @@ let tapFn = null;
 export function _setTapForTest(fn) { tapFn = fn; }
 let menuFn = null;
 export function _setMenuForTest(fn) { menuFn = fn; }
+let choiceFn = null;
+export function _setChoiceForTest(fn) { choiceFn = fn; }
 let x2HandlerFn = null;
 export function _setX2HandlerForTest(fn) { x2HandlerFn = fn; }
 
@@ -236,6 +238,18 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   }
 
   if (stoodDown) return true; // Diva is answering this chat herself — silence
+  // A tap on the three choices under Booster's "received, short" request update:
+  // the choice goes to Booster (x2-request-choice.js); null → the agent, as before.
+  if (message?.context?.id && (message?.type === 'interactive' || message?.type === 'button')) {
+    try {
+      const r = await (choiceFn ?? (await import('./x2-request-choice.js')).handleRequestChoice)({
+        businessId: biz.id, from, contact, message,
+      });
+      if (r?.handled) return true;
+    } catch (e) {
+      console.error('[client-gate] request choice failed — the agent answers:', e.message);
+    }
+  }
   // E2 (LIZI_X2_MENUS=on): an express client's menu tap or "תפריט" gets the
   // menu or its fixed answer. Cancel / 5 updates go on to the agent, which
   // reads the row's title ("לבטל את המנוי") as the client's words.
