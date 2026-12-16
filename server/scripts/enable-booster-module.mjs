@@ -1,5 +1,5 @@
-// One-off: enable the `booster` module (create_quote_lead / resend_quote_link
-// conversation actions, task-16 of the divazuc <-> bot integration) for Diva's
+// One-off: enable the `booster` module (lead-status context + request_callback;
+// the old create_quote_lead / resend_quote_link actions were removed 12.2026) for Diva's
 // own business (the "Diva Ost" divaost bot — same BIZ id used by
 // seed-divaost-faq.mjs / update-divaost-from-spec.mjs). No other business
 // should get this module: it talks to the booster with a single shared

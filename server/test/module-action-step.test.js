@@ -174,13 +174,17 @@ test('a tentative owner_confirmed booking is recorded as meeting_requested, neve
 
 test('a non-calendar action passes the gate untouched and is appended to the model reply', async () => {
   const notes = seed();
+  // The booster module's appending actions left with the old express flow
+  // (12.2026); a throwaway action stands in for "any non-calendar action".
   const boosterMod = await import('../lib/modules/booster.js');
-  boosterMod._setBoosterClientForTest({
-    lookupBoosterLeadByPhone: async () => ({ leadId: 'l1', quoteUrl: 'https://booster.invalid/flow/share/abc' }),
-  });
+  const { z } = await import('zod');
+  boosterMod.default.actions._test_append = {
+    schema: z.object({}),
+    handler: async () => ({ confirmationText: 'https://booster.invalid/flow/share/abc' }),
+  };
   try {
     const step = await runModuleActionStep({
-      business: BIZ, action: { module: 'booster', name: 'resend_quote_link', payload: {} },
+      business: BIZ, action: { module: 'booster', name: '_test_append', payload: {} },
       session_id: SESSION, finalResponse: 'רגע, מחפש',
     });
     assert.ok(step.text.startsWith('רגע, מחפש'));
@@ -188,7 +192,7 @@ test('a non-calendar action passes the gate untouched and is appended to the mod
     assert.equal(step.blocked, false);
     assert.equal(notes.events.length, 0, 'only a calendar booking is ever noted');
   } finally {
-    boosterMod._setBoosterClientForTest(null);
+    delete boosterMod.default.actions._test_append;
   }
 });
 

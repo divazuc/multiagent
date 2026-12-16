@@ -9,6 +9,9 @@
 // turns later ("what's your name and email?" is at least two turns away), so
 // the referral cannot be threaded through the pipeline — it is PERSISTED here
 // on message #1 and read back at lead-creation time.
+// NOTE (12.2026): that reader — create_quote_lead of the OLD express flow — was
+// removed with the flow. Capture still runs; latestCtwaReferral and
+// toBoosterAttribution have no production caller until a new flow reads them.
 //
 // STORAGE — module_events, no migration (the bot's Supabase has no migration
 // runner). Schema: wa-studio/docs/sql/2026-07-24-modules.sql. Note what it

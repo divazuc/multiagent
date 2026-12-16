@@ -15,7 +15,6 @@ const { REQUIRED_BOOSTER_ENV, missingBoosterEnv, warnOnIncompleteBoosterEnv } =
 
 const complete = {
   BOT_WEBHOOK_SECRET: 'x',
-  BOOSTER_LEAD_INTAKE_SECRET: 'x',
   BOOSTER_BOT_LOOKUP_SECRET: 'x',
   DIVAZ_BUSINESS_ID: '00000000-0000-0000-0000-000000000000',
 };
@@ -24,6 +23,10 @@ test('a complete booster env reports nothing missing', () => {
   assert.deepEqual(missingBoosterEnv(complete), []);
   // The Cloudflare Access pair is production-only — absent is fine.
   assert.deepEqual(missingBoosterEnv({ ...complete, BOOSTER_BASE_URL: 'http://booster.invalid' }), []);
+});
+
+test('the old lead-intake secret is no longer required — lead creation left with the old express flow', () => {
+  assert.ok(!REQUIRED_BOOSTER_ENV.includes('BOOSTER_LEAD_INTAKE_SECRET'));
 });
 
 test('DIVAZ_BUSINESS_ID is required — the silent one that disables meeting notes and the slot offer', () => {

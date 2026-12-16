@@ -14,15 +14,13 @@ const PUBLIC_PATHS = ['/health', '/wa-inbound', '/booster-webhook'];
 // '/oauth/', and it only redirects to a signed state that is validated there.
 // '/meeting/' is the owner's one-tap approval page from the Telegram links —
 // its one-time token is the credential (routes/meeting-approval.js).
-// '/approve/' is the same pattern for booster PROCESS approvals
-// (routes/process-approval.js) — one-time token, same credential model.
 // '/client-draft/' is the same pattern for client-mode shadow-week drafts
 // (routes/client-drafts.js) — one-time token, same credential model.
 // '/onboard' is the Embedded Signup launcher (routes/onboard.js) — public
 // identifiers only; the Facebook login inside the popup is the credential.
 // '/cron/' endpoints carry their own constant-time bearer (CRON_SECRET) —
 // the global gate must let them through so that check can run at all.
-const PUBLIC_PREFIXES = ['/portal/', '/oauth/', '/c/', '/meeting/', '/approve/', '/client-draft/', '/onboard', '/cron/'];
+const PUBLIC_PREFIXES = ['/portal/', '/oauth/', '/c/', '/meeting/', '/client-draft/', '/onboard', '/cron/'];
 
 let warnedOff = false;
 
