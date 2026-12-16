@@ -61,8 +61,9 @@ test('x2_paid with confirm, inside the window: the summary, the question and the
   const t = w.sent[0].text;
   assert.match(t, /^שלום דיוה, כאן ליזי\.\nהתשלום התקבל, תודה!\nזה מה שיש לי על סטודיו בדיקה:\nדף נחיתה · שיעורי פילאטיס · צבעים: ירוק ושמנת\n/);
   assert.match(t, /רוצים להוסיף משהו לפני שמתחילים את הסקיצות\? אפשר לכתוב או להקליט הודעה קולית\./);
-  assert.match(t, /תוך 48 שעות עבודה \(אם תאשרו עכשיו: עד יום חמישי 17\.12, 10:00\)/);
-  assert.deepEqual(w.sent[0].buttons.map((b) => b.title), ['מאשרים, מתחילים', 'רוצים להוסיף משהו']);
+  assert.match(t, /\nכשתאשרו, שתי הסקיצות יהיו מוכנות תוך 48 שעות מרגע אישורכם, ותקבלו כאן הודעת עדכון\.$/);
+  assert.doesNotMatch(t, /יום|17\.12/);
+  assert.deepEqual(w.sent[0].buttons.map((b) => b.title), ['מאושר, נצא לדרך', 'רוצים להוסיף משהו']);
   w.sent[0].buttons.forEach((b) => assert.ok(b.title.length <= 20));
   assert.deepEqual(w.waits, [{ businessId: BIZ, phone: PHONE, at: new Date(T0).toISOString() }]);
 });
@@ -87,7 +88,7 @@ test('outside the window, template approved: x2_paid_confirm with the summary as
   const w = outbox({ lastInbound: null, approved: 'x2_paid_confirm' });
   await w.push({ ...PAID, summary: 'דף נחיתה\nצבעים: ירוק' });
   assert.equal(w.sent[0].templateName, 'x2_paid_confirm');
-  assert.deepEqual(w.sent[0].bodyParams, ['דיוה', 'סטודיו בדיקה', 'דף נחיתה · צבעים: ירוק', PAID.due]);
+  assert.deepEqual(w.sent[0].bodyParams, ['דיוה', 'סטודיו בדיקה', 'דף נחיתה · צבעים: ירוק']);
   assert.deepEqual(w.sent[0].buttonParams.map((b) => b.value), ['x2p:go', 'x2p:more']);
   assert.equal(w.waits.length, 1);
 });
@@ -141,29 +142,29 @@ test('not waiting: not handled, nothing sent', async () => {
   assert.equal(w.calls.length + w.sent.length, 0);
 });
 
-test('the confirm button: Booster confirm, the wait ends, the sketch day from sketch_due_at', async () => {
+test('the confirm button: Booster confirm, the wait ends, "48 שעות" with no day', async () => {
   const w = waiting({ start: () => ({ ok: true, data: { confirmed_at: '2026-12-16T08:00:00Z', sketch_due_at: '2026-12-17T08:00:00Z', queued: true } }) });
-  assert.equal(await w.say(tap('x2p:go', 'מאשרים, מתחילים')), true);
+  assert.equal(await w.say(tap('x2p:go', 'מאושר, נצא לדרך')), true);
   assert.deepEqual(w.calls, [{ phone: PHONE, action: 'confirm', messageId: 'wamid.in1' }]);
   assert.equal(w.session.confirm_wait_at, null);
   assert.equal(w.session.confirmed_at, '2026-12-16T08:00:00Z');
-  assert.equal(w.sent[0].text, 'מעולה, מתחילים את הסקיצות!\nשתי הסקיצות יגיעו לכאן עד יום חמישי 17.12 בשעה 10:00.');
+  assert.equal(w.sent[0].text, 'מעולה, מתחילים את הסקיצות! שתי הסקיצות יגיעו לכאן תוך 48 שעות.');
 });
 
 test('a template quick reply (button payload) confirms too', async () => {
   const w = waiting({ start: () => ({ ok: true, data: { sketch_due_at: '2026-12-17T08:00:00Z' } }) });
-  assert.equal(await w.say({ type: 'button', button: { payload: 'x2p:go', text: 'מאשרים, מתחילים' } }), true);
+  assert.equal(await w.say({ type: 'button', button: { payload: 'x2p:go', text: 'מאושר, נצא לדרך' } }), true);
   assert.equal(w.calls[0].action, 'confirm');
 });
 
 test('a second confirm (already): one start, "already started"', async () => {
   const w = waiting({ start: () => ({ ok: true, data: { already: true, sketch_due_at: '2026-12-17T08:00:00Z' } }) });
-  await w.say(tap('x2p:go', 'מאשרים, מתחילים'));
-  assert.match(w.sent[0].text, /^העבודה על הסקיצות כבר התחילה\./);
+  await w.say(tap('x2p:go', 'מאושר, נצא לדרך'));
+  assert.equal(w.sent[0].text, texts.X2_CONFIRM_ALREADY);
 });
 
 test('a clear "כן, אפשר להתחיל" confirms; a bare "כן" is an addition', async () => {
-  for (const words of ['כן, אפשר להתחיל', 'מאשרים!', 'יאללה מתחילים']) {
+  for (const words of ['כן, אפשר להתחיל', 'מאשרים!', 'יאללה מתחילים', 'מאושר', 'נצא לדרך', 'אפשר לצאת לדרך', 'מאושר, נצא לדרך']) {
     const w = waiting({ start: () => ({ ok: true, data: {} }) });
     await w.say(txt(words));
     assert.equal(w.calls[0].action, 'confirm', words);
@@ -227,7 +228,7 @@ test('Booster down on an addition: the words go to Diva, the client gets "added"
 
 test('Booster down on the confirm: "not sure" to the client, a line to Diva, still waiting', async () => {
   const w = waiting({ start: () => ({ ok: false, error: 'network' }) });
-  assert.equal(await w.say(tap('x2p:go', 'מאשרים, מתחילים')), true);
+  assert.equal(await w.say(tap('x2p:go', 'מאושר, נצא לדרך')), true);
   assert.equal(w.sent[0].text, texts.X2_UNSURE);
   assert.match(w.notes[0], /אישר\/ה בוואטסאפ להתחיל את הסקיצות/);
   assert.ok(w.session.confirm_wait_at);
@@ -249,4 +250,11 @@ test('markConfirmWait: updates the session, or adds one past the welcome', async
   assert.deepEqual(ops.map((o) => o[0]), ['update', 'insert', 'update']);
   assert.deepEqual(ops[1][1], { business_id: BIZ, phone: PHONE, created_at: 'T', welcome_sent_at: 'T', confirm_wait_at: 'T' });
   assert.deepEqual(ops[0][1], { confirm_wait_at: 'T', confirmed_at: null });
+});
+
+test('with confirm, no due is needed (no day in the message)', async () => {
+  const w = outbox();
+  const { due, ...noDue } = PAID;
+  const r = await w.push(noDue);
+  assert.equal(r.body.status, 'sent');
 });

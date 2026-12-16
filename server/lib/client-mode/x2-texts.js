@@ -110,7 +110,7 @@ export const X2_BUTTONS = {
   noThanks: { id: 'x2p:no', title: 'לא, מחכים לסקיצות' },
   addMaterials: { id: 'x2p:add', title: 'שליחת חומרים' },
   // After payment, before the sketches start (16.12): the client confirms in WhatsApp.
-  confirmStart: { id: 'x2p:go', title: 'מאשרים, מתחילים' },
+  confirmStart: { id: 'x2p:go', title: 'מאושר, נצא לדרך' },
   addMore: { id: 'x2p:more', title: 'רוצים להוסיף משהו' },
   sketch1: { id: 'x2s:1', title: 'בוחרים בסקיצה 1' },
   sketch2: { id: 'x2s:2', title: 'בוחרים בסקיצה 2' },
@@ -122,8 +122,8 @@ export const X2_BUTTONS = {
 };
 
 // ── After payment: the summary, additions, and the confirm (16.12) ───────────
-// Booster holds the sketch task until the client confirms in WhatsApp. Wording
-// NOT approved by Diva yet: nothing of it reaches a real client before she does.
+// Booster holds the sketch task until the client confirms in WhatsApp. Diva's
+// wording of 16.12 (17:42): no day and no hour anywhere — "48 שעות" only.
 // p.summary is one line from Booster (parts joined by ' · ').
 export function x2PaidConfirm(p) {
   return [
@@ -132,21 +132,17 @@ export function x2PaidConfirm(p) {
     `זה מה שיש לי על ${biz(p.business)}:`,
     String(p.summary ?? '').trim(),
     'רוצים להוסיף משהו לפני שמתחילים את הסקיצות? אפשר לכתוב או להקליט הודעה קולית.',
-    `כשתאשרו, שתי הסקיצות יגיעו לכאן תוך 48 שעות עבודה (אם תאשרו עכשיו: עד ${p.due}).`,
+    'כשתאשרו, שתי הסקיצות יהיו מוכנות תוך 48 שעות מרגע אישורכם, ותקבלו כאן הודעת עדכון.',
   ].join('\n');
 }
 // "רוצים להוסיף משהו": the free answer goes to the lead in Booster.
 export const X2_CONFIRM_ADD_PROMPT = `בשמחה, מה להוסיף? ${VOICE_LINE}`;
 // After each addition.
 export const X2_CONFIRM_ADDED = 'הוספתי, תודה. עוד משהו, או שמתחילים את הסקיצות?';
-// After the confirm; dueIso = Booster's sketch_due_at.
-export function x2ConfirmStarted({ dueIso, already = false }) {
-  const when = dueIso ? dayText(dueIso) : null;
-  return [
-    already ? 'העבודה על הסקיצות כבר התחילה.' : 'מעולה, מתחילים את הסקיצות!',
-    when ? `שתי הסקיצות יגיעו לכאן עד ${when}.` : 'שתי הסקיצות יגיעו לכאן תוך 48 שעות עבודה.',
-  ].join('\n');
-}
+// After the confirm (Diva 16.12: no day, no hour). A second confirm, after the
+// work already started: no script of hers — the same promise of an update.
+export const X2_CONFIRM_STARTED = 'מעולה, מתחילים את הסקיצות! שתי הסקיצות יגיעו לכאן תוך 48 שעות.';
+export const X2_CONFIRM_ALREADY = 'העבודה על הסקיצות כבר התחילה, ותקבלו כאן הודעת עדכון כשהן מוכנות.';
 
 // key → (params) => text. params: { name, business, missing[], later[], link,
 // pay_url, package_name, price, date, days_left, due, url, title, variant }

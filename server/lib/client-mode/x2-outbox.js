@@ -101,7 +101,7 @@ export const X2_MESSAGES = {
     buttons: [B.addMaterials, B.noThanks],
     buttonsConfirm: [B.confirmStart, B.addMore],
     template: (p) => (p.confirm === true
-      ? { name: 'x2_paid_confirm', params: [nm(p), bz(p), p.summary, p.due], buttons: qr(B.confirmStart, B.addMore) }
+      ? { name: 'x2_paid_confirm', params: [nm(p), bz(p), p.summary], buttons: qr(B.confirmStart, B.addMore) }
       : { name: 'x2_paid', params: [nm(p), bz(p), p.due], buttons: qr(B.addMaterials, B.noThanks) }),
   },
   x2_sketches_ready: {
@@ -125,7 +125,8 @@ const present = (v) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !
 export function missingParams(key, params) {
   // 'missing' may be empty on a purge warning ("רק התשלום"); it must be a list when given.
   const def = X2_MESSAGES[key];
-  const need = [...(def?.need ?? []), ...(params.confirm === true ? def?.needConfirm ?? [] : [])];
+  // With confirm the message names no day (Diva 16.12): the summary instead of 'due'.
+  const need = params.confirm === true && def?.needConfirm ? def.needConfirm : def?.need ?? [];
   return need.filter((k) => {
     if (k === 'missing') return !(Array.isArray(params.missing) && params.missing.length);
     return !present(params[k]);

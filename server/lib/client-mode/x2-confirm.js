@@ -4,7 +4,7 @@
 // asks "רוצים להוסיף משהו לפני שמתחילים את הסקיצות?", and marks the lead as
 // waiting here (x2_sessions.confirm_wait_at). While it waits:
 //
-//   "מאשרים, מתחילים" or a clear "כן, אפשר להתחיל"  → Booster confirm → the sketch day
+//   "מאושר, נצא לדרך" or a clear "כן, אפשר להתחיל"   → Booster confirm → "תוך 48 שעות"
 //   "רוצים להוסיף משהו"                              → "מה להוסיף?"
 //   free text / a voice note (transcribed)           → Booster add → "הוספתי… מתחילים?"
 //   Booster 409 (already_started / not_waiting / wrong_status) → the wait ends here, normal flow
@@ -14,7 +14,7 @@
 // and the X2 flow. Never throws: any failure here → normal flow (false).
 // No reminder and no start without the confirm: Booster starts nothing by itself.
 
-import { X2_UNSURE, X2_BUTTONS as B, X2_CONFIRM_ADD_PROMPT, X2_CONFIRM_ADDED, x2ConfirmStarted } from './x2-texts.js';
+import { X2_UNSURE, X2_BUTTONS as B, X2_CONFIRM_ADD_PROMPT, X2_CONFIRM_ADDED, X2_CONFIRM_STARTED, X2_CONFIRM_ALREADY } from './x2-texts.js';
 import { waPhone } from './updates.js';
 
 const BUTTONS = [B.confirmStart, B.addMore];
@@ -22,7 +22,7 @@ const END_WAIT = new Set(['already_started', 'not_waiting', 'wrong_status']);
 
 // A clear yes to start, as the whole message — never a bare "כן" (it may mean
 // "yes, I want to add something").
-const CONFIRM_RE = /^(?:כן )?(?:אפשר להתחיל|אפשר להתחיל בסקיצות|אפשר להתחיל את הסקיצות|מאשר|מאשרת|מאשרים|מאשרים מתחילים|מאשר מתחילים|מאשרת מתחילים|מתחילים|יאללה|יאללה מתחילים|תתחילו|תתחילי|מאושר|אישור)(?: תודה)?$/;
+const CONFIRM_RE = /^(?:כן )?(?:אפשר להתחיל|אפשר להתחיל בסקיצות|אפשר להתחיל את הסקיצות|מאשר|מאשרת|מאשרים|מאשרים מתחילים|מאשר מתחילים|מאשרת מתחילים|מתחילים|יאללה|יאללה מתחילים|תתחילו|תתחילי|מאושר|אישור|נצא לדרך|מאושר נצא לדרך|אפשר לצאת לדרך|יוצאים לדרך)(?: תודה)?$/;
 export const wantsConfirm = (text) => CONFIRM_RE.test(String(text ?? '').replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim());
 
 const tapId = (m) => m?.interactive?.button_reply?.id ?? m?.button?.payload ?? null;
@@ -121,12 +121,12 @@ export async function handleConfirmWait({ businessId, from, phone, message, name
     const r = await out.start({ phone, action: 'confirm', messageId });
     if (r.ok) {
       await endWait({ confirmed_at: r.data?.confirmed_at ?? iso });
-      await out.sendText({ to, text: x2ConfirmStarted({ dueIso: r.data?.sketch_due_at, already: Boolean(r.data?.already) }), businessId });
+      await out.sendText({ to, text: r.data?.already ? X2_CONFIRM_ALREADY : X2_CONFIRM_STARTED, businessId });
       return true;
     }
     if (r.error === 'already_started') {
       await endWait();
-      await out.sendText({ to, text: x2ConfirmStarted({ already: true }), businessId });
+      await out.sendText({ to, text: X2_CONFIRM_ALREADY, businessId });
       return true;
     }
     if (END_WAIT.has(r.error)) { await endWait(); return false; }
