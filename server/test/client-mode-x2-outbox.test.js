@@ -32,6 +32,8 @@ const PARAMS = {
   x2_sketches_ready: { business: 'סטודיו בדיקה', url: 'https://portal.divdev.co/x/abc' },
   x2_change_ready: { title: 'החלפת תמונה', url: 'https://portal.divdev.co/x/abc' },
   x2_change_live: { title: 'החלפת תמונה', url: 'https://example.com' },
+  x2_request_received: { business: 'סטודיו בדיקה', state: 'queued', units: 1, left: 9 },
+  x2_request_started: { business: 'סטודיו בדיקה' },
 };
 
 function world({ optedOut = false, extended = false, on = true, approved = '', lastInbound = null, standdown = false, logDown = false, sendOk = true } = {}) {
@@ -274,4 +276,65 @@ test('last warning after the extension (Lizi’s own mark): the free text withou
   const first = world({ lastInbound: new Date(T0 - 2 * HOUR).toISOString() });
   await first.push('x2_purge_d1');
   assert.deepEqual(first.sent[0].buttons.map((b) => b.id), ['x2:start', 'x2:later', 'x2:extend']);
+});
+
+test('a change request\'s updates: received in each state, started — answers to the client, not reminders', async () => {
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString(), optedOut: true });
+  const recv = (params, id) => w.push('x2_request_received', { params: { business: 'סטודיו בדיקה', ...params }, id, lead: { status: 'x2_live' } });
+
+  assert.equal((await recv({ state: 'queued', units: 2, left: 7 }, 'q')).body.status, 'sent');
+  let m = w.sent.at(-1);
+  assert.match(m.text, /קיבלתי את הבקשה לאתר של סטודיו בדיקה, והיא בתור לעבודה/);
+  assert.match(m.text, /נספרת בתור 2 בקשות\. נשארו לכם החודש עוד 7 בקשות\./);
+  assert.deepEqual(m.buttons.map((b) => b.id), ['x2m:menu', 'x2m:ok']);
+  await recv({ state: 'queued', units: 1, left: 1 }, 'q1');
+  assert.match(w.sent.at(-1).text, /נספרת בתור בקשה אחת\. נשארה לכם החודש עוד בקשה אחת\./);
+  await recv({ state: 'queued', units: 1, left: 0 }, 'q0');
+  assert.match(w.sent.at(-1).text, /הבקשות של החודש נוצלו\./);
+
+  await recv({ state: 'short', units: 3, left: 1 }, 's');
+  m = w.sent.at(-1);
+  assert.match(m.text, /הרשימה נספרת כ-3 בקשות, ונשארה לכם החודש בקשה אחת\. מה מתאים לכם\?/);
+  assert.match(m.text, /לבצע עכשיו את 5 השינויים הראשונים/);
+  assert.deepEqual(m.buttons.map((b) => b.title), ['רק 5 הראשונים', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא']);
+  await recv({ state: 'short', units: 1, left: 0 }, 's0');
+  assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), ['x2r:pack', 'x2r:wait']);
+  assert.match(w.sent.at(-1).text, /העדכונים של החודש נוצלו/);
+
+  await recv({ state: 'review', units: 0, left: 4 }, 'r');
+  m = w.sent.at(-1);
+  assert.match(m.text, /דיוה עוברת עליה קודם/);
+  assert.doesNotMatch(m.text, /נספרת|נשארו/);
+
+  assert.equal((await w.push('x2_request_started', { id: 'st', lead: { status: 'x2_live' } })).body.status, 'sent');
+  assert.match(w.sent.at(-1).text, /העבודה על הבקשה לאתר של סטודיו בדיקה התחילה/);
+  assert.equal(w.sent.length, 7, 'every update went out the same day, after "הסר" too');
+
+  assert.equal((await recv({ state: 'other', units: 1, left: 1 }, 'bad')).body.reason, 'bad_params');
+  assert.equal((await recv({ state: 'queued', units: 1 }, 'nol')).body.reason, 'missing_params');
+  assert.equal(w.sent.length, 7);
+});
+
+test('a change request\'s updates outside the 24 hours: the template of the state, or held for Diva until approved', async () => {
+  const held = world();
+  const h = await held.push('x2_request_received', { params: { business: 'סטודיו בדיקה', state: 'review', units: 0, left: 3 } });
+  assert.equal(h.body.status, 'held');
+  assert.equal(held.sent.length, 0);
+  assert.match(held.notes[0], /דיוה עוברת עליה קודם/);
+
+  const w = world({ approved: 'x2_request_queued,x2_request_short,x2_request_none,x2_request_review,x2_request_started' });
+  const cases = [
+    [{ state: 'queued', units: 1, left: 9 }, 'x2_request_queued', ['דיוה', 'סטודיו בדיקה', 'בקשה אחת', '9']],
+    [{ state: 'short', units: 3, left: 2 }, 'x2_request_short', ['דיוה', 'סטודיו בדיקה', '3 בקשות', '2', '10']],
+    [{ state: 'short', units: 2, left: 0 }, 'x2_request_none', ['דיוה', 'סטודיו בדיקה']],
+    [{ state: 'review', units: 0, left: 9 }, 'x2_request_review', ['דיוה', 'סטודיו בדיקה']],
+  ];
+  for (const [params, name, bodyParams] of cases) {
+    await w.push('x2_request_received', { params: { business: 'סטודיו בדיקה', ...params } });
+    assert.equal(w.sent.at(-1).templateName, name);
+    assert.deepEqual(w.sent.at(-1).bodyParams, bodyParams);
+  }
+  await w.push('x2_request_started');
+  assert.equal(w.sent.at(-1).templateName, 'x2_request_started');
+  assert.deepEqual(w.sent.at(-1).buttonParams.map((b) => b.value), ['x2m:menu', 'x2m:ok']);
 });

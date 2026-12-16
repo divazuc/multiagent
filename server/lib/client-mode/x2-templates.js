@@ -1,5 +1,5 @@
-// The 12 Meta templates of Lizi's express messages — Diva's approved wording
-// (version 3, approved 02.12), verbatim from
+// The Meta templates of Lizi's express messages — the first 12 are Diva's approved
+// wording (version 3, approved 02.12), verbatim from
 // lizi-wa-bot/אפיונים/2026-12-01-תבניות-אקספרס-לאישור.md.
 // Submitted by scripts/create-x2-templates.mjs; sent by x2-outbox.js, whose
 // params and buttons follow the {{n}} order and the button order below.
@@ -19,6 +19,7 @@ const D1_BODY = [
 const D1_EXAMPLE = ['דנה', 'סטודיו דנה לפילאטיס', 'https://divazuc.com/express/q'];
 const MATERIALS_BUTTONS = qr('להשלים עכשיו', 'יש לי שאלה', 'לא מעוניינים');
 const PURGE_BUTTONS = qr('להמשיך להזמנה', 'יש לי שאלה', 'לא מעוניינים');
+const MORE = qr('תפריט ראשי', 'הכל בסדר');
 
 export const X2_META_TEMPLATES = {
   x2_materials_reminder: {
@@ -104,6 +105,43 @@ export const X2_META_TEMPLATES = {
     body: ['שלום {{1}}, כאן ליזי.', 'השינוי "{{2}}" באוויר: {{3}}', VOICE, 'הכל נראה טוב? אנא אשרו.'].join('\n'),
     example: ['דנה', 'החלפת תמונה בחלק הפותח', 'https://danapilates.co.il'],
     buttons: qr('מאושר', 'יש הערה'),
+  },
+  // ── A change request's updates (Booster x2-request-updates.ts, 16.12) — NOT approved yet: Diva approves the wording,
+  // then she submits them and lists the names in LIZI_X2_TEMPLATES. Until then outside the 24 hours → a ready message to her.
+  x2_request_queued: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'קיבלתי את הבקשה לאתר של {{2}}, והיא בתור לעבודה.',
+      'היא נספרת בתור {{3}}. בקשות שנשארו לכם החודש: {{4}}.', 'כשהשינוי יעלה לאתר אשלח לכם הודעה. צריך עוד משהו?'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס', 'בקשה אחת', '9'],
+    buttons: MORE,
+  },
+  x2_request_short: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'קיבלתי את הבקשה לאתר של {{2}}. היא נספרת בתור {{3}}, ובקשות שנשארו לכם החודש: {{4}}. מה מתאים לכם?',
+      '• לבצע עכשיו את {{5}} השינויים הראשונים', '• להוסיף 5 עדכונים ב-49 ₪ + מע"מ ולבצע הכל', '• לחכות לחודש הבא'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס', '3 בקשות', '1', '5'],
+    buttons: qr('רק הראשונים', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא'),
+  },
+  x2_request_none: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'קיבלתי את הבקשה לאתר של {{2}}. העדכונים של החודש נוצלו.',
+      'אפשר להוסיף עכשיו חבילה של 5 עדכונים ב-49 ₪ + מע"מ, והיא נשמרת עד שמנצלים אותה. להוסיף?'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס'],
+    buttons: qr('כן, להוסיף', 'לחכות לחודש הבא'),
+  },
+  x2_request_review: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'קיבלתי את הבקשה לאתר של {{2}}. דיוה עוברת עליה קודם, ואעדכן אתכם כשהעבודה עליה מתחילה.',
+      'צריך עוד משהו?'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס'],
+    buttons: MORE,
+  },
+  x2_request_started: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'העבודה על הבקשה לאתר של {{2}} התחילה. כשהשינוי יעלה לאתר אשלח לכם הודעה עם קישור.',
+      'צריך עוד משהו?'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס'],
+    buttons: MORE,
   },
 };
 

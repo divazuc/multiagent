@@ -11,12 +11,17 @@ const idOf = Object.fromEntries(Object.values(X2_BUTTONS).map((b) => [b.title, b
 const sample = {
   name: 'דנה', business: 'סטודיו', missing: ['לוגו', 'צבע'], link: 'https://x', pay_url: 'https://p', pay_token: 'tok',
   package_name: 'דף נחיתה', price: 199, date: 'יום ראשון 28.12', days_left: 5, due: 'יום רביעי 17.12', url: 'https://u', title: 'שינוי',
+  state: 'queued', units: 1, left: 9,
 };
 const sent = [];
 for (const def of Object.values(X2_MESSAGES)) {
   sent.push(def.template(sample));
   if (def.template({ ...sample, variant: 2 }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, variant: 2 }));
   if (def.template({ ...sample, extended: true }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, extended: true }));
+}
+// The states of a change request (x2_request_received): one template each, 'short' with nothing left its own.
+for (const st of [{ state: 'short', units: 3, left: 1 }, { state: 'short', units: 2, left: 0 }, { state: 'review', units: 0, left: 5 }]) {
+  sent.push(X2_MESSAGES.x2_request_received.template({ ...sample, ...st }));
 }
 
 test('every approved template is sent, and only approved ones', () => {

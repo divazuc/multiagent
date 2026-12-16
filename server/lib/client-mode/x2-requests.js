@@ -16,12 +16,15 @@
 // triage decides; a portal answer `quota_short` gets the same three choices.
 //
 // Pure wording and parsing; the flow itself is in agents/client.js.
-import { MENU_BUTTONS } from './x2-texts.js';
+import {
+  MENU_BUTTONS, CHANGES_PER_REQUEST, PACK_PRICE, SHORT_MARK, NONE_MARK, shortText, shortButtons,
+} from './x2-texts.js';
+
+// The quota wording lives in x2-texts.js (Booster's "received, short" update uses it too).
+export { CHANGES_PER_REQUEST, PACK_PRICE, shortText, shortButtons };
 
 export const requestsOn = (env = process.env) => env.LIZI_X2_REQUESTS === 'on';
 
-export const CHANGES_PER_REQUEST = 5;
-export const PACK_PRICE = '49 ₪ + מע"מ';
 export const unitsOf = (n) => Math.ceil(n / CHANGES_PER_REQUEST);
 
 const MAX_CHANGES = 50;
@@ -85,32 +88,6 @@ export function lastEcho(history = []) {
     if (c) return c;
   }
   return null;
-}
-
-// x2_request_short (spec §9) / quota (Diva's script, without the renewal date
-// the bot does not know).
-const SHORT_MARK = 'מה מתאים לכם?';
-const NONE_MARK = 'העדכונים של החודש נוצלו';
-
-export function shortText(units, left, perMonth = 10) {
-  if (left <= 0) {
-    return [
-      `${perMonth} העדכונים של החודש נוצלו. אפשר להוסיף עכשיו חבילה של 5 עדכונים ב-${PACK_PRICE}, והיא נשמרת עד שמנצלים אותה. להוסיף?`,
-    ].join('\n');
-  }
-  const leftText = left === 1 ? 'ונשארה לכם החודש בקשה אחת' : `ונשארו לכם החודש ${left} בקשות`;
-  return [
-    `הרשימה נספרת כ-${units} בקשות, ${leftText}. ${SHORT_MARK}`,
-    `• לבצע עכשיו את ${left * CHANGES_PER_REQUEST} השינויים הראשונים`,
-    `• להוסיף 5 עדכונים ב-${PACK_PRICE} ולבצע הכל`,
-    '• לחכות לחודש הבא',
-  ].join('\n');
-}
-
-export function shortButtons(left) {
-  const pack = { id: 'x2r:pack', title: left <= 0 ? 'כן, להוסיף' : 'להוסיף 5 עדכונים' };
-  const wait = { id: 'x2r:wait', title: 'לחכות לחודש הבא' };
-  return left <= 0 ? [pack, wait] : [{ id: 'x2r:part', title: `רק ${left * CHANGES_PER_REQUEST} הראשונים` }, pack, wait];
 }
 
 export const isShortMessage = (text) => {

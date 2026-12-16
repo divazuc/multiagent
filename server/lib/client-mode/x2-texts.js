@@ -116,6 +116,15 @@ export const X2_BUTTONS = {
   changeNotes: { id: 'x2c:notes', title: 'יש הערות' },
   liveOk: { id: 'x2c:ok', title: 'מאושר' },
   liveNote: { id: 'x2c:note', title: 'יש הערה' },
+  // Under a request update (Booster's x2_request_received / x2_request_started): the same pair as after Lizi's own yes.
+  menu: { id: 'x2m:menu', title: 'תפריט ראשי' },
+  allGood: { id: 'x2m:ok', title: 'הכל בסדר' },
+  // The three choices when the month's requests do not cover the list (fixed titles for the templates; the free
+  // text's own titles say how many, shortButtons below). The ids are the ones of Lizi's own quota message.
+  shortPart: { id: 'x2r:part', title: 'רק הראשונים' },
+  shortPack: { id: 'x2r:pack', title: 'להוסיף 5 עדכונים' },
+  shortPackYes: { id: 'x2r:pack', title: 'כן, להוסיף' },
+  shortWait: { id: 'x2r:wait', title: 'לחכות לחודש הבא' },
 };
 
 // key → (params) => text. params: { name, business, missing[], later[], link,
@@ -180,7 +189,63 @@ export const X2_FREE_TEXT = {
     `השינוי "${p.title}" באוויר: ${p.url}`,
     'הכל נראה טוב? אנא אשרו.',
   ].join('\n'),
+  // A change request the client sent (from Lizi or the personal area), after Booster sorted it (x2-request-updates.ts):
+  // state 'queued' (units it counts as, left = requests left this month after it), 'short' (more than what is left:
+  // the three choices of Lizi's own quota message), 'review' (Diva looks at it first).
+  x2_request_received: (p) => {
+    const got = `${hi(p.name)}\nקיבלתי את הבקשה לאתר של ${biz(p.business)}`;
+    if (p.state === 'short') return `${got}.\n${shortText(Number(p.units), Number(p.left))}`;
+    if (p.state === 'review') return `${got}. דיוה עוברת עליה קודם, ואעדכן אתכם כשהעבודה עליה מתחילה.\nצריך עוד משהו?`;
+    return [
+      `${got}, והיא בתור לעבודה.`,
+      `היא נספרת בתור ${unitsText(p.units)}. ${leftText(p.left)}`,
+      'כשהשינוי יעלה לאתר אשלח לכם הודעה. צריך עוד משהו?',
+    ].join('\n');
+  },
+  x2_request_started: (p) => [
+    hi(p.name),
+    `העבודה על הבקשה לאתר של ${biz(p.business)} התחילה. כשהשינוי יעלה לאתר אשלח לכם הודעה עם קישור.`,
+    'צריך עוד משהו?',
+  ].join('\n'),
 };
+
+// "בקשה אחת" / "3 בקשות" — a request's size, and what is left of the month (also the template params).
+export const unitsText = (n) => (Number(n) === 1 ? 'בקשה אחת' : `${Number(n)} בקשות`);
+function leftText(n) {
+  const l = Math.max(0, Number(n) || 0);
+  if (l === 0) return 'הבקשות של החודש נוצלו.';
+  return l === 1 ? 'נשארה לכם החודש עוד בקשה אחת.' : `נשארו לכם החודש עוד ${l} בקשות.`;
+}
+
+// ── Quota: the list needs more than what is left this month ─────────────────
+// x2_request_short (spec §9) / quota (Diva's script, without the renewal date
+// the bot does not know). Lizi's own count (agents/client.js) and Booster's
+// "received, short" update (x2_request_received above) say it the same way.
+export const CHANGES_PER_REQUEST = 5;
+export const PACK_PRICE = '49 ₪ + מע"מ';
+export const SHORT_MARK = 'מה מתאים לכם?';
+export const NONE_MARK = 'העדכונים של החודש נוצלו';
+
+export function shortText(units, left, perMonth = 10) {
+  if (left <= 0) {
+    return [
+      `${perMonth} העדכונים של החודש נוצלו. אפשר להוסיף עכשיו חבילה של 5 עדכונים ב-${PACK_PRICE}, והיא נשמרת עד שמנצלים אותה. להוסיף?`,
+    ].join('\n');
+  }
+  const leftText = left === 1 ? 'ונשארה לכם החודש בקשה אחת' : `ונשארו לכם החודש ${left} בקשות`;
+  return [
+    `הרשימה נספרת כ-${units} בקשות, ${leftText}. ${SHORT_MARK}`,
+    `• לבצע עכשיו את ${left * CHANGES_PER_REQUEST} השינויים הראשונים`,
+    `• להוסיף 5 עדכונים ב-${PACK_PRICE} ולבצע הכל`,
+    '• לחכות לחודש הבא',
+  ].join('\n');
+}
+
+export function shortButtons(left) {
+  const pack = { id: 'x2r:pack', title: left <= 0 ? 'כן, להוסיף' : 'להוסיף 5 עדכונים' };
+  const wait = { id: 'x2r:wait', title: 'לחכות לחודש הבא' };
+  return left <= 0 ? [pack, wait] : [{ id: 'x2r:part', title: `רק ${left * CHANGES_PER_REQUEST} הראשונים` }, pack, wait];
+}
 
 // ── E2: Lizi's menus and fixed answers ──────────────────────────────────────
 // Diva's wording of 02.12 (x2-scripts.js: menu, unknown, status, missing,

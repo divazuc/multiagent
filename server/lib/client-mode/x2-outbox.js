@@ -28,7 +28,7 @@
 import { normalizeIlPhone } from '../booster-client.js';
 import { waPhone, inWindow } from './updates.js';
 import { X2_PREPAID_STATUSES } from './x2-entry.js';
-import { X2_FREE_TEXT, X2_BUTTONS as B } from './x2-texts.js';
+import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, CHANGES_PER_REQUEST } from './x2-texts.js';
 
 export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
 
@@ -112,7 +112,30 @@ export const X2_MESSAGES = {
     buttons: [B.liveOk, B.liveNote],
     template: (p) => ({ name: 'x2_change_live', params: [nm(p), p.title, p.url], buttons: qr(B.liveOk, B.liveNote) }),
   },
+  // A change request after Booster's sorting (x2-request-updates.ts). Not a reminder: an answer to the client's own
+  // request, so it goes also after "הסר" and on a day that had a message.
+  x2_request_received: {
+    need: ['state', 'units', 'left'],
+    valid: (p) => REQUEST_STATES.has(p.state),
+    buttons: [B.menu, B.allGood],
+    buttonsOf: (p) => (p.state === 'short' ? shortButtons(Number(p.left)) : [B.menu, B.allGood]),
+    template: (p) => {
+      const left = Math.max(0, Number(p.left) || 0);
+      if (p.state === 'short' && left > 0) {
+        return { name: 'x2_request_short', params: [nm(p), bz(p), unitsText(p.units), String(left), String(left * CHANGES_PER_REQUEST)], buttons: qr(B.shortPart, B.shortPack, B.shortWait) };
+      }
+      if (p.state === 'short') return { name: 'x2_request_none', params: [nm(p), bz(p)], buttons: qr(B.shortPackYes, B.shortWait) };
+      if (p.state === 'review') return { name: 'x2_request_review', params: [nm(p), bz(p)], buttons: qr(B.menu, B.allGood) };
+      return { name: 'x2_request_queued', params: [nm(p), bz(p), unitsText(p.units), String(left)], buttons: qr(B.menu, B.allGood) };
+    },
+  },
+  x2_request_started: {
+    need: [],
+    buttons: [B.menu, B.allGood],
+    template: (p) => ({ name: 'x2_request_started', params: [nm(p), bz(p)], buttons: qr(B.menu, B.allGood) }),
+  },
 };
+const REQUEST_STATES = new Set(['queued', 'short', 'review']);
 
 const present = (v) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null && String(v).trim() !== '');
 export function missingParams(key, params) {
@@ -226,6 +249,7 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   if (!to) return done({ status: 'skipped', reason: 'bad_phone' });
   const lacking = missingParams(key, params);
   if (lacking.length) return done({ status: 'skipped', reason: 'missing_params', missing: lacking });
+  if (def.valid && !def.valid(params)) return done({ status: 'skipped', reason: 'bad_params' });
   const reminder = REMINDER_KEYS.has(key);
   if (reminder && lead?.status && !X2_PREPAID_STATUSES.has(lead.status)) return done({ status: 'skipped', reason: 'not_prepaid' });
 
@@ -279,7 +303,8 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
     }
   }
   const text = (payload?.text && String(payload.text).trim()) || X2_FREE_TEXT[key](params);
-  const buttons = params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons;
+  const buttons = def.buttonsOf ? def.buttonsOf(params)
+    : params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons;
 
   let res;
   let channel;
