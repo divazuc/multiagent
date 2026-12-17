@@ -152,19 +152,41 @@ export const X2_META_TEMPLATES = {
     example: ['דנה', 'סטודיו דנה לפילאטיס'],
     buttons: MORE,
   },
-  x2_pack_link: {
+  // The add-on's one-time payment link and "paid" (Diva's approved wording, 17.12) — one template per shape.
+  x2_addon_pay: {
     category: 'UTILITY',
-    body: ['שלום {{1}}, כאן ליזי.', 'זה הקישור לתשלום על 5 העדכונים הנוספים (49 ₪ + מע"מ): {{2}}',
-      'העדכונים לניצול תוך 60 יום מרגע התשלום, ומיד אחרי התשלום הרשימה שלכם עוברת לעבודה.', 'צריך עוד משהו?'].join('\n'),
-    example: ['דנה', 'https://booster.divdev.co/pay/abc'],
-    buttons: MORE,
+    body: ['שלום {{1}}, הנה הקישור לתשלום על {{2}}:', '{{3}}', 'הסכום: {{4}} ₪ + מע"מ, תשלום חד-פעמי.',
+      'מיד אחרי התשלום מתחילים לעבוד על זה.', VOICE].join('\n'),
+    example: ['דנה', 'סקיצה נוספת', 'https://www.greeninvoice.co.il/p/abc', '99'],
+    buttons: [],
   },
-  x2_pack_paid: {
+  x2_addon_pay_yearly: {
     category: 'UTILITY',
-    body: ['שלום {{1}}, כאן ליזי.', 'קיבלתי את התשלום והרחבתי את החבילה ב-5 עדכונים. אפשר לנצל אותם עד {{2}} (60 יום מהתשלום).',
-      'הרשימה שלכם עוברת עכשיו לעבודה. צריך עוד משהו?'].join('\n'),
-    example: ['דנה', 'יום ראשון 14.2'],
-    buttons: MORE,
+    body: ['שלום {{1}}, הנה הקישור לתשלום על {{2}}:', '{{3}}', 'הסכום: {{4}} ₪ + מע"מ לשנה.',
+      'מיד אחרי התשלום מתחילים לעבוד על זה.', VOICE].join('\n'),
+    example: ['דנה', 'כתובת לאתר (דומיין)', 'https://www.greeninvoice.co.il/p/abc', '100'],
+    buttons: [],
+  },
+  x2_addon_pay_pack: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, הנה הקישור לתשלום על {{2}}:', '{{3}}', 'הסכום: {{4}} ₪ + מע"מ, תשלום חד-פעמי.',
+      '5 העדכונים לניצול תוך 60 יום מרגע התשלום. ברגע שהתשלום עובר, החבילה מתרחבת.', VOICE].join('\n'),
+    example: ['דנה', 'חבילת 5 עדכונים', 'https://www.greeninvoice.co.il/p/abc', '49'],
+    buttons: [],
+  },
+  x2_addon_paid: {
+    category: 'UTILITY',
+    body: ['התשלום על {{1}} התקבל, תודה! מתחילים לעבוד על זה, ואעדכן כשזה באתר.', VOICE].join('\n'),
+    example: ['סקיצה נוספת'],
+    buttons: [],
+  },
+  x2_addon_paid_pack: {
+    category: 'UTILITY',
+    body: ['התשלום התקבל, תודה! החבילה הורחבה ב-5 עדכונים נוספים.',
+      'הם לניצול תוך 60 יום מרגע התשלום, עד {{1}}. עדכון שלא נוצל עד אז לא נשמר.',
+      'אפשר לשלוח בקשה חדשה כבר עכשיו.', VOICE].join('\n'),
+    example: ['14.2.2027'],
+    buttons: [],
   },
 };
 
@@ -175,7 +197,7 @@ export function metaPayload(name) {
   const t = X2_META_TEMPLATES[name];
   const components = [{ type: 'BODY', text: t.body, example: { body_text: [t.example] } }];
   if (t.footer) components.push({ type: 'FOOTER', text: t.footer });
-  components.push({
+  if (t.buttons.length) components.push({
     type: 'BUTTONS',
     buttons: t.buttons.map((b) => (b.url
       ? { type: 'URL', text: b.url, url: `${X2_PAY_URL_BASE}{{1}}`, example: [`${X2_PAY_URL_BASE}abc123`] }

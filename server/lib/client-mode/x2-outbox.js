@@ -28,7 +28,7 @@
 import { normalizeIlPhone } from '../booster-client.js';
 import { waPhone, inWindow } from './updates.js';
 import { X2_PREPAID_STATUSES } from './x2-entry.js';
-import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges } from './x2-texts.js';
+import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate } from './x2-texts.js';
 
 export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
 
@@ -36,6 +36,7 @@ const OPT_OUT_BUTTONS = [B.question, B.optOut];
 const missingShort = (m) => (m?.length ? (m.length === 1 ? 'פרט אחד' : `${m.length} פרטים`) : 'רק התשלום');
 const missingInForm = (m) => (m?.length ? `${missingShort(m)} בשאלון` : 'רק התשלום');
 const nm = (p) => p.name || 'לכם';
+const firstName = (p) => String(p.name ?? '').trim().split(/\s+/)[0] || 'לכם';
 const bz = (p) => p.business || 'העסק שלכם';
 const qr = (...bs) => bs.map((b) => ({ sub_type: 'quick_reply', value: b.id }));
 const urlBtn = (suffix) => ({ sub_type: 'url', value: suffix });
@@ -137,17 +138,27 @@ export const X2_MESSAGES = {
     buttons: [B.menu, B.allGood],
     template: (p) => ({ name: 'x2_request_started', params: [nm(p), bz(p)], buttons: qr(B.menu, B.allGood) }),
   },
-  // The 5-updates pack the client chose (Booster 208b5dc7): the one-time payment link, then "paid" with the last day
-  // to use them (`until`, e.g. "יום ראשון 14.2"). Answers to the client's own choice, not reminders.
-  x2_pack_link: {
-    need: ['pay_url'],
-    buttons: [B.menu, B.allGood],
-    template: (p) => ({ name: 'x2_pack_link', params: [nm(p), p.pay_url], buttons: qr(B.menu, B.allGood) }),
+  // An add-on the client said "כן, להוסיף" to (Booster 208b5dc7; event x2:<lead>:<key>:<addon_order_id>): the one-time
+  // Morning link (price before VAT; `yearly` the domain, `pack` the 5-update pack), then "paid" (the pack with `until`,
+  // its last day, ISO). Answers to the client's own choice, not reminders. No buttons: the text ends with the voice line.
+  // Outside the 24h window one template per shape (x2-templates.js).
+  x2_addon_pay: {
+    need: ['addon', 'price', 'link'],
+    valid: (p) => Number.isInteger(Number(p.price)) && Number(p.price) >= 0,
+    buttons: [],
+    template: (p) => ({
+      name: p.pack ? 'x2_addon_pay_pack' : p.yearly ? 'x2_addon_pay_yearly' : 'x2_addon_pay',
+      params: [firstName(p), String(p.addon).trim(), String(p.link).trim(), String(Number(p.price))],
+      buttons: [],
+    }),
   },
-  x2_pack_paid: {
-    need: ['until'],
-    buttons: [B.menu, B.allGood],
-    template: (p) => ({ name: 'x2_pack_paid', params: [nm(p), p.until], buttons: qr(B.menu, B.allGood) }),
+  x2_addon_paid: {
+    need: ['addon'],
+    valid: (p) => !p.pack || Boolean(ilDate(p.until)),
+    buttons: [],
+    template: (p) => (p.pack
+      ? { name: 'x2_addon_paid_pack', params: [ilDate(p.until)], buttons: [] }
+      : { name: 'x2_addon_paid', params: [String(p.addon).trim()], buttons: [] }),
   },
 };
 const REQUEST_STATES = new Set(['queued', 'short', 'review']);

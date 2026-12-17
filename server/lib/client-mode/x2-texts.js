@@ -95,6 +95,17 @@ const OPT_OUT_LINE = 'לא רוצים לקבל עוד הודעות? כתבו "ה
 const bullets = (items) => items.map((s) => `• ${s}`).join('\n');
 const hi = (name) => (name ? `שלום ${name}, כאן ליזי.` : 'שלום, כאן ליזי.');
 const biz = (b) => b || 'העסק שלכם';
+// The add-on messages greet by the first name only, without "כאן ליזי" (Booster's render()).
+const firstName = (n) => String(n ?? '').trim().split(/\s+/)[0];
+const hello = (n) => (firstName(n) ? `שלום ${firstName(n)}` : 'שלום');
+// "49 ₪ + מע"מ" — a whole sum before VAT.
+export const addonPrice = (n) => `${Number(n).toLocaleString('en-US')} ₪ + מע"מ`;
+// "14.2.2027" — a pack's last day (ISO from Booster), Israel time. null when it is not a date.
+export function ilDate(iso) {
+  const d = new Date(iso ?? '');
+  if (!iso || Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', year: 'numeric' }).replace(/\//g, '.');
+}
 const leftItems = (missing) => (missing?.length ? missing : ['רק התשלום']);
 export const priceText = (n) => `${n} ₪ + מע"מ`;
 
@@ -208,17 +219,24 @@ export const X2_FREE_TEXT = {
     `העבודה על הבקשה לאתר של ${biz(p.business)} התחילה. כשהשינוי יעלה לאתר אשלח לכם הודעה עם קישור.`,
     'צריך עוד משהו?',
   ].join('\n'),
-  x2_pack_link: (p) => [
-    hi(p.name),
-    `זה הקישור לתשלום על 5 העדכונים הנוספים (${PACK_PRICE}): ${p.pay_url}`,
-    `העדכונים לניצול תוך ${PACK_DAYS} יום מרגע התשלום, ומיד אחרי התשלום הרשימה שלכם עוברת לעבודה.`,
-    'צריך עוד משהו?',
+  // An add-on the client said "כן, להוסיף" to (Booster 208b5dc7, render() in lib/express/x2-messages.ts): the one-time
+  // Morning link, then "paid". Diva's approved wording (17.12), word for word; no buttons, the voice line at the end.
+  x2_addon_pay: (p) => [
+    `${hello(p.name)}, הנה הקישור לתשלום על ${String(p.addon).trim()}:`,
+    String(p.link).trim(),
+    `הסכום: ${addonPrice(p.price)}${p.yearly ? ' לשנה' : ', תשלום חד-פעמי'}.`,
+    p.pack ? `5 העדכונים לניצול תוך ${PACK_DAYS} יום מרגע התשלום. ברגע שהתשלום עובר, החבילה מתרחבת.`
+      : 'מיד אחרי התשלום מתחילים לעבוד על זה.',
+    VOICE_LINE,
   ].join('\n'),
-  x2_pack_paid: (p) => [
-    hi(p.name),
-    `קיבלתי את התשלום והרחבתי את החבילה ב-5 עדכונים. אפשר לנצל אותם עד ${p.until} (${PACK_DAYS} יום מהתשלום).`,
-    'הרשימה שלכם עוברת עכשיו לעבודה. צריך עוד משהו?',
-  ].join('\n'),
+  x2_addon_paid: (p) => (p.pack
+    ? [
+      'התשלום התקבל, תודה! החבילה הורחבה ב-5 עדכונים נוספים.',
+      `הם לניצול תוך ${PACK_DAYS} יום מרגע התשלום, עד ${ilDate(p.until)}. עדכון שלא נוצל עד אז לא נשמר.`,
+      'אפשר לשלוח בקשה חדשה כבר עכשיו.',
+      VOICE_LINE,
+    ]
+    : [`התשלום על ${String(p.addon).trim()} התקבל, תודה! מתחילים לעבוד על זה, ואעדכן כשזה באתר.`, VOICE_LINE]).join('\n'),
 };
 
 // "בקשה אחת" / "3 בקשות" — a request's size, and what is left of the month (also the template params).
