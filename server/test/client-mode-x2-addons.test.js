@@ -62,6 +62,18 @@ test('match: by name or alias (longest wins), with Hebrew prefixes; package; "mo
   assert.deepEqual(A.matchAddon(rows, 'חנות אונליין', 'x2_landing'), { why: 'none' });
 });
 
+test('the 5-update pack quote: 60 days from the payment, one pack per payment (Booster 208b5dc7)', () => {
+  const pack = { key: 'updates_5', name: 'חבילת 5 עדכונים', price_ils: 49, recurring: 'none', status: 'approved' };
+  const withDays = A.quoteText(A.cleanAddons([{ ...pack, builds: ['5 בקשות עדכון נוספות', 'לניצול תוך 60 יום מרגע התשלום'] }])[0]);
+  assert.equal(withDays, [
+    'כן, אפשר להוסיף חבילת 5 עדכונים.', 'מה כלול:', '• 5 בקשות עדכון נוספות', '• לניצול תוך 60 יום מרגע התשלום',
+    'המחיר: 49 ₪ + מע"מ, תשלום חד-פעמי.', 'כל תשלום מוסיף חבילה אחת.', 'להזמין?',
+  ].join('\n'));
+  const bare = A.quoteText(A.cleanAddons([{ ...pack, builds: ['5 בקשות נוספות'] }])[0]);
+  assert.ok(bare.includes('העדכונים לניצול תוך 60 יום מרגע התשלום, וכל תשלום מוסיף חבילה אחת.'));
+  assert.deepEqual(A.parseQuote(bare), { name: 'חבילת 5 עדכונים', price_ils: 49 });
+});
+
 test('quote: yes · what is included as bullets · the price · later use · "להזמין?" (a choice: no voice line); parse reads it back', () => {
   const [blog, domain] = A.cleanAddons([BLOG, DOMAIN]);
   const q = A.quoteText(blog);

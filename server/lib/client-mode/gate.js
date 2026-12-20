@@ -51,8 +51,12 @@ let tapFn = null;
 export function _setTapForTest(fn) { tapFn = fn; }
 let menuFn = null;
 export function _setMenuForTest(fn) { menuFn = fn; }
+let choiceFn = null;
+export function _setChoiceForTest(fn) { choiceFn = fn; }
 let x2HandlerFn = null;
 export function _setX2HandlerForTest(fn) { x2HandlerFn = fn; }
+let confirmFn = null;
+export function _setConfirmWaitForTest(fn) { confirmFn = fn; }
 
 const lookupCache = new Map(); // normalized phone → { at, contact }
 export function _clearCacheForTest() { lookupCache.clear(); }
@@ -199,6 +203,18 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     && biz.id === process.env.LIZI_X2_BUSINESS_ID;
   if (!clientModeOn && !x2) return false;
 
+  // After payment, before the sketches (16.12): a lead Booster holds for the
+  // confirm — the confirm, or what the client adds, goes to Booster
+  // (x2-confirm.js). Not waiting, or any failure → on as before.
+  if (x2) {
+    try {
+      const handle = confirmFn ?? (await import('./x2-confirm.js')).handleConfirmWait;
+      if (await handle({ businessId: biz.id, from, phone, message, name: profileName })) return true;
+    } catch (e) {
+      console.error('[client-gate] confirm wait check failed — on as before:', e.message);
+    }
+  }
+
   let contact;
   try {
     contact = await cachedLookup(phone, now);
@@ -236,6 +252,18 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   }
 
   if (stoodDown) return true; // Diva is answering this chat herself — silence
+  // A tap on the three choices under Booster's "received, short" request update:
+  // the choice goes to Booster (x2-request-choice.js); null → the agent, as before.
+  if (message?.context?.id && (message?.type === 'interactive' || message?.type === 'button')) {
+    try {
+      const r = await (choiceFn ?? (await import('./x2-request-choice.js')).handleRequestChoice)({
+        businessId: biz.id, from, contact, message,
+      });
+      if (r?.handled) return true;
+    } catch (e) {
+      console.error('[client-gate] request choice failed — the agent answers:', e.message);
+    }
+  }
   // E2 (LIZI_X2_MENUS=on): an express client's menu tap or "תפריט" gets the
   // menu or its fixed answer. Cancel / 5 updates go on to the agent, which
   // reads the row's title ("לבטל את המנוי") as the client's words.

@@ -28,7 +28,7 @@
 import { normalizeIlPhone } from '../booster-client.js';
 import { waPhone, inWindow } from './updates.js';
 import { X2_PREPAID_STATUSES } from './x2-entry.js';
-import { X2_FREE_TEXT, X2_BUTTONS as B } from './x2-texts.js';
+import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate } from './x2-texts.js';
 
 export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
 
@@ -36,6 +36,7 @@ const OPT_OUT_BUTTONS = [B.question, B.optOut];
 const missingShort = (m) => (m?.length ? (m.length === 1 ? 'פרט אחד' : `${m.length} פרטים`) : 'רק התשלום');
 const missingInForm = (m) => (m?.length ? `${missingShort(m)} בשאלון` : 'רק התשלום');
 const nm = (p) => p.name || 'לכם';
+const firstName = (p) => String(p.name ?? '').trim().split(/\s+/)[0] || 'לכם';
 const bz = (p) => p.business || 'העסק שלכם';
 const qr = (...bs) => bs.map((b) => ({ sub_type: 'quick_reply', value: b.id }));
 const urlBtn = (suffix) => ({ sub_type: 'url', value: suffix });
@@ -92,10 +93,17 @@ export const X2_MESSAGES = {
       buttons: qr(B.sendPayLink, B.question),
     }),
   },
+  // p.confirm === true (Booster, 16.12): the summary of what was collected and the
+  // confirm button; the sketch task waits in Booster for the confirm (x2-confirm.js).
+  // Without it (older leads): today's message.
   x2_paid: {
     need: ['due'],
+    needConfirm: ['summary'],
     buttons: [B.addMaterials, B.noThanks],
-    template: (p) => ({ name: 'x2_paid', params: [nm(p), bz(p), p.due], buttons: qr(B.addMaterials, B.noThanks) }),
+    buttonsConfirm: [B.confirmStart, B.addMore],
+    template: (p) => (p.confirm === true
+      ? { name: 'x2_paid_confirm', params: [nm(p), bz(p), p.summary], buttons: qr(B.confirmStart, B.addMore) }
+      : { name: 'x2_paid', params: [nm(p), bz(p), p.due], buttons: qr(B.addMaterials, B.noThanks) }),
   },
   x2_sketches_ready: {
     need: ['url'],
@@ -112,12 +120,63 @@ export const X2_MESSAGES = {
     buttons: [B.liveOk, B.liveNote],
     template: (p) => ({ name: 'x2_change_live', params: [nm(p), p.title, p.url], buttons: qr(B.liveOk, B.liveNote) }),
   },
+  // A change request after Booster's sorting (x2-request-updates.ts). Not a reminder: an answer to the client's own
+  // request, so it goes also after "הסר" and on a day that had a message.
+  x2_request_received: {
+    need: ['state', 'units', 'left'],
+    valid: (p) => REQUEST_STATES.has(p.state),
+    buttons: [B.menu, B.allGood],
+    buttonsOf: (p) => (p.state === 'short' ? shortButtons(Number(p.left)) : [B.menu, B.allGood]),
+    template: (p) => {
+      const left = Math.max(0, Number(p.left) || 0);
+      if (p.state === 'short' && left === 1) {
+        return { name: 'x2_request_short_1', params: [nm(p), bz(p), unitsText(p.units)], buttons: qr(B.shortPartOne, B.shortPack, B.shortWait) };
+      }
+      if (p.state === 'short' && left > 1) {
+        return { name: 'x2_request_short', params: [nm(p), bz(p), unitsText(p.units), String(left), firstChanges(left)], buttons: qr(B.shortPart, B.shortPack, B.shortWait) };
+      }
+      if (p.state === 'short') return { name: 'x2_request_none', params: [nm(p), bz(p)], buttons: qr(B.shortPackYes, B.shortWait) };
+      if (p.state === 'review') return { name: 'x2_request_review', params: [nm(p), bz(p)], buttons: qr(B.menu, B.allGood) };
+      return { name: 'x2_request_queued', params: [nm(p), bz(p), unitsText(p.units), String(left)], buttons: qr(B.menu, B.allGood) };
+    },
+  },
+  x2_request_started: {
+    need: [],
+    buttons: [B.menu, B.allGood],
+    template: (p) => ({ name: 'x2_request_started', params: [nm(p), bz(p)], buttons: qr(B.menu, B.allGood) }),
+  },
+  // An add-on the client said "כן, להוסיף" to (Booster 208b5dc7; event x2:<lead>:<key>:<addon_order_id>): the one-time
+  // Morning link (price before VAT; `yearly` the domain, `pack` the 5-update pack), then "paid" (the pack with `until`,
+  // its last day, ISO). Answers to the client's own choice, not reminders. No buttons: the text ends with the voice line.
+  // Outside the 24h window one template per shape (x2-templates.js).
+  x2_addon_pay: {
+    need: ['addon', 'price', 'link'],
+    valid: (p) => Number.isInteger(Number(p.price)) && Number(p.price) >= 0,
+    buttons: [],
+    template: (p) => ({
+      name: p.pack ? 'x2_addon_pay_pack' : p.yearly ? 'x2_addon_pay_yearly' : 'x2_addon_pay',
+      params: [firstName(p), String(p.addon).trim(), String(p.link).trim(), String(Number(p.price))],
+      buttons: [],
+    }),
+  },
+  x2_addon_paid: {
+    need: ['addon'],
+    valid: (p) => !p.pack || Boolean(ilDate(p.until)),
+    buttons: [],
+    template: (p) => (p.pack
+      ? { name: 'x2_addon_paid_pack', params: [ilDate(p.until)], buttons: [] }
+      : { name: 'x2_addon_paid', params: [String(p.addon).trim()], buttons: [] }),
+  },
 };
+const REQUEST_STATES = new Set(['queued', 'short', 'review']);
 
 const present = (v) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null && String(v).trim() !== '');
 export function missingParams(key, params) {
   // 'missing' may be empty on a purge warning ("רק התשלום"); it must be a list when given.
-  return (X2_MESSAGES[key]?.need ?? []).filter((k) => {
+  const def = X2_MESSAGES[key];
+  // With confirm the message names no day (Diva 16.12): the summary instead of 'due'.
+  const need = params.confirm === true && def?.needConfirm ? def.needConfirm : def?.need ?? [];
+  return need.filter((k) => {
     if (k === 'missing') return !(Array.isArray(params.missing) && params.missing.length);
     return !present(params[k]);
   });
@@ -220,12 +279,16 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   const def = X2_MESSAGES[key];
   const params = { name: lead?.name ?? null, ...(payload?.params ?? {}) };
   if (key === 'x2_materials_daily') params.variant = Number(params.variant) === 2 ? 2 : 1;
+  // One line for a template param: no line breaks, up to 500 characters.
+  if (params.summary != null) params.summary = String(params.summary).replace(/\s*[\r\n]+\s*/g, ' · ').replace(/\s{2,}/g, ' ').trim().slice(0, 500);
+  const confirm = key === 'x2_paid' && params.confirm === true;
   if (!def) return done({ status: 'skipped', reason: 'unknown_key' });
   const phone = normalizeIlPhone(lead?.phone ?? payload?.phone);
   const to = phone ? waPhone(phone) : null;
   if (!to) return done({ status: 'skipped', reason: 'bad_phone' });
   const lacking = missingParams(key, params);
   if (lacking.length) return done({ status: 'skipped', reason: 'missing_params', missing: lacking });
+  if (def.valid && !def.valid(params)) return done({ status: 'skipped', reason: 'bad_params' });
   const reminder = REMINDER_KEYS.has(key);
   if (reminder && lead?.status && !X2_PREPAID_STATUSES.has(lead.status)) return done({ status: 'skipped', reason: 'not_prepaid' });
 
@@ -279,7 +342,16 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
     }
   }
   const text = (payload?.text && String(payload.text).trim()) || X2_FREE_TEXT[key](params);
-  const buttons = params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons;
+  const buttons = confirm ? def.buttonsConfirm
+    : def.buttonsOf ? def.buttonsOf(params)
+    : params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons;
+  // From here the lead's text, voice note or confirm goes to Booster (x2-confirm.js).
+  const markWaiting = async () => {
+    if (!confirm) return;
+    try { await (deps.markConfirmWait ?? (await import('./x2-confirm.js')).markConfirmWait)({ businessId, phone, at: new Date(now).toISOString() }); } catch (e) {
+      console.error('[x2-outbox] confirm wait not saved:', e.message);
+    }
+  };
 
   let res;
   let channel;
@@ -296,6 +368,7 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
         await out.notify(`📭 ליזי · הודעה ל${who} לא יצאה: הוא לא כתב ב-24 השעות האחרונות, והנוסח הקבוע הזה עוד לא אושר בוואטסאפ. אפשר לשלוח בעצמך:\n\n${text}`)
           .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
         await mark({ status: 'held', channel: 'diva', reason: 'template_not_approved' });
+        await markWaiting(); // Diva sends it herself; the client's answer still reaches Booster
         return done({ status: 'held', channel: 'diva', reason: 'template_not_approved', text });
       }
       channel = 'template';
@@ -311,5 +384,6 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
     return done({ status: 'failed', reason: 'send_failed' }, 502);
   }
   await mark({ status: 'sent', channel, wa_message_id: id, sent_at: new Date(now).toISOString() });
+  await markWaiting();
   return done({ status: 'sent', channel, wa_message_id: id });
 }

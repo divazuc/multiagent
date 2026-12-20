@@ -10,6 +10,7 @@ process.env.SUPABASE_URL = 'http://supabase.invalid';
 process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
 
 const gate = await import('../lib/client-mode/gate.js');
+gate._setConfirmWaitForTest(async () => false); // x2-confirm.js has its own tests
 const x2 = await import('../lib/client-mode/x2-entry.js');
 const texts = await import('../lib/client-mode/x2-texts.js');
 const { authCodeBody } = await import('../lib/wa-send.js');
@@ -499,4 +500,29 @@ test('conversation: "להתחיל מחדש בהמשך" → a short confirmation 
   w.tick(2 * 60 * 1000);
   await w.say(txt('קוד חדש'));
   assert.equal(w.codeCalls.length, codesBefore + 1);
+});
+
+test('after payment, a lead Booster holds for the confirm: handled by x2-confirm before client mode and the X2 flow (16.12)', async () => {
+  for (const contact of [null, CONTACT]) {
+    const w = world({ contact });
+    const seen = [];
+    gate._setConfirmWaitForTest(async (a) => { seen.push(a); return true; });
+    try {
+      const r = await gate.routeClientMessage({ phoneNumberId: PNID, from: FROM, message: txt('מאשרים') }, T0);
+      assert.equal(r, true);
+      assert.equal(seen[0].phone, PHONE);
+      assert.equal(seen[0].businessId, BIZ);
+      assert.equal(w.sent.length, 0);
+    } finally { gate._setConfirmWaitForTest(async () => false); }
+  }
+});
+
+test('the confirm check off with LIZI_X2 off: never called', async () => {
+  world({ x2On: false, contact: CONTACT });
+  let called = false;
+  gate._setConfirmWaitForTest(async () => { called = true; return true; });
+  try {
+    await gate.routeClientMessage({ phoneNumberId: PNID, from: FROM, message: txt('מאשרים') }, T0);
+    assert.equal(called, false);
+  } finally { gate._setConfirmWaitForTest(async () => false); }
 });

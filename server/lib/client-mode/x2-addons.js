@@ -81,11 +81,19 @@ const QUOTE_ASK = 'להזמין?';
 
 const sentence = (s) => (/[.!?]$/.test(s) ? s : `${s}.`);
 
+// The 5-update pack (Booster 208b5dc7, Diva 16.12): valid 60 days from the payment, and one payment buys one pack (the
+// Morning page is limited to quantity 1). Said once even when the row's own lines already carry the 60 days.
+const PACK_KEY = 'updates_5';
+const packTerms = (row) => (row.builds.some((b) => b.includes('60 יום'))
+  ? 'כל תשלום מוסיף חבילה אחת.'
+  : 'העדכונים לניצול תוך 60 יום מרגע התשלום, וכל תשלום מוסיף חבילה אחת.');
+
 // x2_addon_quote: yes · what is included · the price · later use · the question.
 export function quoteText(row) {
   const later = row.later_use
     ? sentence(row.later_use)
-    : row.counts_as_request ? 'אחר כך, כל שינוי בזה נספר כבקשה מתוך הבקשות של החודש.' : null;
+    : row.key === PACK_KEY ? packTerms(row)
+      : row.counts_as_request ? 'אחר כך, כל שינוי בזה נספר כבקשה מתוך הבקשות של החודש.' : null;
   return [
     `${QUOTE_HEAD}${row.name}.`,
     ...(row.builds.length ? ['מה כלול:', ...row.builds.map((b) => `• ${b}`)] : []),
