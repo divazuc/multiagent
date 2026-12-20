@@ -75,19 +75,7 @@ test('the stale fallback has a horizon — a lead last seen a day ago is not ser
   _seedStatusCacheForTest(SENDER.session_id, { leadId: 'l1', name: 'Diva', status: 'awaiting_meeting' }, Date.now() - 26 * 60 * 60_000);
   _setBoosterClientForTest({ lookupBoosterLeadByPhone: async () => { throw timeoutError(); } });
   const ctx = await booster.contextProvider(BIZ, ROW, SENDER);
-  assert.ok(!ctx.includes('שם הלקוח ידוע'));
-});
-
-test('a lead the bot just created seeds the cache — the next turn knows the name without any lookup', async () => {
-  _setBoosterClientForTest({
-    createBoosterLead: async ({ name }) => ({ leadId: 'l9', name, linkUrl: 'https://booster.invalid/q/tok', created: true, validDays: 14, status: 'lead', packageId: 'mini' }),
-    lookupBoosterLeadByPhone: async () => { throw timeoutError(); },
-  });
-  const out = await booster.actions.create_quote_lead.handler(BIZ, ROW, { package_id: 'mini' }, SENDER);
-  assert.ok(out.confirmationText.includes('https://booster.invalid/q/tok'));
-  const ctx = await booster.contextProvider(BIZ, ROW, SENDER);
-  assert.ok(ctx.includes('שם הלקוח ידוע'), 'seeded from the create response, not from a lookup');
-  assert.ok(ctx.includes('Diva'));
+  assert.equal(ctx, null, 'no lead context at all — not the day-old lead');
 });
 
 // Owner, 2026-08-29: while the owner approves, the client should hear that the

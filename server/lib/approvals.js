@@ -1,6 +1,6 @@
 // Shared foundation for the owner's one-tap Telegram approvals — the pieces
 // that are identical between a MEETING approval (lib/meeting-approval.js) and
-// a PROCESS approval (lib/process-approval.js): token mint/hash, the public
+// a PROCESS approval (removed 12.2026 with the old express flow): token mint/hash, the public
 // base URL, the Telegram send plumbing, and the RTL page shell the public
 // routes render. Extracted from meeting-approval when process approvals
 // arrived, byte-for-byte — the meeting tests pin the behavior.

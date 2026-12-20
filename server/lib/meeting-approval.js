@@ -16,7 +16,7 @@ import { normalizeIlPhone } from './booster-client.js';
 import { hebDateDMY } from './heb-date.js';
 
 // The token/Telegram plumbing moved to lib/approvals.js when process
-// approvals (lib/process-approval.js) arrived — re-exported here so this
+// approvals arrived (removed since) — re-exported here so this
 // module's public API (and its tests) stay exactly what they were.
 export { hashToken, telegramConfigured, publicBaseUrl, TELEGRAM_TIMEOUT_MS, _setTelegramFetchForTest } from './approvals.js';
 

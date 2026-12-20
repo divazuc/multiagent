@@ -8,7 +8,6 @@ import { saveConversation, saveSetupState } from './lib/db.js';
 import { startRun, stepStart, stepDone, completeRun, logUsage } from './lib/logger.js';
 import { sendWhatsAppMessage, sendWhatsAppTemplate } from './lib/wa-send.js';
 import { verifyMetaSignature, classifyMetaPayload, seenMessage, sendUnsupportedFallback } from './lib/wa-webhook.js';
-import { handlePaymentProofImage } from './lib/payment-proof.js';
 import { JEWISH_HOLIDAYS } from './lib/holidays.js';
 import { buildModulesContext } from './lib/modules/engine.js';
 import { runModuleActionStep } from './lib/module-action-step.js';
@@ -20,7 +19,6 @@ import dataRouter from './routes/data.js';
 import oauthRouter from './routes/oauth.js';
 import boosterWebhookRouter from './routes/booster-webhook.js';
 import meetingApprovalRouter from './routes/meeting-approval.js';
-import processApprovalRouter from './routes/process-approval.js';
 import clientDraftsRouter from './routes/client-drafts.js';
 import onboardRouter from './routes/onboard.js';
 
@@ -79,7 +77,6 @@ app.use('/data', dataRouter);
 app.use(oauthRouter);
 app.use(boosterWebhookRouter);
 app.use(meetingApprovalRouter);
-app.use(processApprovalRouter);
 app.use(clientDraftsRouter);
 app.use('/onboard', onboardRouter);
 
@@ -238,12 +235,6 @@ app.post('/wa-inbound', async (req, res) => {
 
     res.json({ status: 'received' }); // fast-ack before any processing
     if (kind === 'unsupported') {
-      // Task 17: an image from a sender mid-payment is a payment-proof
-      // screenshot, not just "unsupported media" — handlePaymentProofImage
-      // claims that case (forward + its own reply) and returns true; anything
-      // else (non-image, or a sender not in a payment-stage status) falls
-      // through to today's generic fallback, unchanged.
-      //
       // Coexistence: during an owner standdown even the "text only please"
       // fallback must stay silent — the owner is personally handling this
       // conversation. standdownActive fails soft to false, so every
@@ -256,11 +247,9 @@ app.post('/wa-inbound', async (req, res) => {
         if (await standdownActive(value?.messages?.[0]?.from,
           { phoneNumberId: value?.metadata?.phone_number_id })) return;
         // Client gate (lib/client-mode/gate.js): a known client's photo or
-        // voice note belongs to client mode, not to payment proof.
+        // voice note belongs to client mode, not to the generic fallback.
         if (await clientGate(value)) return;
-        const handled = await handlePaymentProofImage(value)
-          .catch(e => { console.error('[wa-inbound] payment-proof handling failed:', e.message); return false; });
-        if (!handled) sendUnsupportedFallback(value).catch(() => {});
+        sendUnsupportedFallback(value).catch(() => {});
       })().catch(e => console.error('[wa-inbound] unsupported handling failed:', e.message));
       return;
     }
@@ -350,7 +339,8 @@ async function runAgentPipeline(body) {
     //
     // The ad identity rides on the FIRST inbound message of the conversation
     // and never again, while the lead is created many turns later — so it is
-    // banked here and read back at create_quote_lead time (lib/ctwa.js).
+    // banked here (lib/ctwa.js). Its reader, the old express lead creation, is
+    // gone (12.2026); the capture stays as data.
     //
     // THIS SITS ABOVE THE STEP 2b GATES ON PURPOSE — do not "tidy" it down
     // next to the other module work. Every one of those pre-checks returns
