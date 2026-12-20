@@ -64,7 +64,7 @@ export function expressPlaybook(playbook, { counting = requestsOn(), addons = ad
     addons,
     pkg: pkg === 'x2_landing' || pkg === 'x2_site' ? pkg : null,
     cancel,
-    refund: cancel ? { until: refund?.until ?? null, paid_at: refund?.paid_at ?? null, business: refund?.business ?? null } : null,
+    refund: cancel ? { until: refund?.until ?? null, paid_at: refund?.paid_at ?? null, business: refund?.business ?? null, used: refund?.used === true } : null,
     voice_line: VOICE_LINE,
     voice: {
       ...v,
@@ -90,6 +90,8 @@ export function expressPlaybook(playbook, { counting = requestsOn(), addons = ad
       'בקשה אחת כוללת עד 5 שינויים; מעבר לזה היא נספרת כשתי בקשות או יותר, באישור הלקוח.',
       'לכתוב לפי התסריטים של דיוה (למטה), מילה במילה איפה שאפשר, ולמלא את [הסוגריים] רק ממה שידוע מהכלים או מההקשר.',
       ...playbook.do.filter((d) => !/לשון שמתאימה ללקוח|את \/ אתה/.test(d)),
+      // Booster's refund_used (spec 2026-12-16 §6): the one full refund is gone for this client.
+      ...(refund?.used === true ? ['הלקוח הזה כבר קיבל החזר מלא בהצטרפות קודמת: ההחזר המלא ב-30 הימים לא עומד לו שוב. שאלה על הצטרפות מחדש או על החזר: לפי התסריט rejoin, ואף פעם לא להבטיח החזר.'] : []),
     ],
     dont: [
       'אף פעם לא "אנחנו", ולא "חבילות אקספרס".',

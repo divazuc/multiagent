@@ -222,3 +222,34 @@ test('portal tools: POST /bot/x/cancel-request, signed, with the phone, client a
   assert.deepEqual(seen[0].body, { phone_norm: '972528250088', client_ref: 'c1', ...args });
   assert.ok(seen[0].signed);
 });
+
+// ── the full refund is once per client (spec 2026-12-16 §6, Booster's refund_used) ──
+
+test('refund_used: no window, never the paid_at fallback; the refund row answers with the [rejoin] facts', async () => {
+  assert.equal(C.refundUntil({ refund_used: true, refund_until: null, paid_at: INSIDE.paid_at }), null);
+  assert.equal(C.refundUntil({ refund_used: false, paid_at: '2026-11-01T10:00:00Z' }), '2026-12-01T10:00:00.000Z');
+  assert.match(C.REFUND_USED_TEXT, /פעם אחת בלבד, והוא כבר נוצל/);
+
+  const w = menuWorld({ status: 'x2_live', refund_used: true, paid_at: INSIDE.paid_at }, { LIZI_X2_CANCEL: 'on' });
+  assert.deepEqual(await w.go(), { passOn: true }); // "לבטל את המנוי" → the agent, not the refund question
+  assert.equal(w.sent.length, 0);
+
+  const r = menuWorld({ status: 'x2_live', refund_used: true }, { LIZI_X2_CANCEL: 'on' });
+  const refundTap = { interactive: { list_reply: { id: 'x2m:bill:refund', title: 'החזר' } } };
+  assert.deepEqual(await menus.handlePaidMenu({ businessId: 'b', from: '972528250088', contact: CONTACT, message: refundTap, text: null }, NOW), { handled: true, done: 'refund_used' });
+  assert.equal(r.sent[0].text, C.REFUND_USED_TEXT);
+  menus._setDepsForTest(null);
+});
+
+test('refund_used: a cancel goes to Diva as a regular one ("ההחזר כבר נוצל"), no refund promise, and the book points to [rejoin]', async () => {
+  const p = portal();
+  script(toolUse('cancel_subscription', { words: 'לבטל ולקבל החזר' }));
+  const used = book({ until: null, paid_at: INSIDE.paid_at, used: true });
+  const r = await run(p, { message: 'אני רוצה לבטל ולקבל החזר' }, used);
+  assert.equal(r.reply, X2_UNKNOWN_MSG);
+  assert.equal(diva(p).length, 1);
+  assert.match(diva(p)[0].args.summary, /ההחזר המלא כבר נוצל/);
+  assert.equal(p.calls.filter((c) => c.tool === 'record_cancel').length, 0);
+  assert.ok(used.do.some((d) => /rejoin/.test(d)));
+  assert.ok(!book().do.some((d) => /rejoin/.test(d)));
+});

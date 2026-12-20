@@ -141,7 +141,7 @@ async function forExpress(from, playbook) {
     const { refundUntil } = await import('./x2-cancel.js');
     return (await import('./x2-book.js')).expressPlaybook(playbook, {
       pkg: state.pkg ?? null,
-      refund: { until: refundUntil(state), paid_at: state.paid_at ?? null, business: state.business_name ?? null },
+      refund: { until: refundUntil(state), paid_at: state.paid_at ?? null, business: state.business_name ?? null, used: state.refund_used === true },
     });
   } catch (e) {
     console.error('[client-mode] express check failed — the 06.11 book:', e.message);
@@ -178,6 +178,13 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   const { FIX_TYPE, recordFix } = deps.updates ?? await import('./updates.js');
   if (lastOut?.message_type === FIX_TYPE && lastOut.request_id && message) {
     await recordFix({ businessId, from, contact, requestId: lastOut.request_id, note: message.slice(0, 4000) });
+    return null;
+  }
+  // Express 2.0: the answer to the sketches' changes question is the notes (or "הכל מושלם") — to Booster.
+  const sketch = deps.sketch ?? await import('./x2-sketch.js');
+  if (lastOut?.message_type === sketch.SKETCH_NOTES_TYPE && message) {
+    const last = burst.at(-1);
+    await sketch.recordSketchNotes({ businessId, from, contact, note: message.slice(0, 2000), messageId: last.wa_message_id ?? `${from}:${last.created_at}` });
     return null;
   }
 

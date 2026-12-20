@@ -51,6 +51,8 @@ let tapFn = null;
 export function _setTapForTest(fn) { tapFn = fn; }
 let menuFn = null;
 export function _setMenuForTest(fn) { menuFn = fn; }
+let sketchTapFn = null;
+export function _setSketchTapForTest(fn) { sketchTapFn = fn; }
 let x2HandlerFn = null;
 export function _setX2HandlerForTest(fn) { x2HandlerFn = fn; }
 
@@ -253,6 +255,18 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   // Stage 6: a tap on the closing question ("כן, מאושר" / "עוד לא, צריך תיקונים")
   // gets a fixed answer, not an agent turn.
   if (message?.type === 'interactive' || message?.type === 'button') {
+    // Express 2.0: a tap under "הסקיצות מוכנות" or the changes question (x2-sketch.js) goes to Booster.
+    try {
+      const sketch = await import('./x2-sketch.js');
+      const tap = sketch.sketchTap(message);
+      if (tap) {
+        await (sketchTapFn ?? sketch.handleSketchTap)({ businessId: biz.id, from, contact, tap, messageId: message.id ?? `${from}:${now}` });
+        return true;
+      }
+    } catch (e) {
+      console.error('[client-gate] sketch tap failed:', e.message);
+      return true;
+    }
     try {
       const updates = await import('./updates.js');
       const tap = updates.closeTap(message);

@@ -28,7 +28,7 @@
 import { normalizeIlPhone } from '../booster-client.js';
 import { waPhone, inWindow } from './updates.js';
 import { X2_PREPAID_STATUSES } from './x2-entry.js';
-import { X2_FREE_TEXT, X2_BUTTONS as B } from './x2-texts.js';
+import { X2_FREE_TEXT, X2_BUTTONS as B, sketchLink } from './x2-texts.js';
 
 export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
 
@@ -39,6 +39,7 @@ const nm = (p) => p.name || 'לכם';
 const bz = (p) => p.business || 'העסק שלכם';
 const qr = (...bs) => bs.map((b) => ({ sub_type: 'quick_reply', value: b.id }));
 const urlBtn = (suffix) => ({ sub_type: 'url', value: suffix });
+const urlHost = (url) => String(url ?? '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
 
 // key → { need: params that must be there, buttons: reply buttons inside the
 // window, template: (p) => { name, params, buttons } — names and order as in
@@ -100,7 +101,14 @@ export const X2_MESSAGES = {
   x2_sketches_ready: {
     need: ['url'],
     buttons: [B.sketch1, B.sketch2, B.sketchNotes],
-    template: (p) => ({ name: 'x2_sketches_ready', params: [nm(p), bz(p), p.url], buttons: qr(B.sketch1, B.sketch2, B.sketchNotes) }),
+    // The v2 template (both links + a URL button to the chooser) once Meta approved it; until then the approved
+    // x2_sketches_ready with the chooser link.
+    template: (p, env = process.env) => (templateApproved('x2_sketches_ready_v2', env)
+      ? {
+        name: 'x2_sketches_ready_v2', params: [nm(p), bz(p), sketchLink(p.url, 1), sketchLink(p.url, 2)],
+        buttons: [urlBtn(urlHost(p.url)), ...qr(B.sketch1, B.sketch2, B.sketchNotes)],
+      }
+      : { name: 'x2_sketches_ready', params: [nm(p), bz(p), p.url], buttons: qr(B.sketch1, B.sketch2, B.sketchNotes) }),
   },
   x2_change_ready: {
     need: ['title', 'url'],
@@ -290,7 +298,7 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
         ? await out.sendButtons({ to, text, buttons, businessId })
         : await out.sendText({ to, text, businessId });
     } else {
-      const tpl = def.template(params);
+      const tpl = def.template(params, env);
       if (!templateApproved(tpl.name, env)) {
         const who = `${params.name ?? 'ליד'} (${phone})`;
         await out.notify(`📭 ליזי · הודעה ל${who} לא יצאה: הוא לא כתב ב-24 השעות האחרונות, והנוסח הקבוע הזה עוד לא אושר בוואטסאפ. אפשר לשלוח בעצמך:\n\n${text}`)

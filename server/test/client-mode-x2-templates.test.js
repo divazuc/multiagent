@@ -18,6 +18,8 @@ for (const def of Object.values(X2_MESSAGES)) {
   if (def.template({ ...sample, variant: 2 }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, variant: 2 }));
   if (def.template({ ...sample, extended: true }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, extended: true }));
 }
+// The sketches' v2 template goes out once it is approved (listed in LIZI_X2_TEMPLATES).
+sent.push(X2_MESSAGES.x2_sketches_ready.template(sample, { LIZI_X2_TEMPLATES: 'x2_sketches_ready_v2' }));
 
 test('every approved template is sent, and only approved ones', () => {
   assert.deepEqual([...new Set(sent.map((s) => s.name))].sort(), Object.keys(X2_META_TEMPLATES).sort());
@@ -39,7 +41,8 @@ test('Meta limits: names, button titles, footer, example per variable', () => {
   for (const [name, t] of Object.entries(X2_META_TEMPLATES)) {
     assert.match(name, /^[a-z0-9_]{1,512}$/);
     assert.ok(t.body.length <= 1024, name);
-    assert.ok(t.buttons.length <= 3, name);
+    assert.ok(t.buttons.length <= 10, name); // Meta: up to 10 buttons, at most 2 of them URL buttons
+    assert.ok(t.buttons.filter((b) => b.url).length <= 2, name);
     t.buttons.forEach((b) => assert.ok((b.qr ?? b.url).length <= 20, `${name}: ${b.qr ?? b.url}`));
     if (t.footer) assert.ok(t.footer.length <= 60);
     assert.equal(t.example.length, varCount(t.body), name);
@@ -48,4 +51,17 @@ test('Meta limits: names, button titles, footer, example per variable', () => {
     const p = metaPayload(name);
     assert.equal(p.language, 'he');
   }
+});
+
+test('x2_sketches_ready_v2: both sketch links, and the URL button opens the chooser page of the host', () => {
+  const s = X2_MESSAGES.x2_sketches_ready.template({ ...sample, url: 'https://s-a7k2q9.divdev.co/' }, { LIZI_X2_TEMPLATES: 'x2_sketches_ready_v2' });
+  assert.deepEqual(s.params.slice(2), ['https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2']);
+  assert.deepEqual(s.buttons[0], { sub_type: 'url', value: 's-a7k2q9.divdev.co' });
+  const url = metaPayload('x2_sketches_ready_v2').components.find((c) => c.type === 'BUTTONS').buttons[0];
+  assert.equal(url.url, 'https://{{1}}');
+  assert.equal(url.example[0], 'https://s-a7k2q9.divdev.co');
+  // Not approved yet: the approved x2_sketches_ready with the chooser link, as before.
+  const old = X2_MESSAGES.x2_sketches_ready.template({ ...sample, url: 'https://s-a7k2q9.divdev.co' }, {});
+  assert.equal(old.name, 'x2_sketches_ready');
+  assert.equal(old.params[2], 'https://s-a7k2q9.divdev.co');
 });

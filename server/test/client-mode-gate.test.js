@@ -224,3 +224,14 @@ test('a tap on the closing question gets the fixed answer, not an agent turn (st
   assert.deepEqual(taps[0].tap, { answer: 'yes', requestId: 'req-1' });
   assert.equal(saved[0].text, 'כן, מאושר');
 });
+
+test('a tap under "הסקיצות מוכנות" goes to the sketch step with its message id, not an agent turn', async () => {
+  const { handled } = setup();
+  const taps = [];
+  gate._setSketchTapForTest(async (a) => { taps.push(a); });
+  const tap = { id: 'wamid.S', type: 'button', button: { payload: 'x2s:2', text: 'בוחרים בסקיצה 2' } };
+  assert.equal(await run(tap), true);
+  gate._setSketchTapForTest(null);
+  assert.equal(handled.length, 0);
+  assert.deepEqual([taps[0].tap, taps[0].messageId], ['x2s:2', 'wamid.S']);
+});
