@@ -55,6 +55,8 @@ let choiceFn = null;
 export function _setChoiceForTest(fn) { choiceFn = fn; }
 let x2HandlerFn = null;
 export function _setX2HandlerForTest(fn) { x2HandlerFn = fn; }
+let confirmFn = null;
+export function _setConfirmWaitForTest(fn) { confirmFn = fn; }
 
 const lookupCache = new Map(); // normalized phone → { at, contact }
 export function _clearCacheForTest() { lookupCache.clear(); }
@@ -200,6 +202,18 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   const x2 = process.env.LIZI_X2 === 'on' && Boolean(process.env.LIZI_X2_BUSINESS_ID)
     && biz.id === process.env.LIZI_X2_BUSINESS_ID;
   if (!clientModeOn && !x2) return false;
+
+  // After payment, before the sketches (16.12): a lead Booster holds for the
+  // confirm — the confirm, or what the client adds, goes to Booster
+  // (x2-confirm.js). Not waiting, or any failure → on as before.
+  if (x2) {
+    try {
+      const handle = confirmFn ?? (await import('./x2-confirm.js')).handleConfirmWait;
+      if (await handle({ businessId: biz.id, from, phone, message, name: profileName })) return true;
+    } catch (e) {
+      console.error('[client-gate] confirm wait check failed — on as before:', e.message);
+    }
+  }
 
   let contact;
   try {

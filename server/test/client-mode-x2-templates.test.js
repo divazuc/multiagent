@@ -18,6 +18,7 @@ for (const def of Object.values(X2_MESSAGES)) {
   sent.push(def.template(sample));
   if (def.template({ ...sample, variant: 2 }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, variant: 2 }));
   if (def.template({ ...sample, extended: true }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, extended: true }));
+  if (def.template({ ...sample, confirm: true, summary: 'דף נחיתה · צבעים: ירוק' }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, confirm: true, summary: 'דף נחיתה · צבעים: ירוק' }));
 }
 // The states of a change request (x2_request_received): one template each, 'short' with nothing left its own.
 for (const st of [{ state: 'short', units: 3, left: 1 }, { state: 'short', units: 3, left: 2 }, { state: 'short', units: 2, left: 0 }, { state: 'review', units: 0, left: 5 }]) {
