@@ -32,6 +32,10 @@ const PARAMS = {
   x2_sketches_ready: { business: 'סטודיו בדיקה', url: 'https://portal.divdev.co/x/abc' },
   x2_change_ready: { title: 'החלפת תמונה', url: 'https://portal.divdev.co/x/abc' },
   x2_change_live: { title: 'החלפת תמונה', url: 'https://example.com' },
+  x2_request_received: { business: 'סטודיו בדיקה', state: 'queued', units: 1, left: 9 },
+  x2_request_started: { business: 'סטודיו בדיקה' },
+  x2_addon_pay: { business: 'סטודיו בדיקה', addon: 'חבילת 5 עדכונים', price: 49, link: 'https://www.greeninvoice.co.il/p/abc', yearly: false, pack: true },
+  x2_addon_paid: { business: 'סטודיו בדיקה', addon: 'חבילת 5 עדכונים', pack: true, units: 5, until: '2027-02-14T21:59:59.000Z' },
 };
 
 function world({ optedOut = false, extended = false, on = true, approved = '', lastInbound = null, standdown = false, logDown = false, sendOk = true } = {}) {
@@ -205,9 +209,11 @@ test('every wording: plural voice rules, ends with a question, buttons fit Whats
     const params = { name: 'דיוה', ...PARAMS[key] };
     const text = texts.X2_FREE_TEXT[key](params);
     assert.doesNotMatch(text, /אנחנו|חבילות אקספרס|חבילת אקספרס/, key);
-    assert.match(text, /\?/, `${key} asks a question`);
     assert.ok(text.length <= 1024, `${key} fits an interactive body`);
-    assert.ok(def.buttons.length >= 1 && def.buttons.length <= 3, key);
+    // No buttons (the add-on's link and "paid", Diva 17.12): no question, the voice line closes it.
+    if (!def.buttons.length) { assert.ok(text.endsWith(texts.VOICE_LINE), `${key} ends with the voice line`); continue; }
+    assert.match(text, /\?/, `${key} asks a question`);
+    assert.ok(def.buttons.length <= 3, key);
     for (const b of def.buttons) assert.ok(b.title.length <= 20, `${key}: ${b.title}`);
     assert.doesNotMatch(def.buttons.map((b) => b.title).join(' '), /דיוה/, `${key}: never "talk to Diva"`);
     const tpl = def.template(params);
@@ -274,4 +280,116 @@ test('last warning after the extension (Lizi’s own mark): the free text withou
   const first = world({ lastInbound: new Date(T0 - 2 * HOUR).toISOString() });
   await first.push('x2_purge_d1');
   assert.deepEqual(first.sent[0].buttons.map((b) => b.id), ['x2:start', 'x2:later', 'x2:extend']);
+});
+
+test('a change request\'s updates: received in each state, started — answers to the client, not reminders', async () => {
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString(), optedOut: true });
+  const recv = (params, id) => w.push('x2_request_received', { params: { business: 'סטודיו בדיקה', ...params }, id, lead: { status: 'x2_live' } });
+
+  assert.equal((await recv({ state: 'queued', units: 2, left: 7 }, 'q')).body.status, 'sent');
+  let m = w.sent.at(-1);
+  assert.match(m.text, /קיבלתי את הבקשה לאתר של סטודיו בדיקה, והיא בתור לעבודה/);
+  assert.match(m.text, /נספרת בתור 2 בקשות\. נשארו לכם החודש עוד 7 בקשות\./);
+  assert.deepEqual(m.buttons.map((b) => b.id), ['x2m:menu', 'x2m:ok']);
+  await recv({ state: 'queued', units: 1, left: 1 }, 'q1');
+  assert.match(w.sent.at(-1).text, /נספרת בתור בקשה אחת\. נשארה לכם החודש עוד בקשה אחת\./);
+  await recv({ state: 'queued', units: 1, left: 0 }, 'q0');
+  assert.match(w.sent.at(-1).text, /הבקשות של החודש נוצלו\./);
+
+  await recv({ state: 'short', units: 3, left: 1 }, 's');
+  m = w.sent.at(-1);
+  assert.match(m.text, /הרשימה נספרת כ-3 בקשות, ונשארה לכם החודש בקשה אחת\. מה מתאים לכם\?/);
+  assert.match(m.text, /לבצע עכשיו את השינוי הראשון/);
+  assert.deepEqual(m.buttons.map((b) => b.title), ['רק הראשון', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא']);
+  await recv({ state: 'short', units: 1, left: 0 }, 's0');
+  assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), ['x2r:pack', 'x2r:wait']);
+  assert.match(w.sent.at(-1).text, /העדכונים של החודש נוצלו/);
+
+  await recv({ state: 'review', units: 0, left: 4 }, 'r');
+  m = w.sent.at(-1);
+  assert.match(m.text, /דיוה עוברת עליה קודם/);
+  assert.doesNotMatch(m.text, /נספרת|נשארו/);
+
+  assert.equal((await w.push('x2_request_started', { id: 'st', lead: { status: 'x2_live' } })).body.status, 'sent');
+  assert.match(w.sent.at(-1).text, /העבודה על הבקשה לאתר של סטודיו בדיקה התחילה/);
+  assert.equal(w.sent.length, 7, 'every update went out the same day, after "הסר" too');
+
+  assert.equal((await recv({ state: 'other', units: 1, left: 1 }, 'bad')).body.reason, 'bad_params');
+  assert.equal((await recv({ state: 'queued', units: 1 }, 'nol')).body.reason, 'missing_params');
+  assert.equal(w.sent.length, 7);
+});
+
+test('a change request\'s updates outside the 24 hours: the template of the state, or held for Diva until approved', async () => {
+  const held = world();
+  const h = await held.push('x2_request_received', { params: { business: 'סטודיו בדיקה', state: 'review', units: 0, left: 3 } });
+  assert.equal(h.body.status, 'held');
+  assert.equal(held.sent.length, 0);
+  assert.match(held.notes[0], /דיוה עוברת עליה קודם/);
+
+  const w = world({ approved: 'x2_request_queued,x2_request_short_1,x2_request_short,x2_request_none,x2_request_review,x2_request_started' });
+  const cases = [
+    [{ state: 'queued', units: 1, left: 9 }, 'x2_request_queued', ['דיוה', 'סטודיו בדיקה', 'בקשה אחת', '9']],
+    [{ state: 'short', units: 3, left: 1 }, 'x2_request_short_1', ['דיוה', 'סטודיו בדיקה', '3 בקשות']],
+    [{ state: 'short', units: 3, left: 2 }, 'x2_request_short', ['דיוה', 'סטודיו בדיקה', '3 בקשות', '2', '2 השינויים הראשונים']],
+    [{ state: 'short', units: 2, left: 0 }, 'x2_request_none', ['דיוה', 'סטודיו בדיקה']],
+    [{ state: 'review', units: 0, left: 9 }, 'x2_request_review', ['דיוה', 'סטודיו בדיקה']],
+  ];
+  for (const [params, name, bodyParams] of cases) {
+    await w.push('x2_request_received', { params: { business: 'סטודיו בדיקה', ...params } });
+    assert.equal(w.sent.at(-1).templateName, name);
+    assert.deepEqual(w.sent.at(-1).bodyParams, bodyParams);
+  }
+  await w.push('x2_request_started');
+  assert.equal(w.sent.at(-1).templateName, 'x2_request_started');
+  assert.deepEqual(w.sent.at(-1).buttonParams.map((b) => b.value), ['x2m:menu', 'x2m:ok']);
+});
+
+test('add-on pay and paid: Diva\'s approved wording (17.12), no buttons, the voice line — free text or template', async () => {
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+  const lead = { phone: PHONE, name: 'דיוה אוסט', status: 'x2_live' };
+  await w.push('x2_addon_pay', { lead });
+  assert.equal(w.sent.at(-1).text, [
+    'שלום דיוה, הנה הקישור לתשלום על חבילת 5 עדכונים:',
+    'https://www.greeninvoice.co.il/p/abc',
+    'הסכום: 49 ₪ + מע"מ, תשלום חד-פעמי.',
+    '5 העדכונים לניצול תוך 60 יום מרגע התשלום. ברגע שהתשלום עובר, החבילה מתרחבת.',
+    'אפשר גם לכתוב או להקליט הודעה קולית.',
+  ].join('\n'));
+  assert.equal(w.sent.at(-1).buttons, undefined);
+  await w.push('x2_addon_pay', { lead, params: { addon: 'סקיצה נוספת', price: 99, link: 'https://p/x', pack: false } });
+  assert.match(w.sent.at(-1).text, /הסכום: 99 ₪ \+ מע"מ, תשלום חד-פעמי\.\nמיד אחרי התשלום מתחילים לעבוד על זה\.\nאפשר גם/);
+  await w.push('x2_addon_pay', { lead, params: { addon: 'כתובת לאתר (דומיין)', price: 100, link: 'https://p/y', yearly: true } });
+  assert.match(w.sent.at(-1).text, /הסכום: 100 ₪ \+ מע"מ לשנה\.\nמיד אחרי/);
+
+  await w.push('x2_addon_paid', { lead });
+  assert.equal(w.sent.at(-1).text, [
+    'התשלום התקבל, תודה! החבילה הורחבה ב-5 עדכונים נוספים.',
+    'הם לניצול תוך 60 יום מרגע התשלום, עד 14.2.2027. עדכון שלא נוצל עד אז לא נשמר.',
+    'אפשר לשלוח בקשה חדשה כבר עכשיו.',
+    'אפשר גם לכתוב או להקליט הודעה קולית.',
+  ].join('\n'));
+  await w.push('x2_addon_paid', { lead, params: { addon: 'סקיצה נוספת' } });
+  assert.equal(w.sent.at(-1).text, 'התשלום על סקיצה נוספת התקבל, תודה! מתחילים לעבוד על זה, ואעדכן כשזה באתר.\nאפשר גם לכתוב או להקליט הודעה קולית.');
+
+  assert.equal((await w.push('x2_addon_pay', { params: { addon: 'x', price: 49 } })).body.reason, 'missing_params');
+  assert.equal((await w.push('x2_addon_paid', { params: { addon: 'x', pack: true, until: 'לא תאריך' } })).body.reason, 'bad_params');
+
+  const t = world({ approved: 'x2_addon_pay_pack,x2_addon_paid_pack,x2_addon_pay_yearly' });
+  await t.push('x2_addon_pay', { lead });
+  assert.equal(t.sent.at(-1).templateName, 'x2_addon_pay_pack');
+  assert.deepEqual(t.sent.at(-1).bodyParams, ['דיוה', 'חבילת 5 עדכונים', 'https://www.greeninvoice.co.il/p/abc', '49']);
+  await t.push('x2_addon_pay', { lead, params: { addon: 'דומיין', price: 100, link: 'https://p/y', yearly: true } });
+  assert.equal(t.sent.at(-1).templateName, 'x2_addon_pay_yearly');
+  await t.push('x2_addon_paid', { lead });
+  assert.equal(t.sent.at(-1).templateName, 'x2_addon_paid_pack');
+  assert.deepEqual(t.sent.at(-1).bodyParams, ['14.2.2027']);
+  // The one-time add-on template is not approved yet: Diva gets the ready text.
+  const held = await t.push('x2_addon_paid', { lead, params: { addon: 'סקיצה נוספת' } });
+  assert.equal(held.body.status, 'held');
+});
+
+test('the change is on the site: "עלה לאתר" with the link (Diva 16.12)', async () => {
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+  await w.push('x2_change_live');
+  assert.match(w.sent.at(-1).text, /השינוי "החלפת תמונה" עלה לאתר: https:\/\/example\.com/);
 });

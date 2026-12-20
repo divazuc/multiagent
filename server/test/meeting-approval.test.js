@@ -6,10 +6,9 @@
 //     notify as fallback for a missing env or any Telegram failure
 //   · GET /meeting/:token is side-effect-free (Telegram prefetches links)
 //   · approve: title prefix stripped, attendee added only when the client
-//     e-mail is known (sendUpdates:'all'), meeting_booked recorded, client
+//     e-mail is known (sendUpdates:'all'), client
 //     messaged, token consumed exactly once
-//   · reschedule: event deleted, the one-meeting hold RELEASED (a new booking
-//     attempt passes the gate), current slots re-offered
+//   · reschedule: event deleted, current slots re-offered
 //   · expired/invalid tokens: 404-style Hebrew page, zero side effects
 // Same seam conventions as booster-gate-wiring.test.js — in-memory stores,
 // fake provider, stubbed sends; never a network call.
@@ -23,7 +22,6 @@ import crypto from 'node:crypto';
 import express from 'express';
 
 const approval = await import('../lib/meeting-approval.js');
-const meeting = await import('../lib/booster-meeting.js');
 const engine = await import('../lib/modules/engine.js');
 const calendarMod = await import('../lib/modules/calendar/index.js');
 const { default: meetingRouter, _setSendForTest } = await import('../routes/meeting-approval.js');
@@ -52,10 +50,8 @@ const calRow = (settings = {}) => ({
 function seedStores({ calSettings = {} } = {}) {
   const approvals = { events: [] };
   approval._setDbForTest(approvals);
-  const notes = { events: [] };
-  meeting._setDbForTest(notes);
   engine._setDbForTest({ enabledRows: [calRow(calSettings)], onEvent: () => {} });
-  return { approvals, notes };
+  return { approvals };
 }
 
 function recordingProvider(overrides = {}) {
@@ -91,8 +87,6 @@ test.afterEach(() => {
   approval._setDbForTest(null);
   approval._setTelegramFetchForTest(null);
   approval._setWaSendForTest(null);
-  meeting._setDbForTest(null);
-  meeting._setBoosterClientForTest(null);
   engine._setDbForTest(null);
   calendarMod._setProviderForTest(null);
   _setSendForTest(null);
@@ -198,7 +192,7 @@ async function seedApproval({ calSettings, clientEmail = null, slot = futureSlot
 }
 
 test('GET /meeting/:token shows the request with both buttons and causes zero side effects', async () => {
-  const { token, approvals, notes } = await seedApproval();
+  const { token, approvals } = await seedApproval();
   const calls = recordingProvider();
   const sent = [];
   _setSendForTest(async (m) => { sent.push(m); return { messages: [{ id: 'wamid.OK' }] }; });
@@ -217,14 +211,13 @@ test('GET /meeting/:token shows the request with both buttons and causes zero si
     assert.equal(calls.getEvent.length + calls.patchEvent.length + calls.deleteEvent.length, 0);
     assert.equal(sent.length, 0);
     assert.equal(approvals.events[0].detail.status, 'pending');
-    assert.equal(notes.events.length, 0);
   } finally {
     server.close();
   }
 });
 
-test('approve: prefix stripped, attendee added (e-mail known), sendUpdates all, note written, client told, token consumed', async () => {
-  const { token, approvals, notes, slot } = await seedApproval({ clientEmail: 'dana@example.com' });
+test('approve: prefix stripped, attendee added (e-mail known), sendUpdates all, client told, token consumed', async () => {
+  const { token, approvals, slot } = await seedApproval({ clientEmail: 'dana@example.com' });
   const calls = recordingProvider();
   const sent = [];
   _setSendForTest(async (m) => { sent.push(m); return { messages: [{ id: 'wamid.OK' }] }; });
@@ -242,12 +235,6 @@ test('approve: prefix stripped, attendee added (e-mail known), sendUpdates all, 
     assert.deepEqual(patch.attendees, [{ email: 'dana@example.com' }]);
     assert.equal(opts.sendUpdates, 'all', 'this is what makes Google e-mail the invite');
 
-    const booked = notes.events.filter(e => e.event_type === 'meeting_booked');
-    assert.equal(booked.length, 1, 'the confirmed note — also suppresses the booster 3-day reminder');
-    assert.equal(booked[0].detail.phone, '0521234567');
-    assert.equal(booked[0].detail.quote_number, 'DZ-1');
-    assert.equal(booked[0].detail.slot, slot);
-
     assert.equal(sent.length, 1);
     assert.equal(sent[0].to, '972521234567');
     assert.match(sent[0].text, /הפגישה אושרה! 🎉/);
@@ -261,7 +248,6 @@ test('approve: prefix stripped, attendee added (e-mail known), sendUpdates all, 
     assert.match(again.html, /כבר טופל/);
     assert.equal(calls.patchEvent.length, 1);
     assert.equal(sent.length, 1);
-    assert.equal(notes.events.filter(e => e.event_type === 'meeting_booked').length, 1);
   } finally {
     server.close();
   }
@@ -286,31 +272,8 @@ test('approve with no client e-mail: no attendees patched, no e-mail sentence to
   }
 });
 
-test('reschedule: event deleted, hold released end-to-end (the gate passes again), slots re-offered, consumed', async () => {
-  const { token, approvals, notes } = await seedApproval();
-  // The gate needs the booster module + a lead to guard — seed both so the
-  // release can be proven END-TO-END rather than by inspecting rows.
-  engine._setDbForTest({
-    enabledRows: [
-      calRow(),
-      { business_id: BIZ_ID, module_key: 'booster', enabled: true, status: 'connected', secrets: {}, settings: {} },
-    ],
-    onEvent: () => {},
-  });
-  meeting._setBoosterClientForTest({
-    lookupBoosterLeadByPhone: async () => ({ leadId: 'l1', name: 'דנה כהן', status: 'awaiting_meeting' }),
-  });
-  await meeting.recordMeetingInvite({ businessId: BIZ_ID, phone: '0521234567', quoteNumber: 'DZ-1' });
-  await meeting.recordMeetingRequested({ businessId: BIZ_ID, phone: '0521234567', quoteNumber: 'DZ-1', slot: futureSlot() });
-
-  const gateArgs = {
-    business: { id: BIZ_ID, name: 'Diva Ost' },
-    action: { module: 'calendar', name: 'book', payload: { slot: futureSlot(), name: 'דנה' } },
-    sessionCtx: { session_id: '972521234567' },
-  };
-  assert.equal((await meeting.gateCalendarBooking(gateArgs)).allow, false,
-    'sanity: before the reschedule the pending request holds the one meeting');
-
+test('reschedule: event deleted, slots re-offered, token consumed', async () => {
+  const { token, approvals } = await seedApproval();
   const calls = recordingProvider();
   const sent = [];
   _setSendForTest(async (m) => { sent.push(m); return { messages: [{ id: 'wamid.OK' }] }; });
@@ -322,10 +285,6 @@ test('reschedule: event deleted, hold released end-to-end (the gate passes again
 
     assert.deepEqual(calls.deleteEvent, ['ev-77'], 'the tentative event is off the calendar');
     assert.equal(calls.patchEvent.length, 0);
-
-    assert.equal(notes.events.filter(e => e.event_type === 'meeting_request_cancelled').length, 1);
-    assert.equal((await meeting.gateCalendarBooking(gateArgs)).allow, true,
-      'the release is real: a new booking attempt passes the gate');
 
     assert.equal(sent.length, 1);
     assert.equal(sent[0].to, '972521234567');
@@ -364,7 +323,7 @@ test('reschedule with an empty calendar: the owner-named callback line instead o
 });
 
 test('an invalid token and an expired slot both get a 404-style Hebrew page with zero side effects', async () => {
-  const { approvals, notes } = seedStores();
+  const { approvals } = seedStores();
   const expiredToken = await approval.createMeetingApproval({
     businessId: BIZ_ID, eventId: 'ev-old', calendarRowId: null,
     phone: '0521234567', name: 'דנה', slot: '2020-01-01T10:00', quoteNumber: 'DZ-0', clientEmail: null,
@@ -390,7 +349,6 @@ test('an invalid token and an expired slot both get a 404-style Hebrew page with
     }
     assert.equal(calls.getEvent.length + calls.patchEvent.length + calls.deleteEvent.length, 0);
     assert.equal(sent.length, 0);
-    assert.equal(notes.events.length, 0);
     assert.equal(approvals.events[0].detail.status, 'pending', 'expiry never rewrites the record');
   } finally {
     server.close();

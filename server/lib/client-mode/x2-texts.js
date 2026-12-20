@@ -95,6 +95,17 @@ const OPT_OUT_LINE = 'לא רוצים לקבל עוד הודעות? כתבו "ה
 const bullets = (items) => items.map((s) => `• ${s}`).join('\n');
 const hi = (name) => (name ? `שלום ${name}, כאן ליזי.` : 'שלום, כאן ליזי.');
 const biz = (b) => b || 'העסק שלכם';
+// The add-on messages greet by the first name only, without "כאן ליזי" (Booster's render()).
+const firstName = (n) => String(n ?? '').trim().split(/\s+/)[0];
+const hello = (n) => (firstName(n) ? `שלום ${firstName(n)}` : 'שלום');
+// "49 ₪ + מע"מ" — a whole sum before VAT.
+export const addonPrice = (n) => `${Number(n).toLocaleString('en-US')} ₪ + מע"מ`;
+// "14.2.2027" — a pack's last day (ISO from Booster), Israel time. null when it is not a date.
+export function ilDate(iso) {
+  const d = new Date(iso ?? '');
+  if (!iso || Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', year: 'numeric' }).replace(/\//g, '.');
+}
 const leftItems = (missing) => (missing?.length ? missing : ['רק התשלום']);
 export const priceText = (n) => `${n} ₪ + מע"מ`;
 export const sketchLink = (url, n) => `${String(url ?? '').replace(/\/+$/, '')}/variation-${n}`;
@@ -110,6 +121,9 @@ export const X2_BUTTONS = {
   sendPayLink: { id: 'x2:paylink', title: 'כן, לשלוח קישור' },
   noThanks: { id: 'x2p:no', title: 'לא, מחכים לסקיצות' },
   addMaterials: { id: 'x2p:add', title: 'שליחת חומרים' },
+  // After payment, before the sketches start (16.12): the client confirms in WhatsApp.
+  confirmStart: { id: 'x2p:go', title: 'מאושר, נצא לדרך' },
+  addMore: { id: 'x2p:more', title: 'רוצים להוסיף משהו' },
   sketch1: { id: 'x2s:1', title: 'בוחרים בסקיצה 1' },
   sketch2: { id: 'x2s:2', title: 'בוחרים בסקיצה 2' },
   sketchNotes: { id: 'x2s:notes', title: 'רוצים תיקונים' },
@@ -120,7 +134,40 @@ export const X2_BUTTONS = {
   changeNotes: { id: 'x2c:notes', title: 'יש הערות' },
   liveOk: { id: 'x2c:ok', title: 'מאושר' },
   liveNote: { id: 'x2c:note', title: 'יש הערה' },
+  // Under a request update (Booster's x2_request_received / x2_request_started): the same pair as after Lizi's own yes.
+  menu: { id: 'x2m:menu', title: 'תפריט ראשי' },
+  allGood: { id: 'x2m:ok', title: 'הכל בסדר' },
+  // The three choices when the month's requests do not cover the list (fixed titles for the templates; the free
+  // text's own titles say how many, shortButtons below). The ids are the ones of Lizi's own quota message.
+  shortPart: { id: 'x2r:part', title: 'רק הראשונים' },
+  shortPartOne: { id: 'x2r:part', title: 'רק הראשון' },
+  shortPack: { id: 'x2r:pack', title: 'להוסיף 5 עדכונים' },
+  shortPackYes: { id: 'x2r:pack', title: 'כן, להוסיף' },
+  shortWait: { id: 'x2r:wait', title: 'לחכות לחודש הבא' },
 };
+
+// ── After payment: the summary, additions, and the confirm (16.12) ───────────
+// Booster holds the sketch task until the client confirms in WhatsApp. Diva's
+// wording of 16.12 (17:42): no day and no hour anywhere — "48 שעות" only.
+// p.summary is one line from Booster (parts joined by ' · ').
+export function x2PaidConfirm(p) {
+  return [
+    hi(p.name),
+    'התשלום התקבל, תודה!',
+    `זה מה שיש לי על ${biz(p.business)}:`,
+    String(p.summary ?? '').trim(),
+    'רוצים להוסיף משהו לפני שמתחילים את הסקיצות? אפשר לכתוב או להקליט הודעה קולית.',
+    'כשתאשרו, שתי הסקיצות יהיו מוכנות תוך 48 שעות מרגע אישורכם, ותקבלו כאן הודעת עדכון.',
+  ].join('\n');
+}
+// "רוצים להוסיף משהו": the free answer goes to the lead in Booster.
+export const X2_CONFIRM_ADD_PROMPT = `בשמחה, מה להוסיף? ${VOICE_LINE}`;
+// After each addition.
+export const X2_CONFIRM_ADDED = 'הוספתי, תודה. עוד משהו, או שמתחילים את הסקיצות?';
+// After the confirm (Diva 16.12: no day, no hour). A second confirm, after the
+// work already started: no script of hers — the same promise of an update.
+export const X2_CONFIRM_STARTED = 'מעולה, מתחילים את הסקיצות! שתי הסקיצות יגיעו לכאן תוך 48 שעות.';
+export const X2_CONFIRM_ALREADY = 'העבודה על הסקיצות כבר התחילה, ותקבלו כאן הודעת עדכון כשהן מוכנות.';
 
 // key → (params) => text. params: { name, business, missing[], later[], link,
 // pay_url, package_name, price, date, days_left, due, url, title, variant }
@@ -164,11 +211,11 @@ export const X2_FREE_TEXT = {
     `מעולה, יש את כל מה שצריך לאתר של ${biz(p.business)}. נשאר רק התשלום הראשון: ${priceText(p.price)} לחודש, בלי התחייבות.`,
     'לשלוח קישור לתשלום?',
   ].join('\n'),
-  x2_paid: (p) => [
+  x2_paid: (p) => (p.confirm === true ? x2PaidConfirm(p) : [
     hi(p.name),
     `התשלום התקבל, תודה. שתי הסקיצות של ${biz(p.business)} יגיעו לכאן עד ${p.due}.`,
     'רוצים להוסיף משהו בינתיים?',
-  ].join('\n'),
+  ].join('\n')),
   // p.url = the root of the temporary address (the chooser page); the two sketches are its /variation-1 and /variation-2.
   x2_sketches_ready: (p) => [
     hi(p.name),
@@ -184,10 +231,88 @@ export const X2_FREE_TEXT = {
   ].join('\n'),
   x2_change_live: (p) => [
     hi(p.name),
-    `השינוי "${p.title}" באוויר: ${p.url}`,
+    `השינוי "${p.title}" עלה לאתר: ${p.url}`,
     'הכל נראה טוב? אנא אשרו.',
   ].join('\n'),
+  // A change request the client sent (from Lizi or the personal area), after Booster sorted it (x2-request-updates.ts):
+  // state 'queued' (units it counts as, left = requests left this month after it), 'short' (more than what is left:
+  // the three choices of Lizi's own quota message), 'review' (Diva looks at it first).
+  x2_request_received: (p) => {
+    const got = `${hi(p.name)}\nקיבלתי את הבקשה לאתר של ${biz(p.business)}`;
+    if (p.state === 'short') return `${got}.\n${shortText(Number(p.units), Number(p.left))}`;
+    if (p.state === 'review') return `${got}. דיוה עוברת עליה קודם, ואעדכן אתכם כשהעבודה עליה מתחילה.\nצריך עוד משהו?`;
+    return [
+      `${got}, והיא בתור לעבודה.`,
+      `היא נספרת בתור ${unitsText(p.units)}. ${leftText(p.left)}`,
+      'כשהשינוי יעלה לאתר אשלח לכם הודעה. צריך עוד משהו?',
+    ].join('\n');
+  },
+  x2_request_started: (p) => [
+    hi(p.name),
+    `העבודה על הבקשה לאתר של ${biz(p.business)} התחילה. כשהשינוי יעלה לאתר אשלח לכם הודעה עם קישור.`,
+    'צריך עוד משהו?',
+  ].join('\n'),
+  // An add-on the client said "כן, להוסיף" to (Booster 208b5dc7, render() in lib/express/x2-messages.ts): the one-time
+  // Morning link, then "paid". Diva's approved wording (17.12), word for word; no buttons, the voice line at the end.
+  x2_addon_pay: (p) => [
+    `${hello(p.name)}, הנה הקישור לתשלום על ${String(p.addon).trim()}:`,
+    String(p.link).trim(),
+    `הסכום: ${addonPrice(p.price)}${p.yearly ? ' לשנה' : ', תשלום חד-פעמי'}.`,
+    p.pack ? `5 העדכונים לניצול תוך ${PACK_DAYS} יום מרגע התשלום. ברגע שהתשלום עובר, החבילה מתרחבת.`
+      : 'מיד אחרי התשלום מתחילים לעבוד על זה.',
+    VOICE_LINE,
+  ].join('\n'),
+  x2_addon_paid: (p) => (p.pack
+    ? [
+      'התשלום התקבל, תודה! החבילה הורחבה ב-5 עדכונים נוספים.',
+      `הם לניצול תוך ${PACK_DAYS} יום מרגע התשלום, עד ${ilDate(p.until)}. עדכון שלא נוצל עד אז לא נשמר.`,
+      'אפשר לשלוח בקשה חדשה כבר עכשיו.',
+      VOICE_LINE,
+    ]
+    : [`התשלום על ${String(p.addon).trim()} התקבל, תודה! מתחילים לעבוד על זה, ואעדכן כשזה באתר.`, VOICE_LINE]).join('\n'),
 };
+
+// "בקשה אחת" / "3 בקשות" — a request's size, and what is left of the month (also the template params).
+export const unitsText = (n) => (Number(n) === 1 ? 'בקשה אחת' : `${Number(n)} בקשות`);
+function leftText(n) {
+  const l = Math.max(0, Number(n) || 0);
+  if (l === 0) return 'הבקשות של החודש נוצלו.';
+  return l === 1 ? 'נשארה לכם החודש עוד בקשה אחת.' : `נשארו לכם החודש עוד ${l} בקשות.`;
+}
+
+// ── Quota: the list needs more than what is left this month ─────────────────
+// x2_request_short (spec §9) / quota (Diva's script, without the renewal date
+// the bot does not know). Lizi's own count (agents/client.js) and Booster's
+// "received, short" update (x2_request_received above) say it the same way.
+export const CHANGES_PER_REQUEST = 5;
+export const PACK_PRICE = '49 ₪ + מע"מ';
+export const SHORT_MARK = 'מה מתאים לכם?';
+export const NONE_MARK = 'העדכונים של החודש נוצלו';
+export const PACK_DAYS = 60;
+// The first choice says what is left in fact (Diva 16.12): "השינוי הראשון" / "2 השינויים הראשונים" — the part that
+// opens now is that many changes from the top of the list (agents/client.js).
+export const firstChanges = (left) => (left === 1 ? 'השינוי הראשון' : `${left} השינויים הראשונים`);
+
+export function shortText(units, left, perMonth = 10) {
+  if (left <= 0) {
+    return [
+      `${perMonth} העדכונים של החודש נוצלו. אפשר להוסיף עכשיו חבילה של 5 עדכונים ב-${PACK_PRICE}, והעדכונים לניצול תוך ${PACK_DAYS} יום מרגע התשלום. להוסיף?`,
+    ].join('\n');
+  }
+  const leftText = left === 1 ? 'ונשארה לכם החודש בקשה אחת' : `ונשארו לכם החודש ${left} בקשות`;
+  return [
+    `הרשימה נספרת כ-${units} בקשות, ${leftText}. ${SHORT_MARK}`,
+    `• לבצע עכשיו את ${firstChanges(left)}`,
+    `• להוסיף 5 עדכונים ב-${PACK_PRICE}, לניצול תוך ${PACK_DAYS} יום מהתשלום, ולבצע הכל`,
+    '• לחכות לחודש הבא',
+  ].join('\n');
+}
+
+export function shortButtons(left) {
+  const pack = { id: 'x2r:pack', title: left <= 0 ? 'כן, להוסיף' : 'להוסיף 5 עדכונים' };
+  const wait = { id: 'x2r:wait', title: 'לחכות לחודש הבא' };
+  return left <= 0 ? [pack, wait] : [{ id: 'x2r:part', title: left === 1 ? 'רק הראשון' : `רק ${left} הראשונים` }, pack, wait];
+}
 
 // ── E2: Lizi's menus and fixed answers ──────────────────────────────────────
 // Diva's wording of 02.12 (x2-scripts.js: menu, unknown, status, missing,

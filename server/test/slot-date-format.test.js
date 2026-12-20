@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatSlotOffer } from '../lib/booster-meeting.js';
-import { formatSlotsContext } from '../lib/modules/calendar/slots.js';
+import { formatSlotsContext, formatSlotOffer } from '../lib/modules/calendar/slots.js';
 import { formatSlotForClient } from '../lib/modules/calendar/index.js';
 import { hebDateDMY } from '../lib/heb-date.js';
 
@@ -25,11 +24,10 @@ test('formatSlotOffer prints the day of week and dd/mm/yyyy — never the ISO da
   const msg = formatSlotOffer([
     { date: '2026-08-31', from: '11:30' }, { date: '2026-08-31', from: '12:30' },
     { date: '2026-09-02', from: '11:30' },
-  ], { quoteNumber: 'DZ-2026-2988' });
+  ]);
   assert.match(msg, /יום שני 31\/08\/2026: 11:30, 12:30/);
   assert.match(msg, /יום רביעי 02\/09\/2026: 11:30/);
   assert.doesNotMatch(msg, /2026-0[89]-/, 'no ISO date reaches the client');
-  assert.match(msg, /DZ-2026-2988/);
 });
 
 test('formatSlotsContext shows the model the human date to SAY, keeps the ISO key it must BOOK with, and says so', () => {

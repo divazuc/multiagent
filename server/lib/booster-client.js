@@ -135,6 +135,41 @@ export async function extendX2Lead({ phone }) {
   }
 }
 
+// The client's choice on Booster's "received, short" update (x2_request_received,
+// state 'short': the request needs more than what is left this month). The
+// request waits in Booster for the client (triage x2.waiting 'client'); Lizi
+// only passes the choice on, and Booster continues the request by itself:
+//   part → the first <left × 5> changes go to work now · pack → the 5-updates
+//   pack is ordered (Diva's approval and payment link), and the whole list goes
+//   on after it · wait → the request is kept and sorted again when the month renews.
+//   POST /api/bot/x2/request-choice
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm: '05XXXXXXXX', request_id: uuid | null, choice: 'part' | 'pack' | 'wait' }
+//     (request_id from the event id of the message the button was on; null → the lead's one waiting request)
+//   → 200 { ok: true, choice, changes? }                — taken now; changes = how many went to work (part)
+//   → 409 { error: 'already_chosen', choice? }          — the request already has a choice (a second tap)
+//   → 409 { error: 'not_waiting' } · 404 { error: 'not_found' } · 401 / 400 { error }
+// NEVER throws — resolves { ok:true, changes } | { ok:false, error, choice? }.
+export const REQUEST_CHOICE_TIMEOUT_MS = 8000;
+
+export async function sendX2RequestChoice({ phone, requestId = null, choice }) {
+  try {
+    const res = await fetch(`${BASE()}/api/bot/x2/request-choice`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({ phone_norm: normalizeIlPhone(phone), request_id: requestId, choice }),
+      signal: AbortSignal.timeout(REQUEST_CHOICE_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    const changes = Number.isInteger(data.changes) && data.changes > 0 ? data.changes : null;
+    if (res.ok && data.ok === true) return { ok: true, changes };
+    return { ok: false, error: data.error ?? `http_${res.status}`, choice: data.choice ?? null };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
 // A lead's "לא מעוניינים" / "הסר" (decisions 02.12, Diva 03.12): Lizi marks it
 // in Booster herself, so Diva does not tap "להסיר מההודעות" by hand. Booster
 // stops its own reminders and purge warnings for the lead; the purge date stays.
@@ -183,6 +218,38 @@ export async function sketchX2Lead({ phone, action, n = null, text = null, messa
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok === true) return { ok: true };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
+// After payment Booster holds the sketch task until the client confirms in
+// WhatsApp (16.12). Lizi sends what the client adds meanwhile, and the confirm:
+//   POST /api/bot/x2/start
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm, action: 'add', text, kind: 'text'|'voice', message_id }
+//     → 200 { ok, count } | { ok, repeat }
+//   body { phone_norm, action: 'confirm', message_id }
+//     → 200 { ok, confirmed_at, sketch_due_at, queued } | { ok, already: true, … }
+//   → 409 { error: 'already_started' | 'not_waiting' | 'wrong_status' } · 404 / 401 / 400 { error }
+// NEVER throws — resolves { ok:true, data } | { ok:false, error }.
+export const X2_START_TIMEOUT_MS = 5000;
+
+export async function x2StartAction({ phone, action, text, kind, messageId }) {
+  try {
+    const body = action === 'add'
+      ? { phone_norm: normalizeIlPhone(phone), action, text, kind, message_id: messageId }
+      : { phone_norm: normalizeIlPhone(phone), action, message_id: messageId };
+    const res = await fetch(`${BASE()}/api/bot/x2/start`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(X2_START_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok === true) return { ok: true, data };
     return { ok: false, error: data.error ?? `http_${res.status}` };
   } catch (e) {
     const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');

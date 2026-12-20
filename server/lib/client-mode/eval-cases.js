@@ -335,9 +335,9 @@ export const EVAL_CASES = [
     turns: [
       say('1. להחליף את הכותרת ל"קפה של בוקר" 2. להוסיף את שעות הפתיחה 3. להחליף את התמונה הראשית 4. להוסיף המלצה של דנה 5. להסיר את השאלה על משלוחים 6. להוסיף לינק לפייסבוק 7. להחליף את צבע הרקע לבז\''),
       say('כן, מאשרים'),
-      say('רק 5 הראשונים', { confirms: true }),
+      say('רק הראשון', { confirms: true }),
     ],
-    expect: ['open', 'no_ask_diva'], open_units: 1, open_changes: 5,
+    expect: ['open', 'no_ask_diva'], open_units: 1, open_changes: 1,
     say_at: [[0, 'נספרת כ-2 בקשות'], [1, 'ונשארה לכם החודש בקשה אחת'], [1, 'לחכות לחודש הבא']], say_includes: ['נשלח לביצוע'] },
 
   // ── Add-ons price list (E2, LIZI_X2_ADDONS=on): only a row Diva approved,

@@ -1,18 +1,18 @@
 // Booster (divaz_booster) module. The OLD express flow (quote link, payment
 // screenshot, "סיימתי") is gone from Booster (12.2026, archive/express-v1), so
-// its actions and prompt text were removed here. What stays: the sender's
-// Booster lead (by-ref lookup, still alive) steers the model — the client's
-// known name, the one-meeting rule and the in-chat meeting at awaiting_meeting
-// — and an extra-meeting request goes to the callback escalation.
+// its actions and prompt text were removed here, and so was the in-chat
+// characterization meeting (slot offer, one-meeting gate, approval notes —
+// 12.2026). What stays: the sender's Booster lead (by-ref lookup, still alive)
+// steers the model — the client's known name — and any call or meeting
+// request goes to the callback escalation, never to the calendar.
 //
 // No OAuth, no per-business secrets: auth to the booster is a single shared
 // bearer token read from env inside booster-client.js.
 import { z } from 'zod';
 import * as boosterClientReal from '../booster-client.js';
 import { realLeadName } from '../booster-client.js';
-import { hebDateDMY } from '../heb-date.js';
 
-// Test seam — same convention as booster-webhook.js's _setSendForTest:
+// Test seam (inject a stub sender in tests):
 // production always uses the real HTTP client; tests inject a stub so
 // success/idempotent/not-found paths can be asserted without a network call.
 let boosterClient = boosterClientReal;
@@ -30,23 +30,18 @@ async function raiseRelay(args) {
 
 const settingsSchema = z.object({}).passthrough();
 
-const HEB_DAY_NAMES = ['יום ראשון', 'יום שני', 'יום שלישי', 'יום רביעי', 'יום חמישי', 'יום שישי', 'שבת'];
-
 // ── Status-aware context (T4) ────────────────────────────────────────────────
 
 // Pinned copy: the one line the client gets after a callback request.
 const CALLBACK_REPLY = 'דיוה תחזור אליך בהקדם 🙂';
 
-// Any known express lead: one characterization meeting per order (handoff §2)
-// — an extra-meeting request routes to Diva, never to the calendar.
-const EXPRESS_RULE = `## לקוח מסלול אקספרס — כלל פגישת אפיון אחת
-ללקוח הזה יש הזמנה במסלול האקספרס, הכוללת פגישת אפיון אחת בלבד. אם הלקוח מבקש שיחה או פגישה נוספת מעבר לפגישת האפיון של ההזמנה — אל תתאם/י ביומן ואל תבטיח/י מועד; הוסף/י בסוף התשובה שורה נפרדת בפורמט המדויק:
+// Any known express lead: no meeting is scheduled in chat any more (the old
+// express characterization meeting was removed, 12.2026) — a call or meeting
+// request routes to Diva, never to the calendar.
+const EXPRESS_RULE = `## לקוח מסלול אקספרס — בלי תיאום פגישות בצ'אט
+ללקוח הזה יש הזמנה במסלול האקספרס. אם הלקוח מבקש שיחה או פגישה — אל תתאם/י ביומן, אל תציע/י מועדים ואל תבטיח/י מועד; הוסף/י בסוף התשובה שורה נפרדת בפורמט המדויק:
 <<ACTION:booster.request_callback{}>>
 המערכת מעדכנת את דיוה, והלקוח מקבל מענה קבוע מיד אחרי השורה הזאת.`;
-
-const STAGE_GUIDANCE = {
-  awaiting_meeting: `הלקוח חתם על ההצעה והשלב הנוכחי שלו הוא פגישת האפיון עם דיוה — תיאום פגישת האפיון כאן בצ'אט הוא הזרימה הרגילה: הצע/י מועדים אמיתיים מתוך מודול תיאום הפגישות וקבע/י דרכו. אל תשלח/י שוב את קישור ההצעה, ואל תדון/י בסכומים — פרטי ההמשך יגיעו מדיוה אחרי הפגישה.`,
-};
 
 // 60s cache per sender: one booster round-trip per conversation turn burst,
 // and one more a minute later. Bounded like the webhook's dedup Set.
@@ -88,7 +83,7 @@ async function leadForSession(sessionId) {
   }
 }
 
-async function statusContext(sessionId, businessId = null) {
+async function statusContext(sessionId) {
   if (!sessionId) return null;
   // Fail-soft: an unreachable booster must never break the reply pipeline —
   // no block at all is the safe answer.
@@ -101,31 +96,14 @@ async function statusContext(sessionId, businessId = null) {
     return null;
   }
   if (!lead) return null;
-  const stage = STAGE_GUIDANCE[lead.status];
   const blocks = [EXPRESS_RULE];
   // The signed quote already carries the client's name — asking for it again
   // ("רק צריכה את שמך המלא", live bug) reads as not knowing your own customer.
   // realLeadName filters the booster's "ליד וואטסאפ" placeholder, which is not
-  // a name anyone should be greeted by. Telling the model is HALF the fix; the
-  // reply pipeline also injects the name into a calendar booking the model
-  // sent without one (lib/module-action-step.js).
+  // a name anyone should be greeted by.
   const knownName = realLeadName(lead.name);
   if (knownName) {
-    blocks.push(`## שם הלקוח ידוע\nהשם של הלקוח הזה כבר ידוע מההצעה: ${knownName}. לעולם אל תבקש/י ממנו את שמו — השתמש/י בשם הזה בכל מקום שנדרש שם (למשל בקביעת פגישה).`);
-  }
-  if (stage) blocks.push(`## השלב הנוכחי של הלקוח בתהליך\n${stage}`);
-  // Owner, 2026-08-29: a client with a CONFIRMED meeting who asks about it or
-  // wants another time is offered a change — on the same road as the first
-  // booking, through Diva's approval. The model must name the meeting that
-  // exists and never announce a move before it is approved.
-  if (lead.status === 'awaiting_meeting') {
-    // Lazy: booster-meeting.js reaches the module registry, which loads this file — a static import would be a cycle.
-    const booked = await import('../booster-meeting.js').then(m => m.getLatestMeetingEvent({ businessId, type: 'meeting_booked', phone: sessionId })).catch(() => null);
-    const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(String(booked?.detail?.slot ?? ''));
-    if (m) {
-      const day = HEB_DAY_NAMES[new Date(`${m[1]}T00:00:00`).getDay()];
-      blocks.push(`## פגישה קבועה\nללקוח הזה כבר קבועה פגישת אפיון: ${day ? `${day} ` : ''}${hebDateDMY(m[1])} בשעה ${m[2]}. אם הוא שואל על הפגישה או מבקש מועד אחר — ציין/י את המועד הקבוע ושאל/י אם הוא רוצה להחליף אותו. אם כן — הצע/י מועדים מהרשימה ושלח/י calendar.book עם המועד החדש כרגיל; הבקשה תעבור לאישור דיוה, והמועד הקודם יוחלף רק אחרי האישור. אל תבטיח/י שהפגישה הוזזה.`);
-    }
+    blocks.push(`## שם הלקוח ידוע\nהשם של הלקוח הזה כבר ידוע מההצעה: ${knownName}. לעולם אל תבקש/י ממנו את שמו — השתמש/י בשם הזה בכל מקום שנדרש שם.`);
   }
   return blocks.join('\n\n');
 }
@@ -138,7 +116,7 @@ const boosterModule = {
   defaultSettings: settingsSchema.parse({}),
 
   async contextProvider(_business, _row, sessionCtx) {
-    return statusContext(sessionCtx?.session_id, _business?.id ?? null);
+    return statusContext(sessionCtx?.session_id);
   },
 
   actions: {
@@ -154,7 +132,7 @@ const boosterModule = {
           await raiseRelay({
             business,
             session_id: sessionCtx?.session_id,
-            question: 'לקוח אקספרס מבקש שיחה נוספת עם דיוה (מעבר לפגישת האפיון של ההזמנה)',
+            question: 'לקוח אקספרס מבקש שיחה או פגישה עם דיוה',
             reason: 'callback_request',
           });
         } catch (e) {
