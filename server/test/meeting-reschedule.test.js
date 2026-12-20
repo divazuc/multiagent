@@ -6,15 +6,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 
-const meeting = await import('../lib/booster-meeting.js');
 const engine = await import('../lib/modules/engine.js');
 const calendarMod = await import('../lib/modules/calendar/index.js');
 const calendar = calendarMod.default;
-const { runModuleActionStep } = await import('../lib/module-action-step.js');
 const approval = await import('../lib/meeting-approval.js');
 const { default: meetingRouter, _setSendForTest } = await import('../routes/meeting-approval.js');
-const boosterMod = await import('../lib/modules/booster.js');
-const booster = boosterMod.default;
 
 // Owner, 2026-08-29 (E2E): a client with a confirmed meeting who asks for another
 // time is not a blocked second booking — it is a RESCHEDULE, and it runs the
@@ -65,73 +61,15 @@ function seed({ mode = 'owner_confirmed' } = {}) {
     ],
     onEvent: () => {},
   });
-  const notes = { events: [] };
-  meeting._setDbForTest(notes);
-  meeting._setBoosterClientForTest({
-    lookupBoosterLeadByPhone: async () => ({ leadId: 'l1', name: 'דנה כהן', status: 'awaiting_meeting', email: 'dana@example.com' }),
-  });
-  meeting._setRelayForTest(async () => ({ holdingLine: 'x' }));
-  return notes;
 }
 const TG_ENV = ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'PUBLIC_BASE_URL'];
 const savedEnv = {};
 test.beforeEach(() => { for (const k of TG_ENV) { savedEnv[k] = process.env[k]; delete process.env[k]; } });
 test.afterEach(() => {
   for (const k of TG_ENV) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
-  meeting._setDbForTest(null); meeting._setBoosterClientForTest(null); meeting._setRelayForTest(null);
   engine._setDbForTest(null); calendarMod._setProviderForTest(null); calendarMod._setOwnerApprovalForTest(null);
   approval._setDbForTest(null); approval._setTelegramFetchForTest(null); approval._setWaSendForTest(null);
-  _setSendForTest(null); boosterMod._setBoosterClientForTest(null); boosterMod._clearStatusCacheForTest();
-});
-
-test('recordMeetingBooked keeps the calendar eventId on the note — the handle a reschedule needs later', async () => {
-  const notes = seed();
-  await meeting.recordMeetingBooked({ businessId: 'b1', phone: PHONE, quoteNumber: 'DZ-1', slot: OLD_SLOT, eventId: 'ev-old' });
-  assert.equal(notes.events[0].detail.eventId, 'ev-old');
-  await meeting.recordMeetingBooked({ businessId: 'b1', phone: PHONE, quoteNumber: 'DZ-1', slot: OLD_SLOT });
-  assert.equal('eventId' in notes.events[1].detail, false, 'absent, never null-stringed');
-});
-
-test('gate: a CONFIRMED meeting no longer blocks — the booking is allowed as a reschedule of that event', async () => {
-  seed();
-  await meeting.recordMeetingInvite({ businessId: 'b1', phone: PHONE, quoteNumber: 'DZ-1' });
-  await meeting.recordMeetingBooked({ businessId: 'b1', phone: PHONE, quoteNumber: 'DZ-1', slot: OLD_SLOT, eventId: 'ev-old' });
-  const gate = await meeting.gateCalendarBooking({ business: BIZ, action: bookAction('2026-09-02T11:00'), sessionCtx: { session_id: SESSION } });
-  assert.equal(gate.allow, true);
-  assert.deepEqual(gate.reschedule, { previousEventId: 'ev-old', previousSlot: OLD_SLOT });
-  assert.equal(gate.eventTitleOverride, 'פגישת אפיון — הזמנה DZ-1');
-  assert.equal(gate.expressLead.quoteNumber, 'DZ-1');
-});
-
-test('gate: a request still awaiting approval keeps blocking, and says so with the slot', async () => {
-  seed();
-  await meeting.recordMeetingInvite({ businessId: 'b1', phone: PHONE, quoteNumber: 'DZ-1' });
-  await meeting.recordMeetingRequested({ businessId: 'b1', phone: PHONE, quoteNumber: 'DZ-1', slot: OLD_SLOT });
-  const gate = await meeting.gateCalendarBooking({ business: BIZ, action: bookAction('2026-09-02T11:00'), sessionCtx: { session_id: SESSION } });
-  assert.equal(gate.allow, false);
-  assert.match(gate.replyText, /ממתין לאישור של דיוה/);
-  assert.match(gate.replyText, /01\/09\/2026 בשעה 14:15/);
-});
-
-test('step (owner_confirmed): a reschedule is a REQUEST like the first booking — tentative text, approval carries what it replaces', async () => {
-  const notes = seed({ mode: 'owner_confirmed' });
-  await meeting.recordMeetingInvite({ businessId: 'b1', phone: PHONE, quoteNumber: 'DZ-1' });
-  await meeting.recordMeetingBooked({ businessId: 'b1', phone: PHONE, quoteNumber: 'DZ-1', slot: OLD_SLOT, eventId: 'ev-old' });
-  const approvals = [];
-  calendarMod._setOwnerApprovalForTest(async (args) => { approvals.push(args); return 'telegram'; });
-  const slot = await bookableSlot('owner_confirmed');
-  const step = await runModuleActionStep({ business: BIZ, action: bookAction(slot), session_id: SESSION, finalResponse: 'אני מאשרת את הפגישה' });
-  assert.equal(step.blocked, false);
-  assert.equal(step.booking?.tentative, true);
-  assert.match(step.text, /העברתי את המועד לדיוה לאישור סופי/, 'the very same wording as a first booking');
-  assert.equal(approvals.length, 1);
-  assert.equal(approvals[0].replacesEventId, 'ev-old');
-  assert.equal(approvals[0].replacesSlot, OLD_SLOT);
-  assert.equal(approvals[0].name, 'דנה כהן', 'the known name, never asked again');
-  assert.equal(provider.deleted.length, 0, 'nothing leaves the calendar before Diva approves');
-  const requested = notes.events.filter(e => e.event_type === 'meeting_requested');
-  assert.equal(requested.length, 1);
-  assert.equal(requested[0].detail.slot, slot);
+  _setSendForTest(null);
 });
 
 test('calendar handler (autonomous): a reschedule books the new slot, drops the old event, and says the meeting MOVED', async () => {
@@ -144,6 +82,20 @@ test('calendar handler (autonomous): a reschedule books the new slot, drops the 
   assert.deepEqual(provider.deleted, ['ev-old']);
   assert.match(r.confirmationText, /הפגישה הוזזה/);
   assert.match(r.confirmationText, /\d{2}\/\d{2}\/\d{4} בשעה \d{2}:\d{2}/);
+});
+
+test('calendar handler (owner_confirmed): a reschedule is a REQUEST — tentative text, approval carries what it replaces', async () => {
+  seed({ mode: 'owner_confirmed' });
+  const approvals = [];
+  calendarMod._setOwnerApprovalForTest(async (args) => { approvals.push(args); return 'telegram'; });
+  const slot = await bookableSlot('owner_confirmed');
+  const r = await calendar.actions.book.handler(BIZ, calRow('owner_confirmed'), { slot, name: 'דנה כהן' },
+    { session_id: SESSION, reschedule: { previousEventId: 'ev-old', previousSlot: OLD_SLOT } });
+  assert.equal(r.result.ok, true);
+  assert.equal(approvals.length, 1);
+  assert.equal(approvals[0].replacesEventId, 'ev-old');
+  assert.equal(approvals[0].replacesSlot, OLD_SLOT);
+  assert.equal(provider.deleted.length, 0, 'nothing leaves the calendar before Diva approves');
 });
 
 test('approval record + Telegram: a reschedule request stores what it replaces and tells Diva it is a change of time', async () => {
@@ -167,8 +119,8 @@ test('approval record + Telegram: a reschedule request stores what it replaces a
   assert.match(text, /02\/09\/2026 בשעה 11:00/, 'the requested slot, dd/mm/yyyy');
 });
 
-test('approve route: approving a reschedule confirms the new event, deletes the old one, tells the client it MOVED, and records the booking with its eventId', async () => {
-  const notes = seed();
+test('approve route: approving a reschedule confirms the new event, deletes the old one, tells the client it MOVED', async () => {
+  seed();
   const approvals = { events: [] };
   approval._setDbForTest(approvals);
   engine._setDbForTest({ enabledRows: [calRow('owner_confirmed', 'biz-r')], onEvent: () => {} });
@@ -192,14 +144,10 @@ test('approve route: approving a reschedule confirms the new event, deletes the 
   assert.match(sent[0].text, /הפגישה הוזזה/);
   assert.match(sent[0].text, new RegExp(`${NEW_DMY} בשעה 11:00`));
   assert.doesNotMatch(sent[0].text, new RegExp(NEW_SLOT.split('T')[0]));
-  const booked = notes.events.filter(e => e.event_type === 'meeting_booked');
-  assert.equal(booked.length, 1);
-  assert.equal(booked[0].detail.eventId, 'ev-new');
-  assert.equal(booked[0].detail.slot, NEW_SLOT);
 });
 
 test('approve route: a first booking still says "אושרה", now with a dd/mm/yyyy date', async () => {
-  const notes = seed();
+  seed();
   const approvals = { events: [] };
   approval._setDbForTest(approvals);
   engine._setDbForTest({ enabledRows: [calRow('owner_confirmed', 'biz-f')], onEvent: () => {} });
@@ -218,21 +166,4 @@ test('approve route: a first booking still says "אושרה", now with a dd/mm/y
   assert.equal(provider.deleted.length, 0);
   assert.match(sent[0].text, /הפגישה אושרה/);
   assert.match(sent[0].text, new RegExp(`${NEW_DMY} בשעה 11:00`));
-  assert.equal(notes.events.find(e => e.event_type === 'meeting_booked').detail.eventId, 'ev-new');
-});
-
-test('booster context: with a confirmed meeting the model is told to name it and offer a change — through approval, never as a done deal', async () => {
-  seed();
-  await meeting.recordMeetingInvite({ businessId: 'b1', phone: PHONE, quoteNumber: 'DZ-1' });
-  await meeting.recordMeetingBooked({ businessId: 'b1', phone: PHONE, quoteNumber: 'DZ-1', slot: OLD_SLOT, eventId: 'ev-old' });
-  boosterMod._setBoosterClientForTest({
-    lookupBoosterLeadByPhone: async () => ({ leadId: 'l1', name: 'דנה כהן', status: 'awaiting_meeting' }),
-  });
-  const ROW = { business_id: 'b1', module_key: 'booster', enabled: true, status: 'connected', secrets: {}, settings: {} };
-  const ctx = await booster.contextProvider(BIZ, ROW, { session_id: SESSION });
-  assert.match(ctx, /פגישה קבועה/);
-  assert.match(ctx, /01\/09\/2026 בשעה 14:15/);
-  assert.match(ctx, /להחליף/);
-  assert.match(ctx, /אישור/);
-  assert.doesNotMatch(ctx, /2026-09-01/);
 });

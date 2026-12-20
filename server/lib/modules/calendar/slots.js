@@ -95,3 +95,31 @@ ${lines.join('\n')}
 כשאת/ה שולח/ת ACTION — התשובה שלך מסתיימת בבקשת האישור בלבד. אל תכתוב/י "נתראה", "נקבע", "מחכה לך" או כל ניסוח שמשתמע ממנו שהפגישה כבר סגורה; המערכת מוסיפה הודעת אישור אוטומטית אחרי הביצוע, ולעיתים המועד נתפס בינתיים והבקשה נדחית — הכרזה מוקדמת תסתור את ההודעה שתגיע מיד אחריה.
 אל תמציא/י פרטים על הפגישה שלא מופיעים כאן: לא מיקום, לא זום או לינק, לא משך אחר, ולא "אשלח פרטים בהמשך". אם הלקוח שואל איפה מתקיימת הפגישה ואין לך את המידע — אמור/י שנעדכן בהמשך, בלי לנחש.`;
 }
+
+// The slot offer sent to the client when the owner releases a tentative
+// booking ("שינוי מועד" in the approval message) — real computed slots
+// ([{date, from, to}]), at most 3 days × 3 times. Null when there is nothing
+// real to offer, so the caller says "we'll get back to you" instead of
+// inventing availability. Moved here from the old express meeting layer
+// (lib/booster-meeting.js, removed 12.2026) — it never was express-specific.
+const MAX_OFFER_DAYS = 3;
+const MAX_TIMES_PER_DAY = 3;
+export function formatSlotOffer(slots) {
+  if (!Array.isArray(slots) || slots.length === 0) return null;
+  const byDay = new Map();
+  for (const s of slots) {
+    if (!s?.date || !s?.from) continue;
+    if (!byDay.has(s.date)) {
+      if (byDay.size >= MAX_OFFER_DAYS) break; // slots arrive date-sorted
+      byDay.set(s.date, []);
+    }
+    const times = byDay.get(s.date);
+    if (times.length < MAX_TIMES_PER_DAY) times.push(s.from);
+  }
+  if (!byDay.size) return null;
+  const lines = [...byDay.entries()].map(([date, times]) => {
+    const day = HEB_DAYS[new Date(`${date}T00:00:00`).getDay()]; // NaN index → undefined
+    return `- ${day ? `${day} ` : ''}${hebDateDMY(date)}: ${times.join(', ')}`;
+  });
+  return `יש לי כמה מועדים פנויים לפגישה:\n${lines.join('\n')}\nאיזה מועד נוח לך? אפשר פשוט לענות לי כאן 🙂`;
+}

@@ -530,14 +530,7 @@ async function runAgentPipeline(body) {
 
     // Execute a module action the model requested (live mode only). The
     // server is the only side-effect executor — the model just asks.
-    //
-    // T7 (funnel track 1): calendar bookings pass the express one-meeting gate
-    // first (lib/booster-meeting.js). A block REPLACES the whole reply with
-    // the fixed line and relays to Diva; an allowed express booking carries
-    // the characterization-meeting title through sessionCtx and, on success,
-    // is noted as meeting_booked (blocks a second one — F7 — and suppresses
-    // the booster's 3-day reminder — F2).
-    let moduleStep = { text: final_response, moduleText: null, blocked: false, booking: null };
+    let moduleStep = { text: final_response, moduleText: null, booking: null };
     if (session_mode === 'live' && business_id && r?.module_action) {
       h = stepStart(run, 'module_action', { action: r.module_action });
       moduleStep = await runModuleActionStep({
@@ -545,14 +538,9 @@ async function runAgentPipeline(body) {
         action: r.module_action,
         session_id,
         profile_name,
-        question: message,
-        history: context.conversation_history,
-        persona: context.persona,
         finalResponse: final_response,
       });
-      await stepDone(h, moduleStep.blocked
-        ? { blocked: true, text: moduleStep.text }
-        : { text: moduleStep.moduleText });
+      await stepDone(h, { text: moduleStep.moduleText });
     }
     const outbound_response = moduleStep.text;
     // Multi-question kb_direct hits carry the rest of their answers here —
