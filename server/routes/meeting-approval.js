@@ -8,12 +8,11 @@
 import { Router } from 'express';
 import { page, sendPage as send, escapeHtml } from '../lib/approvals.js';
 import { findApprovalByToken, consumeApproval, slotParts } from '../lib/meeting-approval.js';
-import { recordMeetingBooked, recordMeetingRequestCancelled, formatSlotOffer } from '../lib/booster-meeting.js';
 import { hebDateDMY } from '../lib/heb-date.js';
 import { getEnabledModules } from '../lib/modules/engine.js';
 import calendarModule, { providerForSettings, TENTATIVE_TITLE_PREFIX } from '../lib/modules/calendar/index.js';
 import { decryptSecrets } from '../lib/modules/crypto.js';
-import { ilWallToUtc } from '../lib/modules/calendar/slots.js';
+import { ilWallToUtc, formatSlotOffer } from '../lib/modules/calendar/slots.js';
 import { sendWhatsAppMessage } from '../lib/wa-send.js';
 import { toWaNumber } from '../lib/booster-messages.js';
 
@@ -96,9 +95,7 @@ router.post('/meeting/:token/approve', async (req, res) => {
       await cal.provider.patchEvent(cal.secrets, d.event_id, patch, { sendUpdates: 'all' });
     }
 
-    // (b) The confirmed note — also what suppresses the booster's 3-day
-    // reminder. Logs its own failures, never throws.
-    // A reschedule: the meeting this one replaces leaves the calendar now —
+    // (b) A reschedule: the meeting this one replaces leaves the calendar now —
     // and only now, on Diva's approval (owner, 2026-08-29). Best-effort: a
     // stale/missing old event must not fail the approval of the new one.
     const moved = !!d.replaces_event_id;
@@ -106,10 +103,6 @@ router.post('/meeting/:token/approve', async (req, res) => {
       await cal.provider.deleteEvent(cal.secrets, d.replaces_event_id).catch(e =>
         console.error('[meeting-approval] previous event not removed after a reschedule:', e.message));
     }
-
-    await recordMeetingBooked({
-      businessId: row.business_id, phone: d.phone, quoteNumber: d.quote_number, slot: d.slot, eventId: d.event_id ?? null,
-    });
 
     if (d.phone) {
       const { date, from, day } = slotParts(d.slot);
@@ -120,7 +113,7 @@ router.post('/meeting/:token/approve', async (req, res) => {
       await Promise.resolve(sendFn({ to: toWaNumber(d.phone), text, businessId: row.business_id })).catch(() => {});
     }
 
-    // (d) Single-use: consumed only after the side effects landed. A failure
+    // (c) Single-use: consumed only after the side effects landed. A failure
     // here must not resurface as an error page inviting a double-approve.
     await consumeApproval(row, 'approved').catch(e =>
       console.error('[meeting-approval] consume failed after approve:', e.message));
@@ -144,19 +137,13 @@ router.post('/meeting/:token/reschedule', async (req, res) => {
     const cal = await calendarFor(row.business_id);
     if (cal && d.event_id) await cal.provider.deleteEvent(cal.secrets, d.event_id);
 
-    // (b) Release the one-meeting hold: the client is about to be asked to
-    // pick again, and the gate must let the new request through.
-    await recordMeetingRequestCancelled({
-      businessId: row.business_id, phone: d.phone, quoteNumber: d.quote_number, slot: d.slot,
-    });
-
-    // (c) Offer the CURRENT free slots so the re-pick runs the whole
+    // (b) Offer the CURRENT free slots so the re-pick runs the whole
     // request→Telegram loop again. No slots → the owner follows up manually.
     if (d.phone) {
       let offer = null;
       try {
         const slots = cal ? await calendarModule._computeCurrentSlots(cal.row) : [];
-        offer = formatSlotOffer(slots, { quoteNumber: d.quote_number });
+        offer = formatSlotOffer(slots);
       } catch (e) {
         console.error('[meeting-approval] slot recompute failed — offering none:', e.message);
       }
@@ -167,7 +154,7 @@ router.post('/meeting/:token/reschedule', async (req, res) => {
       await Promise.resolve(sendFn({ to: toWaNumber(d.phone), text, businessId: row.business_id })).catch(() => {});
     }
 
-    // (d) Single-use — same discipline as approve.
+    // (c) Single-use — same discipline as approve.
     await consumeApproval(row, 'rescheduled').catch(e =>
       console.error('[meeting-approval] consume failed after reschedule:', e.message));
 

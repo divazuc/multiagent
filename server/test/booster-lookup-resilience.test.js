@@ -68,7 +68,7 @@ test('stale-while-error: when the fresh lookup fails, the last lead we fetched s
   const ctx = await booster.contextProvider(BIZ, ROW, SENDER);
   assert.ok(ctx.includes('שם הלקוח ידוע'), 'the known-name block survives the outage');
   assert.ok(ctx.includes('Diva'));
-  assert.ok(ctx.includes('השלב הנוכחי'), 'and so does the stage guidance');
+  assert.ok(ctx.includes('בלי תיאום פגישות'), 'and so does the express rule');
 });
 
 test('the stale fallback has a horizon — a lead last seen a day ago is not served', async () => {

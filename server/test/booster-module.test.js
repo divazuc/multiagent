@@ -70,12 +70,13 @@ test('no lead context ever offers create_quote_lead / resend_quote_link / materi
 // block now reads the lead's status (cached 60s, fail-soft) and steers the
 // model per stage.
 
-test('contextProvider (awaiting_meeting lead): meeting-stage guidance + the callback escalation action', async () => {
+test('contextProvider (awaiting_meeting lead): express rule + the callback escalation action, no meeting scheduling', async () => {
   _setBoosterClientForTest(stubClient({
     lookupBoosterLeadByPhone: async () => ({ leadId: 'l1', name: 'דנה', status: 'awaiting_meeting' }),
   }));
   const ctx = await booster.contextProvider(BIZ, ROW, SENDER);
-  assert.match(ctx, /פגישת האפיון/, 'steers the model to schedule the characterization meeting in chat');
+  assert.doesNotMatch(ctx, /פגישת האפיון/, 'the model is not steered to schedule a meeting in chat');
+  assert.match(ctx, /בלי תיאום פגישות/, 'the express rule is present');
   assert.ok(ctx.includes('<<ACTION:booster.request_callback{}>>'),
     'an extra-meeting request must route to the callback escalation, not the calendar');
 });
@@ -100,7 +101,7 @@ test('the booster\'s "ליד וואטסאפ" placeholder is not a name — no kn
   assert.ok(!ctx.includes('שם הלקוח ידוע'),
     'a placeholder must not be presented as the client\'s name');
   assert.ok(!ctx.includes('ליד וואטסאפ'), 'and must never leak into the prompt as one');
-  assert.match(ctx, /פגישת האפיון/, 'the stage guidance itself is unaffected');
+  assert.match(ctx, /בלי תיאום פגישות/, 'the express rule is unaffected');
 });
 
 test('contextProvider caches the status lookup for 60s — one lookup for two builds', async () => {
@@ -146,7 +147,7 @@ test('a failed status lookup is NOT cached — the very next message retries', a
 
   const second = await booster.contextProvider(BIZ, ROW, SENDER);
   assert.equal(calls, 2, 'caching the error would leave the client stage-blind for a full minute');
-  assert.match(second, /פגישת האפיון/, 'the retry picks the real status up');
+  assert.match(second, /בלי תיאום פגישות/, 'the retry picks the real status up');
 });
 
 test('contextProvider fail-soft: a status lookup error never throws and invents nothing', async () => {
