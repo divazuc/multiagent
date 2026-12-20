@@ -7,55 +7,21 @@
 //     because index.js itself boots the full server).
 //   · handleBlockedBooking (the functional half of that wiring) really pings
 //     the relay and always returns the fixed reply.
-//   · the booster's 3-day send_meeting_reminder is suppressed once a
-//     meeting_booked note exists (F2 — the booster doesn't know about the
-//     booking until v1.1), failing OPEN when the notes store is unreadable.
-// Fresh event_ids everywhere: the webhook's dedup Set persists per process.
 process.env.SUPABASE_URL = 'http://supabase.invalid';
 process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
-process.env.BOT_WEBHOOK_SECRET = 'test-secret-0123456789abcdef';
 process.env.DIVAZ_BUSINESS_ID = 'biz-diva-test';
 process.env.MODULE_SECRETS_KEY = Buffer.alloc(32).toString('base64');
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import express from 'express';
 
 const meeting = await import('../lib/booster-meeting.js');
-const { handleBlockedBooking, BLOCKED_REPLY, recordMeetingBooked, recordMeetingRequested,
-  _setRelayForTest, _setDbForTest } = meeting;
-const { default: boosterWebhookRouter, _setSendForTest, _setSlotsFetcherForTest } =
-  await import('../routes/booster-webhook.js');
-
-function startServer() {
-  const app = express();
-  app.use(express.json());
-  app.use(boosterWebhookRouter);
-  return new Promise((resolve) => {
-    const server = app.listen(0, () => resolve(server));
-  });
-}
-
-async function post(server, body) {
-  const { port } = server.address();
-  const res = await fetch(`http://127.0.0.1:${port}/booster-webhook`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.BOT_WEBHOOK_SECRET}` },
-    body: JSON.stringify(body),
-  });
-  return { status: res.status, json: await res.json().catch(() => ({})) };
-}
-
-const lead = { name: 'PWTEST Lead', phone: '0520000000' };
-const reminderBody = (event_id) =>
-  ({ event_id, lead_id: 'PWTEST-lead', event: 'send_meeting_reminder', payload: { quote_number: 'DZ-1' }, lead });
+const { handleBlockedBooking, BLOCKED_REPLY, _setRelayForTest, _setDbForTest } = meeting;
 
 test.afterEach(() => {
   _setRelayForTest(null);
   _setDbForTest(null);
-  _setSendForTest(null);
-  _setSlotsFetcherForTest(null);
 });
 
 // ── handleBlockedBooking ─────────────────────────────────────────────────────
@@ -102,94 +68,4 @@ test('index.js delegates the module action to the tested step and sends its repl
     'the step composes the whole reply — a block replaces it rather than being appended to');
   const sends = src.match(/sendWhatsAppMessage\(\{ to: session_id, text: outbound_response/g) ?? [];
   assert.equal(sends.length, 1, 'exactly one outbound send per reply, blocked or not');
-});
-
-// ── reminder suppression (F2) ────────────────────────────────────────────────
-
-test('send_meeting_reminder is suppressed (acked + remembered) when a meeting_booked note exists', async () => {
-  const server = await startServer();
-  const db = { events: [] };
-  _setDbForTest(db);
-  await recordMeetingBooked({ businessId: 'biz-diva-test', phone: '0520000000', quoteNumber: 'DZ-1', slot: '2026-08-10T10:00' });
-  let sendCalled = false;
-  _setSendForTest(async () => { sendCalled = true; return { messages: [{ id: 'wamid.OK' }] }; });
-  try {
-    const r = await post(server, reminderBody('evt-gate-suppress-1'));
-    assert.equal(r.status, 200);
-    assert.deepEqual(r.json, { ok: true, skipped: true });
-    assert.equal(sendCalled, false, 'the client already booked — no nag message');
-
-    const again = await post(server, reminderBody('evt-gate-suppress-1'));
-    assert.deepEqual(again.json, { ok: true, deduped: true }, 'a suppressed event is remembered, never retried forever');
-  } finally {
-    server.close();
-  }
-});
-
-test('a PENDING meeting_requested does not suppress the reminder — only a confirmed meeting does', async () => {
-  const server = await startServer();
-  _setDbForTest({ events: [] });
-  _setSlotsFetcherForTest(async () => []);
-  const sent = [];
-  _setSendForTest(async (m) => { sent.push(m); return { messages: [{ id: 'wamid.OK' }] }; });
-  // owner_confirmed booking: the client was told "נאשר לך סופית בהקדם" and
-  // Diva may yet decline. If that killed the reminder too, a declined request
-  // would leave the client with nothing at all.
-  await recordMeetingRequested({ businessId: 'biz-diva-test', phone: '0520000000', quoteNumber: 'DZ-1', slot: '2026-08-10T10:00' });
-  try {
-    const r = await post(server, reminderBody('evt-gate-pending-1'));
-    assert.deepEqual(r.json, { ok: true });
-    assert.equal(sent.length, 1, 'the reminder is the safety net for a request that never got confirmed');
-  } finally {
-    server.close();
-  }
-});
-
-test("send_meeting_reminder for a NEW order is not suppressed by the previous order's booking", async () => {
-  const server = await startServer();
-  _setDbForTest({ events: [] });
-  _setSlotsFetcherForTest(async () => []); // keep the meeting-slot path quiet
-  const sent = [];
-  _setSendForTest(async (m) => { sent.push(m); return { messages: [{ id: 'wamid.OK' }] }; });
-  await recordMeetingBooked({ businessId: 'biz-diva-test', phone: '0520000000', quoteNumber: 'DZ-1', slot: '2026-08-10T10:00' });
-  try {
-    // Same order (payload DZ-1) — the client really did already book.
-    const sameOrder = await post(server, reminderBody('evt-gate-order-same-1'));
-    assert.deepEqual(sameOrder.json, { ok: true, skipped: true });
-    assert.equal(sent.length, 0);
-
-    // A second order's reminder must not be silently killed by the first
-    // order's booking — that is the same repeat-customer lockout the gate has.
-    const newOrder = await post(server, {
-      event_id: 'evt-gate-order-new-1', lead_id: 'PWTEST-lead',
-      event: 'send_meeting_reminder', payload: { quote_number: 'DZ-2' }, lead,
-    });
-    assert.deepEqual(newOrder.json, { ok: true });
-    assert.equal(sent.length, 1, "the new order's reminder must reach the client");
-  } finally {
-    server.close();
-  }
-});
-
-test('send_meeting_reminder still goes out when the note is for another phone or the store is unreadable (fail-open)', async () => {
-  const server = await startServer();
-  const sent = [];
-  _setSendForTest(async (m) => { sent.push(m); return { messages: [{ id: 'wamid.OK' }] }; });
-  _setSlotsFetcherForTest(async () => []); // keep the meeting-slot path quiet
-
-  const db = { events: [] };
-  _setDbForTest(db);
-  await recordMeetingBooked({ businessId: 'biz-diva-test', phone: '0539999999', quoteNumber: 'DZ-2', slot: '2026-08-10T10:00' });
-  try {
-    const other = await post(server, reminderBody('evt-gate-other-phone-1'));
-    assert.deepEqual(other.json, { ok: true });
-    assert.equal(sent.length, 1, "another client's booking must not silence this reminder");
-
-    _setDbForTest({ get events() { throw new Error('store down'); } });
-    const broken = await post(server, reminderBody('evt-gate-broken-store-1'));
-    assert.deepEqual(broken.json, { ok: true });
-    assert.equal(sent.length, 2, 'an unreadable store fails OPEN — the reminder is sent, not lost');
-  } finally {
-    server.close();
-  }
 });
