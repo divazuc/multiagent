@@ -36,7 +36,7 @@ import {
 import { expectedText, isOverdue, isWorkingHours, nowText } from '../lib/client-mode/deadline.js';
 import {
   cleanChanges, unitsOf, quotaLeft, echoText, echoButtons, parseEcho, lastEcho, shortText, shortButtons,
-  isShortMessage, shortChoice, requestTitle, requestDetails, OPENED_TEXT, WAIT_TEXT, MORE_BUTTONS, PACK_TEXT, PACK_BUTTONS, CHANGES_PER_REQUEST,
+  isShortMessage, shortChoice, requestTitle, requestDetails, OPENED_TEXT, WAIT_TEXT, MORE_BUTTONS, PACK_TEXT, PACK_BUTTONS,
 } from '../lib/client-mode/x2-requests.js';
 import { isPlainYes, lastAssistantText } from '../lib/client-mode/guards.js';
 import { cleanAddons, matchAddon, quoteText, QUOTE_BUTTONS, parseQuote, ordersAddon, orderLine } from '../lib/client-mode/x2-addons.js';
@@ -315,7 +315,8 @@ async function countedTurn({ message, history, quota, call, askDiva, who, hold, 
   if (choice === 'part' && list) {
     const left = quotaLeft(quota);
     if (!left) return null; // nothing left, or unknown: the agent answers
-    return openCounted(list.slice(0, left * CHANGES_PER_REQUEST), { quota, call, hold, who, state });
+    // "רק הראשון" / "רק 2 הראשונים" (Diva 16.12): that many changes from the top of the list.
+    return openCounted(list.slice(0, left), { quota, call, hold, who, state });
   }
   return null;
 }

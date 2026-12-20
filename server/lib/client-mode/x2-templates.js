@@ -1,5 +1,5 @@
-// The 12 Meta templates of Lizi's express messages — Diva's approved wording
-// (version 3, approved 02.12), verbatim from
+// The Meta templates of Lizi's express messages — the first 12 are Diva's approved
+// wording (version 3, approved 02.12), verbatim from
 // lizi-wa-bot/אפיונים/2026-12-01-תבניות-אקספרס-לאישור.md.
 // Submitted by scripts/create-x2-templates.mjs; sent by x2-outbox.js, whose
 // params and buttons follow the {{n}} order and the button order below.
@@ -19,6 +19,8 @@ const D1_BODY = [
 const D1_EXAMPLE = ['דנה', 'סטודיו דנה לפילאטיס', 'https://divazuc.com/express/q'];
 const MATERIALS_BUTTONS = qr('להשלים עכשיו', 'יש לי שאלה', 'לא מעוניינים');
 const PURGE_BUTTONS = qr('להמשיך להזמנה', 'יש לי שאלה', 'לא מעוניינים');
+const MORE = qr('תפריט ראשי', 'הכל בסדר');
+const PACK_LINE = '• להוסיף 5 עדכונים ב-49 ₪ + מע"מ, לניצול תוך 60 יום מהתשלום, ולבצע הכל';
 
 export const X2_META_TEMPLATES = {
   x2_materials_reminder: {
@@ -101,9 +103,90 @@ export const X2_META_TEMPLATES = {
   },
   x2_change_live: {
     category: 'UTILITY',
-    body: ['שלום {{1}}, כאן ליזי.', 'השינוי "{{2}}" באוויר: {{3}}', VOICE, 'הכל נראה טוב? אנא אשרו.'].join('\n'),
+    // "עלה לאתר" instead of "באוויר" (Diva 16.12, message 6 of the request updates).
+    body: ['שלום {{1}}, כאן ליזי.', 'השינוי "{{2}}" עלה לאתר: {{3}}', VOICE, 'הכל נראה טוב? אנא אשרו.'].join('\n'),
     example: ['דנה', 'החלפת תמונה בחלק הפותח', 'https://danapilates.co.il'],
     buttons: qr('מאושר', 'יש הערה'),
+  },
+  // ── A change request's updates (Booster x2-request-updates.ts, 16.12) — NOT approved yet: Diva approves the wording,
+  // then she submits them and lists the names in LIZI_X2_TEMPLATES. Until then outside the 24 hours → a ready message to her.
+  x2_request_queued: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'קיבלתי את הבקשה לאתר של {{2}}, והיא בתור לעבודה.',
+      'היא נספרת בתור {{3}}. בקשות שנשארו לכם החודש: {{4}}.', 'כשהשינוי יעלה לאתר אשלח לכם הודעה. צריך עוד משהו?'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס', 'בקשה אחת', '9'],
+    buttons: MORE,
+  },
+  x2_request_short_1: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'קיבלתי את הבקשה לאתר של {{2}}. היא נספרת בתור {{3}}, ונשארה לכם החודש בקשה אחת. מה מתאים לכם?',
+      '• לבצע עכשיו את השינוי הראשון', PACK_LINE, '• לחכות לחודש הבא'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס', '3 בקשות'],
+    buttons: qr('רק הראשון', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא'),
+  },
+  x2_request_short: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'קיבלתי את הבקשה לאתר של {{2}}. היא נספרת בתור {{3}}, ובקשות שנשארו לכם החודש: {{4}}. מה מתאים לכם?',
+      '• לבצע עכשיו את {{5}}', PACK_LINE, '• לחכות לחודש הבא'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס', '3 בקשות', '2', '2 השינויים הראשונים'],
+    buttons: qr('רק הראשונים', 'להוסיף 5 עדכונים', 'לחכות לחודש הבא'),
+  },
+  x2_request_none: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'קיבלתי את הבקשה לאתר של {{2}}. העדכונים של החודש נוצלו.',
+      'אפשר להוסיף עכשיו חבילה של 5 עדכונים ב-49 ₪ + מע"מ, והעדכונים לניצול תוך 60 יום מרגע התשלום. להוסיף?'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס'],
+    buttons: qr('כן, להוסיף', 'לחכות לחודש הבא'),
+  },
+  x2_request_review: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'קיבלתי את הבקשה לאתר של {{2}}. דיוה עוברת עליה קודם, ואעדכן אתכם כשהעבודה עליה מתחילה.',
+      'צריך עוד משהו?'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס'],
+    buttons: MORE,
+  },
+  x2_request_started: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'העבודה על הבקשה לאתר של {{2}} התחילה. כשהשינוי יעלה לאתר אשלח לכם הודעה עם קישור.',
+      'צריך עוד משהו?'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס'],
+    buttons: MORE,
+  },
+  // The add-on's one-time payment link and "paid" (Diva's approved wording, 17.12) — one template per shape.
+  x2_addon_pay: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, הנה הקישור לתשלום על {{2}}:', '{{3}}', 'הסכום: {{4}} ₪ + מע"מ, תשלום חד-פעמי.',
+      'מיד אחרי התשלום מתחילים לעבוד על זה.', VOICE].join('\n'),
+    example: ['דנה', 'סקיצה נוספת', 'https://www.greeninvoice.co.il/p/abc', '99'],
+    buttons: [],
+  },
+  x2_addon_pay_yearly: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, הנה הקישור לתשלום על {{2}}:', '{{3}}', 'הסכום: {{4}} ₪ + מע"מ לשנה.',
+      'מיד אחרי התשלום מתחילים לעבוד על זה.', VOICE].join('\n'),
+    example: ['דנה', 'כתובת לאתר (דומיין)', 'https://www.greeninvoice.co.il/p/abc', '100'],
+    buttons: [],
+  },
+  x2_addon_pay_pack: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, הנה הקישור לתשלום על {{2}}:', '{{3}}', 'הסכום: {{4}} ₪ + מע"מ, תשלום חד-פעמי.',
+      '5 העדכונים לניצול תוך 60 יום מרגע התשלום. ברגע שהתשלום עובר, החבילה מתרחבת.', VOICE].join('\n'),
+    example: ['דנה', 'חבילת 5 עדכונים', 'https://www.greeninvoice.co.il/p/abc', '49'],
+    buttons: [],
+  },
+  x2_addon_paid: {
+    category: 'UTILITY',
+    body: ['התשלום על {{1}} התקבל, תודה! מתחילים לעבוד על זה, ואעדכן כשזה באתר.', VOICE].join('\n'),
+    example: ['סקיצה נוספת'],
+    buttons: [],
+  },
+  x2_addon_paid_pack: {
+    category: 'UTILITY',
+    body: ['התשלום התקבל, תודה! החבילה הורחבה ב-5 עדכונים נוספים.',
+      'הם לניצול תוך 60 יום מרגע התשלום, עד {{1}}. עדכון שלא נוצל עד אז לא נשמר.',
+      'אפשר לשלוח בקשה חדשה כבר עכשיו.', VOICE].join('\n'),
+    example: ['14.2.2027'],
+    buttons: [],
   },
 };
 
@@ -114,7 +197,7 @@ export function metaPayload(name) {
   const t = X2_META_TEMPLATES[name];
   const components = [{ type: 'BODY', text: t.body, example: { body_text: [t.example] } }];
   if (t.footer) components.push({ type: 'FOOTER', text: t.footer });
-  components.push({
+  if (t.buttons.length) components.push({
     type: 'BUTTONS',
     buttons: t.buttons.map((b) => (b.url
       ? { type: 'URL', text: b.url, url: `${X2_PAY_URL_BASE}{{1}}`, example: [`${X2_PAY_URL_BASE}abc123`] }

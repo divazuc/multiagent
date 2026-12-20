@@ -1,5 +1,6 @@
-// Submit the 12 Meta templates of Lizi's express messages (lib/client-mode/x2-templates.js,
-// Diva's wording approved 02.12, version 3).
+// Submit the Meta templates of Lizi's express messages (lib/client-mode/x2-templates.js:
+// the 12 of Diva's wording approved 02.12, version 3, and the 5 request updates of 16.12 —
+// submit those by name, after Diva approved their wording).
 //
 //   node --env-file=.env.local scripts/create-x2-templates.mjs <waba_id> [template_name ...]
 //   node scripts/create-x2-templates.mjs --dry      (prints the request bodies, sends nothing)

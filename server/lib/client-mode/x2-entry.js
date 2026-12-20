@@ -235,6 +235,17 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     return r;
   };
 
+  // A tap on the three choices under Booster's "received, short" request update
+  // (x2-request-choice.js): the choice goes to Booster, and the request goes on there.
+  if (message?.context?.id && String(tap ?? '').startsWith('x2r:')) {
+    const choice = deps.requestChoice ?? (await import('./x2-request-choice.js')).handleRequestChoice;
+    let r = null;
+    try { r = await choice({ businessId, from, contact: { name }, message }); } catch (e) {
+      console.error('[x2] request choice failed:', e.message);
+    }
+    if (r?.handled) { await save(); return r.done; }
+  }
+
   // 0. "לא מעוניינים" / "הסר": a short confirmation, no more reminders from
   //    Lizi (x2-outbox.js reads opted_out_at), and the lead marked in Booster
   //    by Lizi herself (Diva 03.12). Only when Booster could not mark it is
