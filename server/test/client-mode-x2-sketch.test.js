@@ -1,0 +1,130 @@
+// Express 2.0: the client's answer on the two sketches (spec 2026-12-16 §6 "ליזי"): the buttons
+// under "הסקיצות מוכנות", the changes question, the notes and "הכל מושלם" — each to Booster once.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+process.env.SUPABASE_URL = 'http://supabase.invalid';
+process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
+
+const S = await import('../lib/client-mode/x2-sketch.js');
+const h = await import('../lib/client-mode/handler.js');
+const { X2_FREE_TEXT, X2_BUTTONS } = await import('../lib/client-mode/x2-texts.js');
+
+const BIZ = 'biz-1';
+const FROM = '972528250088';
+const contact = { clients: [{ client_ref: 'c-1', client_name: 'סטודיו ליה', contact_name: 'נועה' }] };
+
+function setup(answers = {}) {
+  const calls = [];
+  const sent = [];
+  const saved = [];
+  const notes = [];
+  S._setDepsForTest({
+    sketch: async (a) => { calls.push(a); return answers[a.action] ?? { ok: true }; },
+    io: {
+      sendText: async (m) => { sent.push(m); return { messages: [{ id: 'wamid.T' }] }; },
+      sendButtons: async (m) => { sent.push(m); return { messages: [{ id: 'wamid.B' }] }; },
+      notify: async (t) => { notes.push(t); },
+      saveOut: async (r) => { saved.push(r); },
+    },
+  });
+  return { calls, sent, saved, notes };
+}
+const tapOf = (id) => ({ type: 'interactive', interactive: { button_reply: { id } } });
+
+test('sketchTap: the sketch buttons, from a reply button or a template quick reply; nothing else', () => {
+  assert.equal(S.sketchTap(tapOf('x2s:2')), 'x2s:2');
+  assert.equal(S.sketchTap({ type: 'button', button: { payload: 'x2s:notes' } }), 'x2s:notes');
+  assert.equal(S.sketchTap(tapOf('x2s:ok')), 'x2s:ok');
+  assert.equal(S.sketchTap(tapOf('x2c:publish')), null);
+  assert.equal(S.sketchTap({ type: 'text', text: { body: 'x2s:1' } }), null);
+});
+
+test('"הסקיצות מוכנות": both links under the chooser address, three buttons; titles fit WhatsApp', () => {
+  const t = X2_FREE_TEXT.x2_sketches_ready({ name: 'נועה', business: 'סטודיו ליה', url: 'https://s-a7k2q9.divdev.co' });
+  assert.match(t, /סקיצה 1: https:\/\/s-a7k2q9\.divdev\.co\/variation-1/);
+  assert.match(t, /סקיצה 2: https:\/\/s-a7k2q9\.divdev\.co\/variation-2/);
+  assert.match(t, /איזו אהבתם יותר\?$/);
+  for (const b of Object.values(X2_BUTTONS)) assert.ok([...b.title].length <= 20, b.title);
+});
+
+test('"בוחרים בסקיצה 2" → Booster choice 2, then the changes question with its two buttons', async () => {
+  const s = setup();
+  assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:2', messageId: 'wamid.IN1' }), 'chosen');
+  assert.deepEqual(s.calls, [{ phone: '0528250088', action: 'choice', n: 2, messageId: 'wamid.IN1' }]);
+  assert.equal(s.sent[0].text, 'מעולה, סקיצה 2 נבחרה. תרצו שינויים או תיקונים? כתבו או הקליטו מה הייתם משנים.');
+  assert.deepEqual(s.sent[0].buttons.map((b) => b.title), ['הכל מושלם אוהבים ככה', 'יש לי תיקונים']);
+  assert.equal(s.saved[0].message_type, S.SKETCH_NOTES_TYPE);
+  assert.equal(s.notes.length, 0);
+});
+
+test('"רוצים תיקונים" / "יש לי תיקונים" → straight to the changes question, nothing to Booster yet', async () => {
+  for (const tap of ['x2s:notes', 'x2s:fix']) {
+    const s = setup();
+    assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap, messageId: 'wamid.IN2' }), 'asked');
+    assert.equal(s.calls.length, 0);
+    assert.equal(s.sent[0].text, S.SKETCH_NOTES_ASK);
+    assert.match(s.sent[0].text, /להקליט הודעה קולית\.$/);
+    assert.equal(s.saved[0].message_type, S.SKETCH_NOTES_TYPE);
+  }
+});
+
+test('"הכל מושלם" (tap or words) → Booster approve; a note in words → notes', async () => {
+  let s = setup();
+  assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:ok', messageId: 'wamid.IN3' }), 'approved');
+  assert.deepEqual(s.calls, [{ phone: '0528250088', action: 'approve', messageId: 'wamid.IN3' }]);
+  assert.equal(s.sent[0].text, S.SKETCH_APPROVED);
+
+  s = setup();
+  assert.equal(await S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note: 'הכל מושלם, תודה!', messageId: 'wamid.IN4' }), 'approved');
+  assert.equal(s.calls[0].action, 'approve');
+
+  s = setup();
+  assert.equal(await S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note: 'הלוגו קטן מדי, ואפשר כחול יותר?', messageId: 'wamid.IN5' }), 'notes');
+  assert.deepEqual(s.calls, [{ phone: '0528250088', action: 'notes', text: 'הלוגו קטן מדי, ואפשר כחול יותר?', messageId: 'wamid.IN5' }]);
+  assert.equal(s.sent[0].text, S.SKETCH_NOTES_DONE);
+  assert.equal(s.saved[0].message_type, 'text'); // the next message is not notes again
+});
+
+test('notes before any choice → the notes to Diva, the client is asked which sketch', async () => {
+  const s = setup({ notes: { ok: false, error: 'no_sketch_chosen' } });
+  assert.equal(await S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note: 'צבעים בהירים יותר', messageId: 'wamid.IN6' }), 'pick');
+  assert.match(s.notes[0], /צבעים בהירים יותר/);
+  assert.deepEqual(s.sent[0].buttons.map((b) => b.id), ['x2s:1', 'x2s:2']);
+});
+
+test('Booster refused or down → a short "passed to Diva", and Diva gets what the client chose or wrote', async () => {
+  for (const [run, words] of [
+    [() => S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:1', messageId: 'm' }), /סקיצה 1/],
+    [() => S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:ok', messageId: 'm' }), /הכל מושלם/],
+    [() => S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note: 'כותרת גדולה יותר', messageId: 'm' }), /כותרת גדולה יותר/],
+  ]) {
+    const s = setup({ choice: { ok: false, error: 'timeout' }, approve: { ok: false, error: 'not_sketch_step' }, notes: { ok: false, error: 'retry' } });
+    assert.equal(await run(), 'failed');
+    assert.match(s.notes[0], words);
+    assert.equal(s.sent[0].text, S.SKETCH_FAILED);
+  }
+});
+
+test('answerTurn: the message after the changes question (text or a transcribed voice) is the notes, no agent', async () => {
+  const at = (ago) => new Date(Date.now() - ago).toISOString();
+  const agent = [];
+  const got = [];
+  h._setDbForTest({
+    async recentRows() {
+      return [
+        { direction: 'out', sent_text: S.sketchChosenText(1), message_type: S.SKETCH_NOTES_TYPE, created_at: at(60_000) },
+        { direction: 'in', text: 'להחליף את התמונה הראשית', handled: 'client_mode', wa_message_id: 'wamid.IN7', created_at: at(1_000) },
+      ];
+    },
+    async requestOfSent() { return null; },
+    async saveOut() {},
+  });
+  h._setDepsForTest({
+    standdown: async () => false, send: async () => ({}), agent: async (a) => { agent.push(a); return { reply: 'x' }; },
+    sketch: { SKETCH_NOTES_TYPE: S.SKETCH_NOTES_TYPE, recordSketchNotes: async (a) => { got.push(a); } },
+  });
+  assert.equal(await h.answerTurn({ businessId: BIZ, from: FROM, contact }), null);
+  assert.equal(agent.length, 0);
+  assert.deepEqual([got[0].note, got[0].messageId], ['להחליף את התמונה הראשית', 'wamid.IN7']);
+});

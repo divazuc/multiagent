@@ -108,6 +108,7 @@ export function ilDate(iso) {
 }
 const leftItems = (missing) => (missing?.length ? missing : ['רק התשלום']);
 export const priceText = (n) => `${n} ₪ + מע"מ`;
+export const sketchLink = (url, n) => `${String(url ?? '').replace(/\/+$/, '')}/variation-${n}`;
 
 export const X2_BUTTONS = {
   start: { id: 'x2:start', title: 'להשלים עכשיו' },
@@ -126,6 +127,9 @@ export const X2_BUTTONS = {
   sketch1: { id: 'x2s:1', title: 'בוחרים בסקיצה 1' },
   sketch2: { id: 'x2s:2', title: 'בוחרים בסקיצה 2' },
   sketchNotes: { id: 'x2s:notes', title: 'רוצים תיקונים' },
+  // After the choice (spec 2026-12-16 §6): Diva's "הכל מושלם, אוהבים ככה" without its comma — 20 characters at most.
+  sketchOk: { id: 'x2s:ok', title: 'הכל מושלם אוהבים ככה' },
+  sketchFix: { id: 'x2s:fix', title: 'יש לי תיקונים' },
   publish: { id: 'x2c:publish', title: 'כן, לפרסם' },
   changeNotes: { id: 'x2c:notes', title: 'יש הערות' },
   liveOk: { id: 'x2c:ok', title: 'מאושר' },
@@ -212,10 +216,13 @@ export const X2_FREE_TEXT = {
     `התשלום התקבל, תודה. שתי הסקיצות של ${biz(p.business)} יגיעו לכאן עד ${p.due}.`,
     'רוצים להוסיף משהו בינתיים?',
   ].join('\n')),
+  // p.url = the root of the temporary address (the chooser page); the two sketches are its /variation-1 and /variation-2.
   x2_sketches_ready: (p) => [
     hi(p.name),
-    `שתי הסקיצות של ${biz(p.business)} מוכנות: ${p.url}`,
-    'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון. מה בוחרים?',
+    `שתי הסקיצות של ${biz(p.business)} מוכנות לצפייה:`,
+    `סקיצה 1: ${sketchLink(p.url, 1)}`,
+    `סקיצה 2: ${sketchLink(p.url, 2)}`,
+    'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון. איזו אהבתם יותר?',
   ].join('\n'),
   x2_change_ready: (p) => [
     hi(p.name),

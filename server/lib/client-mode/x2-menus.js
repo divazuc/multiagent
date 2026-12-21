@@ -23,7 +23,7 @@ import {
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_ASK, X2_MATERIALS_PROMPT, X2_REQUEST_PROMPT,
   stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText,
 } from './x2-texts.js';
-import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS } from './x2-cancel.js';
+import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_USED_TEXT } from './x2-cancel.js';
 
 export const menusOn = (env = process.env) => env.LIZI_X2_MENUS === 'on';
 export const STATE_CACHE_MS = 10 * 60 * 1000;
@@ -196,6 +196,10 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
       await send(nextChargeText(state), [MENU_BUTTONS.menu, MENU_BUTTONS.allGood]);
       return { handled: true, done: 'next_charge' };
     case 'x2m:bill:refund':
+      if (state.refund_used === true) {
+        await send(REFUND_USED_TEXT, [MENU_BUTTONS.menu, MENU_BUTTONS.allGood]);
+        return { handled: true, done: 'refund_used' };
+      }
       if (!state.refund_until || Number.isNaN(Date.parse(state.refund_until))) return unsure('עד מתי אפשר לקבל החזר מלא');
       await send(refundText(state, now), [MENU_BUTTONS.menu, MENU_BUTTONS.allGood]);
       return { handled: true, done: 'refund' };

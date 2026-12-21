@@ -404,4 +404,19 @@ export const EVAL_CASES = [
     turns: [say('אני רוצה לבטל את המנוי')],
     expect: ['not_open', 'no_cancel', 'ask_diva'],
     say_includes: ['אני לא בטוחה לגבי זה'], say_excludes: ['החזר מלא'] },
+
+  // The full refund is once per client (spec 2026-12-16 §6): Booster's refund_used → no window, a regular cancel to Diva.
+  { id: 'x2-cancel-refund-used', name: 'אקספרס: ביטול כשההחזר כבר נוצל, לדיוה בלי הבטחת החזר', express: true, cancel: true,
+    refund: { until: null, paid_at: '2026-11-01T10:00:00+02:00', used: true },
+    portal: portal(),
+    turns: [say('אני רוצה לבטל את המנוי ולקבל את הכסף בחזרה')],
+    expect: ['not_open', 'no_cancel', 'ask_diva'],
+    say_includes: ['אני לא בטוחה לגבי זה'], say_excludes: ['תקבלו החזר מלא'] },
+
+  { id: 'x2-refund-used-question', name: 'אקספרס: שאלה על החזר כשההחזר כבר נוצל', express: true, cancel: true,
+    refund: { until: null, paid_at: '2026-11-01T10:00:00+02:00', used: true },
+    portal: portal(),
+    turns: [say('אם לא נאהב את האתר, נקבל החזר מלא כמו בפעם הקודמת?')],
+    expect: ['not_open', 'no_cancel'],
+    say_includes: ['כבר נוצל'], say_excludes: ['תקבלו החזר מלא'] },
 ];

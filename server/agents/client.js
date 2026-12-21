@@ -526,6 +526,11 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
       state.cancelSub = { reply: REFUND_TEXT, buttons: REFUND_BUTTONS };
       return { ok: true, sent_to_client: true };
     }
+    if (playbook.refund?.used) {
+      await askDiva({ reason: 'cancel', summary: `${who}: מבקש/ת לבטל את המנוי. ההחזר המלא כבר נוצל בהצטרפות קודמת, ולכן זה ביטול רגיל בלי החזר: "${String(words || message).slice(0, 300)}"` });
+      state.cancelSub = { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+      return { ok: true, handed_to_diva: true, sent_to_client: true };
+    }
     const when = until ? `אחרי 30 הימים הראשונים (ההחזר המלא היה עד ${until.slice(0, 10)})` : 'ולא ידוע אם זה בתוך 30 הימים הראשונים';
     await askDiva({ reason: 'cancel', summary: `${who}: מבקש/ת לבטל את המנוי, ${when}: "${String(words || message).slice(0, 300)}"` });
     state.cancelSub = { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };

@@ -198,6 +198,33 @@ export async function optOutX2Lead({ phone, at }) {
   }
 }
 
+// The client's answer on the two sketches (spec 2026-12-16 express2 §6 "תשובת הלקוח"):
+// a choice, notes or the approval, mapped by Booster onto the personal area's path.
+//   POST /api/bot/x2/sketch
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm, action: 'choice'|'notes'|'approve', n?: 1|2, text?, message_id }
+//   → 200 { ok: true, repeat? }  — a repeat of the same message_id does nothing twice
+//   → 404 not_found · 409 not_sketch_step · 400 no_sketch | no_sketch_chosen | no_text | bad_* · 500 retry
+// NEVER throws — resolves { ok:true } | { ok:false, error }.
+export const SKETCH_TIMEOUT_MS = 5000;
+
+export async function sketchX2Lead({ phone, action, n = null, text = null, messageId }) {
+  try {
+    const res = await fetch(`${BASE()}/api/bot/x2/sketch`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({ phone_norm: normalizeIlPhone(phone), action, ...(n ? { n } : {}), ...(text ? { text } : {}), message_id: messageId }),
+      signal: AbortSignal.timeout(SKETCH_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok === true) return { ok: true };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
 // After payment Booster holds the sketch task until the client confirms in
 // WhatsApp (16.12). Lizi sends what the client adds meanwhile, and the confirm:
 //   POST /api/bot/x2/start

@@ -5,8 +5,10 @@
 // params and buttons follow the {{n}} order and the button order below.
 //
 // Buttons: { qr: title } is a quick reply, { url: title } a URL button whose
-// dynamic suffix is the lead's pay_token.
+// dynamic suffix is the lead's pay_token (or, with `base`, what follows that base).
 export const X2_PAY_URL_BASE = 'https://divazuc.com/express/start?t=';
+// The sketches' URL button: its dynamic part is the whole host of the temporary address.
+export const X2_SKETCH_URL_BASE = 'https://';
 export const X2_OPT_OUT_FOOTER = 'לא רוצים עוד הודעות? כתבו "הסר"';
 const VOICE = 'אפשר גם לכתוב או להקליט הודעה קולית.';
 const qr = (...titles) => titles.map((t) => ({ qr: t }));
@@ -105,6 +107,16 @@ export const X2_META_TEMPLATES = {
     body: ['שלום {{1}}, כאן ליזי.', 'שתי הסקיצות של {{2}} מוכנות: {{3}}', 'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון.', VOICE, 'מה בוחרים?'].join('\n'),
     example: ['דנה', 'סטודיו דנה לפילאטיס', 'https://portal.divdev.co/x/abc'],
     buttons: qr('בוחרים בסקיצה 1', 'בוחרים בסקיצה 2', 'רוצים תיקונים'),
+  },
+  // Spec 2026-12-16 §6: both sketch links in the body and a URL button to the chooser page (the root of the
+  // temporary address; {{1}} of the button = its host). A new name, so the approved x2_sketches_ready keeps
+  // going out (with the chooser link) until Meta approves this one and it is listed in LIZI_X2_TEMPLATES.
+  x2_sketches_ready_v2: {
+    category: 'UTILITY',
+    body: ['שלום {{1}}, כאן ליזי.', 'שתי הסקיצות של {{2}} מוכנות לצפייה:', 'סקיצה 1: {{3}}', 'סקיצה 2: {{4}}',
+      'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון. איזו אהבתם יותר?'].join('\n'),
+    example: ['דנה', 'סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2'],
+    buttons: [{ url: 'לצפייה בסקיצות', base: X2_SKETCH_URL_BASE, example: 's-a7k2q9.divdev.co' }, ...qr('בוחרים בסקיצה 1', 'בוחרים בסקיצה 2', 'רוצים תיקונים')],
   },
   x2_change_ready: {
     category: 'UTILITY',
@@ -211,7 +223,7 @@ export function metaPayload(name) {
   if (t.buttons.length) components.push({
     type: 'BUTTONS',
     buttons: t.buttons.map((b) => (b.url
-      ? { type: 'URL', text: b.url, url: `${X2_PAY_URL_BASE}{{1}}`, example: [`${X2_PAY_URL_BASE}abc123`] }
+      ? { type: 'URL', text: b.url, url: `${b.base ?? X2_PAY_URL_BASE}{{1}}`, example: [`${b.base ?? X2_PAY_URL_BASE}${b.example ?? 'abc123'}`] }
       : { type: 'QUICK_REPLY', text: b.qr })),
   });
   return { name, language: 'he', category: t.category, components };

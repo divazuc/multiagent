@@ -14,7 +14,9 @@
 //   "להמשיך עם האתר" → a short closing line, nothing to Diva.
 //
 // The 30 days: Booster's refund_until (personal-area state) when it gives one,
-// else 30 days from paid_at.
+// else 30 days from paid_at. The full refund is once per client (spec 2026-12-16 §6):
+// Booster's refund_used = true (its refund_until then empty) → no window at all, never the
+// paid_at fallback; the cancel goes to Diva as a regular one, with "ההחזר כבר נוצל".
 import { scriptOf } from './x2-scripts.js';
 import { X2_HUMAN_BUTTONS, MENU_BUTTONS, withoutVoiceLine, dateText } from './x2-texts.js';
 import { isPlainYes } from './guards.js';
@@ -24,6 +26,7 @@ export const REFUND_DAYS = 30;
 
 // The last moment of the full refund (ISO), or null when the state cannot tell.
 export function refundUntil(state) {
+  if (state?.refund_used === true) return null;
   if (state?.refund_until && !Number.isNaN(Date.parse(state.refund_until))) return new Date(state.refund_until).toISOString();
   if (state?.paid_at && !Number.isNaN(Date.parse(state.paid_at))) {
     return new Date(Date.parse(state.paid_at) + REFUND_DAYS * 24 * 3600 * 1000).toISOString();
@@ -47,6 +50,9 @@ export const REFUND_YES_BUTTONS = X2_HUMAN_BUTTONS; // כן, אכתוב · לא 
 // No script for "להמשיך עם האתר": a closing line in the scripts' voice.
 export const KEEP_TEXT = 'מעולה, האתר ממשיך כרגיל. צריך עוד משהו?';
 export const KEEP_BUTTONS = [MENU_BUTTONS.menu, MENU_BUTTONS.allGood];
+
+// The client asks about the refund after using it once: the facts of Diva's [rejoin] script, no question of its own.
+export const REFUND_USED_TEXT = `${scriptOf('rejoin').text.split('\n').find((l) => l.includes('פעם אחת בלבד')).replace(/^•\s*/, '')} צריך עוד משהו?`;
 
 // The bot's last message was the refund question (also after a shadow-week edit
 // that kept its question).
