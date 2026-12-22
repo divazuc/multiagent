@@ -47,7 +47,7 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
     async saveClientMessage() {},
   });
   gate._setPortalLookupForTest(async () => contact);
-  gate._setBoosterLookupForTest(async () => { if (leadLookupErr) throw leadLookupErr; return lead; });
+  gate._setBoosterLookupForTest(async () => { if (leadLookupErr) throw leadLookupErr; return typeof lead === 'function' ? lead() : lead; });
   gate._setStanddownForTest(async () => false);
   gate._setHandlerForTest(async (a) => { clientTurns.push(a); });
   gate._setX2HandlerForTest(null);
@@ -61,6 +61,7 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
     env: { X2_QUESTIONNAIRE_URL: 'https://divazuc.com/express/questionnaire' },
     async extendLead(args) { extendCalls.push(args); return extend; },
     async optOutLead(args) { optOutCalls.push(args); return optOut; },
+    async lookupLead() { if (leadLookupErr) throw leadLookupErr; return typeof lead === 'function' ? lead() : lead; },
     async requestCode(args) {
       codeCalls.push(args);
       if (portal === 'down') throw new Error('portal 500');
@@ -525,4 +526,145 @@ test('the confirm check off with LIZI_X2 off: never called', async () => {
     await gate.routeClientMessage({ phoneNumberId: PNID, from: FROM, message: txt('מאשרים') }, T0);
     assert.equal(called, false);
   } finally { gate._setConfirmWaitForTest(async () => false); }
+});
+
+// ── a lead who comes back (Diva 22.12) ──────────────────────────────────────
+const menusMod = await import('../lib/client-mode/x2-menus.js');
+const SITE_TEXT = 'היי ליזי, אשמח להתחיל את השאלון של חבילות אקספרס';
+const DAY = 24 * 3600 * 1000;
+// Welcomed on 21.12 in the evening, back the next morning (the code long expired).
+async function welcomedYesterday(w) {
+  await w.say(txt('היי'));
+  assert.equal(w.codeCalls.length, 1);
+  w.tick(10 * 3600 * 1000);
+}
+
+test('wantsResume / wantsEdit: the site button and close wordings, never a price or cancel question', () => {
+  for (const t of [SITE_TEXT, 'אני רוצה להמשיך', 'איך חוזרים לשאלון?', 'אפשר קישור לתשלום', 'רוצה לשלם', 'הקישור לא עובד',
+    'אני רוצה לחזור לשאלון', 'אפשר לעדכן תשובה בשאלון?']) assert.equal(x2.wantsResume(t), true, t);
+  for (const t of ['כמה עולה התשלום?', 'מתי מתחילים הסקיצות?', 'אפשר אתר בשלוש שפות?', 'רוצה לבטל את התשלום', 'שלום',
+    'דיוה בנתה לחברה שלי אתר']) assert.equal(x2.wantsResume(t), false, t);
+  assert.equal(x2.wantsEdit('אפשר לעדכן תשובה בשאלון?'), true);
+  assert.equal(x2.wantsEdit('רוצה לשנות פרט בשאלון'), true);
+  assert.equal(x2.wantsEdit(SITE_TEXT), false);
+});
+
+test('placeOf: by the Booster lead', () => {
+  assert.equal(x2.placeOf(null), 'form');
+  assert.equal(x2.placeOf({ status: 'x2_filling', requiredMissing: ['email'] }), 'form');
+  assert.equal(x2.placeOf({ status: 'x2_checkout', requiredMissing: [], price: 199 }), 'pay');
+  assert.equal(x2.placeOf({ status: 'x2_materials_done', price: 349 }), 'pay');
+  assert.equal(x2.placeOf({ status: 'x2_filling', requiredMissing: [], price: 199 }), 'pay');
+  assert.equal(x2.placeOf({ status: 'x2_checkout', requiredMissing: [] }), 'form');   // no price from Booster → never invented
+  assert.equal(x2.placeOf({ status: 'x2_paid' }), 'paid');
+  assert.equal(x2.placeOf({ status: 'x2_live' }), 'paid');
+  assert.equal(x2.placeOf({ status: 'x2_purged' }), 'purged');
+});
+
+test('come back: the site button, questionnaire not finished → the link and a new code, never "not sure"', async () => {
+  const w = world({ lead: { status: 'x2_filling', requiredMissing: ['email', 'color'] } });
+  await welcomedYesterday(w);
+  await w.say(txt(SITE_TEXT));
+  const reply = w.sent.at(-2);
+  assert.equal(reply.text, texts.x2Resume({ link: 'https://divazuc.com/express/questionnaire', newCode: true }));
+  assert.equal(w.sent.at(-1).kind, 'code');
+  assert.equal(w.codeCalls.length, 2);
+  assert.ok(!w.sent.some((m) => m.text?.includes(texts.X2_UNSURE)));
+  assert.equal(w.notes.length, 0);
+});
+
+test('come back: questionnaire full, not paid → the pay-ready script with "כן, לשלוח קישור"; the tap → the link and a code', async () => {
+  const w = world({ lead: { status: 'x2_checkout', requiredMissing: [], business: 'סטודיו בדיקה', price: 199 } });
+  await welcomedYesterday(w);
+  await w.say(txt(SITE_TEXT));
+  const reply = w.sent.at(-1);
+  assert.equal(reply.text, texts.X2_FREE_TEXT.x2_materials_done({ name: 'דיוה', business: 'סטודיו בדיקה', price: 199 }));
+  assert.match(reply.text, /נשאר רק התשלום הראשון: 199 ₪ \+ מע"מ לחודש/);
+  assert.deepEqual(reply.buttons.map((b) => [b.id, b.title]), [['x2:paylink', 'כן, לשלוח קישור'], ['x2:question', 'יש לי שאלה']]);
+  assert.equal(w.codeCalls.length, 1);                 // no code yet
+  await w.say(tap('x2:paylink', 'כן, לשלוח קישור'));
+  assert.equal(w.sent.at(-2).text, texts.x2Resume({ link: 'https://divazuc.com/express/questionnaire', newCode: true }));
+  assert.equal(w.sent.at(-1).kind, 'code');
+  assert.equal(w.notes.length, 0);
+});
+
+test('come back: other wordings of a full questionnaire ("להמשיך", "לשלם", "קישור לתשלום") → pay-ready', async () => {
+  for (const t of ['אני רוצה להמשיך', 'רוצה לשלם', 'אפשר קישור לתשלום']) {
+    const w = world({ lead: { status: 'x2_materials_done', requiredMissing: [], price: 349 } });
+    await welcomedYesterday(w);
+    await w.say(txt(t));
+    assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), ['x2:paylink', 'x2:question'], t);
+  }
+});
+
+test('come back: "לעדכן תשובה" before paying → the link and a code even when the questionnaire is full', async () => {
+  const w = world({ lead: { status: 'x2_checkout', requiredMissing: [], price: 199 } });
+  await welcomedYesterday(w);
+  await w.say(txt('אפשר לעדכן תשובה בשאלון?'));
+  assert.equal(w.sent.at(-1).kind, 'code');
+  assert.match(w.sent.at(-2).text, /הנה הקישור לשאלון/);
+});
+
+test('come back: Booster does not know the lead (or is down) → the link and a code', async () => {
+  for (const opts of [{ lead: null }, { leadLookupErr: new Error('booster down') }, { lead: { status: 'x2_checkout', requiredMissing: [] } }]) {
+    const w = world(opts);
+    await welcomedYesterday(w);
+    await w.say(txt(SITE_TEXT));
+    assert.equal(w.sent.at(-1).kind, 'code');
+    assert.equal(w.notes.length, 0);
+  }
+});
+
+test('come back: "קוד חדש" a day later, the code long expired → the link and a new code', async () => {
+  const w = world({ lead: { status: 'x2_checkout', requiredMissing: [], price: 199 } });
+  await welcomedYesterday(w);
+  w.tick(DAY);
+  await w.say(txt('קוד חדש'));
+  assert.equal(w.sent.at(-1).kind, 'code');
+  assert.equal(w.codeCalls.length, 2);
+});
+
+test('come back: after payment → the site status (key status), no questionnaire link', async () => {
+  const w = world({ lead: { status: 'x2_sketching' } });
+  menusMod._setDepsForTest({ fetchXState: async () => ({ status: 'x2_sketching', stage: 3, business_name: 'סטודיו בדיקה' }) });
+  try {
+    await welcomedYesterday(w);
+    await w.say(txt(SITE_TEXT));
+    const reply = w.sent.at(-1);
+    assert.equal(reply.text, texts.paidStatusText({ status: 'x2_sketching', stage: 3, business_name: 'סטודיו בדיקה' }));
+    assert.deepEqual(reply.buttons.map((b) => b.id), ['x2m:request', 'x2m:materials', 'x2m:ok']);
+    assert.equal(w.codeCalls.length, 1);
+  } finally { menusMod._setDepsForTest(null); }
+});
+
+test('come back: after payment, no state from the portal → the "not sure" question and a line to Diva', async () => {
+  const w = world({ lead: { status: 'x2_paid' } });
+  menusMod._setDepsForTest({ fetchXState: async () => null });
+  try {
+    await welcomedYesterday(w);
+    await w.say(txt(SITE_TEXT));
+    assert.equal(w.sent.at(-1).text, texts.X2_UNKNOWN_MSG);
+    assert.equal(w.notes.at(-1).kind, 'question');
+  } finally { menusMod._setDepsForTest(null); }
+});
+
+test('come back: the draft was deleted in Booster → a new start (the link and a code, a new 30 days), one code a minute', async () => {
+  const w = world({ lead: { status: 'x2_purged' } });
+  await welcomedYesterday(w);
+  const before = w.session().created_at;
+  await w.say(txt(SITE_TEXT));
+  assert.match(w.sent.at(-2).text, /הנה הקישור לשאלון/);
+  assert.equal(w.sent.at(-1).kind, 'code');
+  assert.notEqual(w.session().created_at, before);
+  await w.say(txt(SITE_TEXT));                    // a burst: no second code inside the minute
+  assert.equal(w.codeCalls.length, 2);
+});
+
+test('come back: the Lizi session older than 30 days → the welcome and a code', async () => {
+  const w = world({ lead: null });
+  await w.say(txt('היי'));
+  w.tick(31 * DAY);
+  await w.say(txt(SITE_TEXT));
+  assert.match(w.sent.at(-2).text, /^היי, נעים מאוד דיוה!/);
+  assert.equal(w.sent.at(-1).kind, 'code');
 });

@@ -102,6 +102,11 @@ export async function lookupBoosterLeadByPhone(phone) {
   return {
     leadId: data.lead_id, name: data.name, packageId: data.package_id, quoteUrl: data.quote_url, status: data.status, email: data.email ?? null,
     requiredMissing: Array.isArray(data.required_missing) ? data.required_missing.filter((k) => typeof k === 'string') : null,
+    // An express lead before payment (Diva 22.12): the business name and the package's monthly price before VAT, for
+    // Diva's "pay-ready" when a lead who finished the questionnaire comes back. Optional: without the price Lizi sends
+    // the questionnaire link and a code (its summary leads to the payment).
+    business: typeof data.business === 'string' && data.business.trim() ? data.business.trim() : null,
+    price: Number.isFinite(data.price) && data.price > 0 ? data.price : null,
   };
 }
 
