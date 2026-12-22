@@ -40,6 +40,7 @@ import {
   x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT,
   WELCOME_BUTTONS, RESEND_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER, X2_ALL_GOOD,
+  X2_FREE_TEXT, MENU_BUTTONS, stageOf, paidStatusText,
 } from './x2-texts.js';
 
 export const CODE_GAP_MS = 60 * 1000;           // at most one code request a minute
@@ -70,6 +71,36 @@ export const asksForCode = (text) => /קוד/.test(String(text ?? ''));
 // The site's order button again from a lead who already got the welcome
 // ("היי, אני רוצה להתחיל אתר בחבילות אקספרס"): the link and a new code, never the "not sure" sentence.
 export const wantsStart = (text) => /להתחיל אתר|רוצ\S* להתחיל/.test(String(text ?? ''));
+// A lead who comes back (Diva 22.12): the site's questionnaire button ("היי ליזי, אשמח להתחיל את השאלון של חבילות
+// אקספרס") and close wordings — continue, back to the questionnaire, pay, a payment link, update an answer. Never a
+// question about price, refund, cancelling or "when": those keep their own answers.
+const RESUME_RE = /שאלון|להמשיך|ממשיכ|נמשיך|להתחיל|מתחיל|לחזור|לשלם|משלמ|תשלום|קישור|לינק/;
+const EDIT_RE = /(?:לעדכן|לשנות|לתקן|לערוך)[\s\S]*(?:תשוב|שאלון|פרט)/;
+const NOT_RESUME_RE = /כמה|מחיר|עלות|החזר|לבטל|ביטול|מתי|מע"?מ/;
+export const wantsResume = (text) => {
+  const t = String(text ?? '');
+  return (RESUME_RE.test(t) || EDIT_RE.test(t)) && !NOT_RESUME_RE.test(t);
+};
+// "לעדכן תשובה בשאלון" before paying: always the link and a code — the answers are kept, the questionnaire opens on
+// its summary, and from there any screen can be changed.
+export const wantsEdit = (text) => EDIT_RE.test(String(text ?? '')) && !NOT_RESUME_RE.test(String(text ?? ''));
+
+// Booster statuses after payment (stage 3 on): Lizi answers with the site's status, never the questionnaire.
+const PAID_STATUSES = new Set(['x2_paid', 'x2_sketching', 'x2_sketch_review', 'x2_sketches_sent', 'x2_revisions', 'x2_building', 'x2_live']);
+const COMPLETE_STATUSES = new Set(['x2_materials_done', 'x2_checkout']);
+// Where the lead stopped, from Booster's lead (null = not known → the questionnaire link and a code, which is always
+// right: the questionnaire opens on the screen the lead stopped at, and its summary leads to the payment).
+//   'purged' — Booster deleted the draft → a new start · 'paid' → the site's status
+//   'pay'    — everything required is filled, not paid, and Booster sent the price → Diva's "pay-ready"
+//   'form'   — anything else → the link and a new code
+export function placeOf(lead) {
+  const status = lead?.status;
+  if (status === 'x2_purged') return 'purged';
+  if (PAID_STATUSES.has(status)) return 'paid';
+  const complete = COMPLETE_STATUSES.has(status) || (X2_PREPAID_STATUSES.has(status) && Array.isArray(lead.requiredMissing) && lead.requiredMissing.length === 0);
+  if (complete && Number.isFinite(lead.price) && lead.price > 0) return 'pay';
+  return 'form';
+}
 // "הסר" / "לא מעוניינים" as the whole message (spec §9 rule 8) — never a word
 // inside a longer question ("מה קורה אם לא מעוניינים בדומיין?").
 const OPT_OUT_RE = /^(?:הסר|הסירו|תסירו|להסיר|הסר אותי|הסירו אותי|תסירו אותי|לא מעוניין|לא מעוניינת|לא מעוניינים|לא מעונינים|לא מעונין|stop)$/i;
@@ -337,13 +368,51 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     return 'all_good';
   }
 
-  // 4. The code again: an X2 code, "קוד", "לשלוח קוד חדש", or "מתחילים" after the code expired.
+  // 4. The code again: an X2 code, "קוד", "לשלוח קוד חדש", "כן, לשלוח קישור", "מתחילים" after the code expired, or a
+  //    lead coming back ("אשמח להתחיל את השאלון", "להמשיך", "לשלם"…) — by where the lead stopped (placeOf).
   const lastCodeLive = row.last_code_at && now - Date.parse(row.last_code_at) < CODE_TTL_MS;
-  const wantsCode = tap === 'x2:code' || menuId === 'x2m:resume' || x2 || asksForCode(text) || wantsStart(text) || (tap === 'x2:start' && !lastCodeLive);
+  const explicitCode = tap === 'x2:code' || tap === 'x2:paylink' || asksForCode(text);
+  const comesBack = menuId === 'x2m:resume' || x2 || wantsStart(text) || (!tap && wantsResume(text));
+  const wantsCode = explicitCode || comesBack || (tap === 'x2:start' && !lastCodeLive);
   if (tap === 'x2:start' && lastCodeLive) {
     await save();
     await out.sendButtons({ to: from, text: x2Resume({ link, newCode: false }), buttons: RESEND_BUTTONS, businessId });
     return 'resume';
+  }
+  if (comesBack && !explicitCode && !wantsEdit(text)) {
+    let lead = claim.lead ?? null;
+    if (!lead) {
+      try { lead = await (deps.lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from); } catch (e) {
+        console.error('[x2] lead lookup failed:', e.message);
+      }
+    }
+    const place = placeOf(lead);
+    if (place === 'pay') {
+      await save();
+      const t = X2_FREE_TEXT.x2_materials_done({ name, business: lead.business, price: lead.price });
+      await out.sendButtons({ to: from, text: t, buttons: [X2_BUTTONS.sendPayLink, X2_BUTTONS.question], businessId });
+      return 'pay_ready';
+    }
+    if (place === 'paid') {
+      await save();
+      let state = null;
+      try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }
+      if (state && (state.stage ?? stageOf(state.status))) {
+        await out.sendButtons({ to: from, text: paidStatusText(state), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        return 'status';
+      }
+      await out.sendButtons({ to: from, text: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS, businessId });
+      await out.notify('question', `${who} שילם/ה וחזר/ה לליזי ("${text.slice(0, 120)}"), וליזי לא מצאה את מצב האתר. כדאי לענות לו/ה בעצמך.`);
+      return 'unsure';
+    }
+    if (place === 'purged') {
+      // The draft was deleted: a new start — the welcome and a code, and a new 30 days.
+      row.created_at = iso; row.welcome_sent_at = iso; row.extended_at = null; row.opted_out_at = null;
+      await save();
+      await out.sendButtons({ to: from, text: x2Welcome({ name, link }), buttons: WELCOME_BUTTONS, businessId });
+      await codeFlow();
+      return 'restart';
+    }
   }
   if (wantsCode) {
     if (!codeGapOk) { await save(); return 'quiet'; } // a code is already on its way
