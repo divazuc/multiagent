@@ -59,6 +59,8 @@ let x2HandlerFn = null;
 export function _setX2HandlerForTest(fn) { x2HandlerFn = fn; }
 let confirmFn = null;
 export function _setConfirmWaitForTest(fn) { confirmFn = fn; }
+let x2TapFn = null;
+export function _setX2TapForTest(fn) { x2TapFn = fn; }
 
 const lookupCache = new Map(); // normalized phone → { at, contact }
 export function _clearCacheForTest() { lookupCache.clear(); }
@@ -214,6 +216,17 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
       if (await handle({ businessId: biz.id, from, phone, message, name: profileName })) return true;
     } catch (e) {
       console.error('[client-gate] confirm wait check failed — on as before:', e.message);
+    }
+    // The express buttons with a fixed answer (x2-taps.js): under "התשלום התקבל", "השינוי מוכן" and
+    // "השינוי עלה לאתר" — for a lead and for a client, client mode on or off.
+    try {
+      const taps = await import('./x2-taps.js');
+      const tap = taps.x2Tap(message);
+      if (tap) {
+        if (await (x2TapFn ?? taps.handleX2Tap)({ businessId: biz.id, from, phone, tap, name: profileName })) return true;
+      }
+    } catch (e) {
+      console.error('[client-gate] express tap failed — on as before:', e.message);
     }
   }
 
