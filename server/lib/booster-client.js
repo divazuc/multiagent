@@ -253,9 +253,11 @@ export async function x2StartAction({ phone, action, text, kind, messageId }) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(X2_START_TIMEOUT_MS),
     });
-    const data = await res.json().catch(() => ({}));
+    let json = true;
+    const data = await res.json().catch(() => { json = false; return {}; });
     if (res.ok && data.ok === true) return { ok: true, data };
-    return { ok: false, error: data.error ?? `http_${res.status}` };
+    // 200 without { ok: true } is not a save (22.12: a page, not Booster's answer → http_200_not_json).
+    return { ok: false, error: data.error ?? (res.ok && !json ? `http_${res.status}_not_json` : `http_${res.status}`) };
   } catch (e) {
     const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
     return { ok: false, error: timedOut ? 'timeout' : 'network' };

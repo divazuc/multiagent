@@ -109,14 +109,19 @@ test('the summary is cut to 500 characters', async () => {
 });
 
 // ── x2-confirm.js: while the lead waits ─────────────────────────────────────
-function waiting({ wait = true, standdown = false, start = () => ({ ok: true, data: { count: 1 } }), transcript = 'רוצה גם עמוד אודות' } = {}) {
+function waiting({ wait = true, standdown = false, start = () => ({ ok: true, data: { count: 1 } }), transcript = 'רוצה גם עמוד אודות', pendingCol = true, pending = null } = {}) {
   const session = { business_id: BIZ, phone: PHONE, name: 'דיוה', confirm_wait_at: wait ? new Date(T0 - HOUR).toISOString() : null };
+  if (pendingCol) session.confirm_pending = pending;
   const calls = [];
   const sent = [];
   const notes = [];
+  const sleeps = [];
   cf._setDepsForTest({
     now: () => T0,
+    sleep: async (ms) => { sleeps.push(ms); },
+    env: { LIZI_X2_BUSINESS_ID: BIZ },
     db: {
+      async listPending() { return session.confirm_pending ? [session] : []; },
       async getSession() { return session; },
       async update(b, p, patch) { Object.assign(session, patch); return 1; },
       async insert() { throw new Error('no insert expected'); },
@@ -131,7 +136,7 @@ function waiting({ wait = true, standdown = false, start = () => ({ ok: true, da
     },
   });
   const say = (message) => cf.handleConfirmWait({ businessId: BIZ, from: TO, phone: PHONE, message: { id: 'wamid.in1', ...message } });
-  return { session, calls, sent, notes, say };
+  return { session, calls, sent, notes, sleeps, say };
 }
 const txt = (body) => ({ type: 'text', text: { body } });
 const tap = (id, title) => ({ type: 'interactive', interactive: { type: 'button_reply', button_reply: { id, title } } });
@@ -219,19 +224,118 @@ test('Booster 409 not_waiting / wrong_status / already_started on an addition: t
   }
 });
 
-test('Booster down on an addition: the words go to Diva, the client gets "added"', async () => {
-  const w = waiting({ start: () => ({ ok: false, error: 'timeout' }) });
+// ── Saved in Booster, or kept until it is (Diva 22.12) ──────────────────────
+const FAILED = 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.';
+const down = (error) => () => ({ ok: false, error });
+
+test('22.12 17:55: Booster answers 200 without saving an addition — 3 tries, no "added", kept, Diva gets the reason', async () => {
+  const w = waiting({ start: down('http_200_not_json') });
   assert.equal(await w.say(txt('הלוגו בדרך במייל')), true);
+  assert.equal(w.calls.length, 3);
+  assert.deepEqual(w.sleeps, [1000, 3000]);
+  assert.equal(w.sent.length, 1);
+  assert.equal(w.sent[0].text, FAILED);
+  assert.ok(!w.sent.some((m) => m.text === texts.X2_CONFIRM_ADDED));
+  assert.equal(w.session.confirm_pending.length, 1);
+  assert.deepEqual({ ...w.session.confirm_pending[0], at: 'x' }, { action: 'add', text: 'הלוגו בדרך במייל', kind: 'text', messageId: 'wamid.in1', at: 'x' });
+  assert.equal(w.notes.length, 1);
+  assert.match(w.notes[0], /בוסטר ענה בלי אישור שמירה \(http_200_not_json\)/);
   assert.match(w.notes[0], /הלוגו בדרך במייל/);
-  assert.equal(w.sent[0].text, texts.X2_CONFIRM_ADDED);
+  assert.match(w.notes[0], /מנסה שוב כל 2 דקות/);
 });
 
-test('Booster down on the confirm: "not sure" to the client, a line to Diva, still waiting', async () => {
-  const w = waiting({ start: () => ({ ok: false, error: 'network' }) });
+test('the confirm fails: no "not sure", no "started", still waiting, kept, Diva gets the reason', async () => {
+  const w = waiting({ start: down('network') });
   assert.equal(await w.say(tap('x2p:go', 'מאושר, נצא לדרך')), true);
-  assert.equal(w.sent[0].text, texts.X2_UNSURE);
-  assert.match(w.notes[0], /אישר\/ה בוואטסאפ להתחיל את הסקיצות/);
+  assert.equal(w.calls.length, 3);
+  assert.deepEqual(w.sent.map((m) => m.text), [FAILED]);
   assert.ok(w.session.confirm_wait_at);
+  assert.equal(w.session.confirm_pending[0].action, 'confirm');
+  assert.match(w.notes[0], /אישור להתחיל את הסקיצות — אין חיבור לבוסטר \(network\)/);
+});
+
+test('a failure then a save on the second try: the success reply only, nothing to Diva', async () => {
+  let n = 0;
+  const w = waiting({ start: () => (++n === 1 ? { ok: false, error: 'timeout' } : { ok: true, data: { count: 1 } }) });
+  await w.say(txt('תוסיפו גם וואטסאפ צף'));
+  assert.equal(w.calls.length, 2);
+  assert.deepEqual(w.sent.map((m) => m.text), [texts.X2_CONFIRM_ADDED]);
+  assert.equal(w.notes.length, 0);
+  assert.equal(w.session.confirm_pending, null);
+});
+
+test('the next message while something waits: the waiting one first, in order; then one success reply and a line to Diva', async () => {
+  const pending = [{ action: 'add', text: 'הלוגו בדרך', kind: 'text', messageId: 'wamid.old', at: new Date(T0 - 60000).toISOString() }];
+  const w = waiting({ pending });
+  await w.say(tap('x2p:go', 'מאושר, נצא לדרך'));
+  assert.deepEqual(w.calls.map((c) => [c.action, c.messageId]), [['add', 'wamid.old'], ['confirm', 'wamid.in1']]);
+  assert.deepEqual(w.sent.map((m) => m.text), [texts.X2_CONFIRM_STARTED]);
+  assert.equal(w.session.confirm_pending, null);
+  assert.equal(w.session.confirm_wait_at, null);
+  assert.match(w.notes[0], /נשמר עכשיו.*אין צורך לרשום ידנית/);
+});
+
+test('still down on the next message: added to the queue, no second line to Diva', async () => {
+  const pending = [{ action: 'add', text: 'הלוגו בדרך', kind: 'text', messageId: 'wamid.old', at: new Date(T0 - 60000).toISOString() }];
+  const w = waiting({ pending, start: down('http_502') });
+  await w.say(txt('ועוד דבר'));
+  assert.equal(w.session.confirm_pending.length, 2);
+  assert.equal(w.notes.length, 0);
+  assert.deepEqual(w.sent.map((m) => m.text), [FAILED]);
+});
+
+test('no column for the queue yet: the words to Diva, no retry promised, no "added"', async () => {
+  const w = waiting({ pendingCol: false, start: down('timeout') });
+  await w.say(txt('הלוגו בדרך במייל'));
+  assert.deepEqual(w.sent.map((m) => m.text), [FAILED]);
+  assert.match(w.notes[0], /אין ניסיון חוזר.*הלוגו בדרך במייל/);
+  assert.ok(!('confirm_pending' in w.session));
+});
+
+test('the retry: Booster saves later — the success reply then, the wait ends, a line to Diva', async () => {
+  const pending = [{ action: 'confirm', messageId: 'wamid.old', at: new Date(T0 - 10 * 60000).toISOString() }];
+  const w = waiting({ pending, start: () => ({ ok: true, data: { confirmed_at: '2026-12-16T08:00:00Z' } }) });
+  assert.equal(await cf.retryPendingConfirms(T0), 1);
+  assert.equal(w.calls.length, 1, 'one try per pass');
+  assert.deepEqual(w.sent.map((m) => m.text), [texts.X2_CONFIRM_STARTED]);
+  assert.equal(w.session.confirm_pending, null);
+  assert.equal(w.session.confirm_wait_at, null);
+  assert.equal(w.session.confirmed_at, '2026-12-16T08:00:00Z');
+  assert.match(w.notes[0], /נשמר עכשיו בבוסטר/);
+});
+
+test('the retry: still down — nothing to anyone, kept', async () => {
+  const pending = [{ action: 'add', text: 'x', kind: 'text', messageId: 'm', at: new Date(T0 - 10 * 60000).toISOString() }];
+  const w = waiting({ pending, start: down('http_200_not_json') });
+  assert.equal(await cf.retryPendingConfirms(T0), 0);
+  assert.equal(w.sent.length + w.notes.length, 0);
+  assert.equal(w.session.confirm_pending.length, 1);
+});
+
+test('the retry: after 6 hours it stops, and the words go to Diva', async () => {
+  const pending = [{ action: 'add', text: 'שעות פעילות א-ה', kind: 'text', messageId: 'm', at: new Date(T0 - 7 * HOUR).toISOString() }];
+  const w = waiting({ pending, start: down('timeout') });
+  await cf.retryPendingConfirms(T0);
+  assert.equal(w.calls.length, 0);
+  assert.equal(w.session.confirm_pending, null);
+  assert.ok(w.session.confirm_wait_at, 'the wait stays');
+  assert.match(w.notes[0], /6 שעות.*שעות פעילות א-ה/);
+  assert.equal(w.sent.length, 0);
+});
+
+test('the retry: Booster no longer waits — the wait ends and Diva hears what was not saved', async () => {
+  const pending = [{ action: 'add', text: 'שעות פעילות', kind: 'text', messageId: 'm', at: new Date(T0 - 10 * 60000).toISOString() }];
+  const w = waiting({ pending, start: down('not_waiting') });
+  await cf.retryPendingConfirms(T0);
+  assert.equal(w.session.confirm_wait_at, null);
+  assert.equal(w.session.confirm_pending, null);
+  assert.match(w.notes[0], /not_waiting.*שעות פעילות/);
+});
+
+test('reasonText: plain words for Diva', () => {
+  assert.equal(cf.reasonText('http_200_not_json'), 'בוסטר ענה בלי אישור שמירה');
+  assert.equal(cf.reasonText('http_503'), 'תקלה בבוסטר');
+  assert.equal(cf.reasonText('timeout'), 'בוסטר לא ענה בזמן');
 });
 
 test('Diva is in the chat: not handled here', async () => {
