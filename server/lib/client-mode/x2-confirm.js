@@ -110,6 +110,18 @@ export const RETRY_DELAYS_MS = [1000, 3000];
 export const PENDING_GIVE_UP_MS = 6 * 3600 * 1000;
 export const PENDING_POLL_MS = 2 * 60 * 1000;
 
+// One at a time per phone: a message and the retry pass never work the same
+// queue together (one server; Booster also skips a repeated message_id).
+const locks = new Map();
+function withLock(key, fn) {
+  const prev = locks.get(key) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.catch(() => {});
+  locks.set(key, tail);
+  tail.then(() => { if (locks.get(key) === tail) locks.delete(key); });
+  return run;
+}
+
 const sleep = (ms) => (deps.sleep ?? ((t) => new Promise((r) => setTimeout(r, t))))(ms);
 
 // The reason, in words Diva reads on her phone (the code stays in brackets).
@@ -173,7 +185,11 @@ async function replySaved(out, { to, businessId, saved }) {
 }
 
 // → true when the message was handled here.
-export async function handleConfirmWait({ businessId, from, phone, message, name = null }, now = deps.now?.() ?? Date.now()) {
+export function handleConfirmWait(args, now = deps.now?.() ?? Date.now()) {
+  return withLock(`${args.businessId}:${args.phone}`, () => handleLocked(args, now));
+}
+
+async function handleLocked({ businessId, from, phone, message, name = null }, now) {
   let db, session;
   try {
     db = await getDb();
@@ -275,33 +291,20 @@ export async function retryPendingConfirms(now = deps.now?.() ?? Date.now()) {
     const out = await io();
     const businessId = deps.env?.LIZI_X2_BUSINESS_ID ?? process.env.LIZI_X2_BUSINESS_ID;
     if (!businessId || !db.listPending) return 0;
-    for (const session of await db.listPending(businessId)) {
-      const { phone } = session;
-      const queue = pendingOf(session);
-      if (!queue.length) continue;
+    for (const listed of await db.listPending(businessId)) {
+      const { phone } = listed;
       const to = waPhone(phone);
-      const who = `${session.name ?? 'לקוח/ה'} (${phone})`;
       try {
-        const oldest = Date.parse(queue[0].at ?? '') || now;
-        if (now - oldest > PENDING_GIVE_UP_MS) {
-          await db.update(businessId, phone, { confirm_pending: null });
-          await out.notify(`${who}: אחרי 6 שעות בוסטר עדיין לא שמר, וליזי הפסיקה לנסות. ללקוח לא נאמר שנשמר. לרשום בליד בבוסטר: ${queue.map(describe).join(' · ')}`);
-          continue;
-        }
-        const res = await flush(out, phone, queue, false);
-        if (res.end) {
-          await db.update(businessId, phone, { confirm_wait_at: null, confirm_pending: null });
-          await out.notify(`${who}: בוסטר כבר לא מחכה לאישור בליד (${res.end}), ולכן לא נשמר: ${queue.slice(res.saved.length).map(describe).join(' · ')}`);
-          continue;
-        }
-        if (!res.saved.length) continue; // still down: try again next time
-        const confirm = res.saved.find((s) => s.item.action === 'confirm');
-        const patch = { confirm_pending: res.left.length ? res.left : null };
-        if (confirm && !res.left.length) Object.assign(patch, { confirm_wait_at: null, confirmed_at: confirm.data.confirmed_at ?? new Date(now).toISOString() });
-        await db.update(businessId, phone, patch);
-        if (!res.left.length) await replySaved(out, { to, businessId, saved: res.saved });
-        await out.notify(`${who}: נשמר עכשיו בבוסטר (${res.saved.map((s) => describe(s.item)).join(' · ')}).${res.left.length ? '' : ' ליזי עדכנה את הלקוח. אין צורך לרשום ידנית.'}`);
-        done += res.saved.length;
+        done += await withLock(`${businessId}:${phone}`, async () => {
+          // Read again inside the lock: a message may have just worked the queue.
+          const session = await db.getSession(businessId, phone);
+          const queue = pendingOf(session);
+          if (!queue.length) return 0;
+          // Diva is in this chat: no reply now; the queue waits (still counts toward the 6 hours).
+          let quiet = false;
+          try { quiet = await out.standdown(to, { businessId }); } catch { /* fails soft */ }
+          return retryOne({ db, out, businessId, phone, to, session, queue, quiet, now });
+        });
       } catch (e) {
         console.error('[x2-confirm] retry failed:', e.message);
       }
@@ -313,6 +316,31 @@ export async function retryPendingConfirms(now = deps.now?.() ?? Date.now()) {
   } finally {
     retrying = false;
   }
+}
+
+async function retryOne({ db, out, businessId, phone, to, session, queue, quiet, now }) {
+  const who = `${session.name ?? 'לקוח/ה'} (${phone})`;
+  const oldest = Date.parse(queue[0].at ?? '') || now;
+  if (now - oldest > PENDING_GIVE_UP_MS) {
+    await db.update(businessId, phone, { confirm_pending: null });
+    await out.notify(`${who}: אחרי 6 שעות בוסטר עדיין לא שמר, וליזי הפסיקה לנסות. ללקוח לא נאמר שנשמר. לרשום בליד בבוסטר: ${queue.map(describe).join(' · ')}`);
+    return 0;
+  }
+  if (quiet) return 0;
+  const res = await flush(out, phone, queue, false);
+  if (res.end) {
+    await db.update(businessId, phone, { confirm_wait_at: null, confirm_pending: null });
+    await out.notify(`${who}: בוסטר כבר לא מחכה לאישור בליד (${res.end}), ולכן לא נשמר: ${queue.slice(res.saved.length).map(describe).join(' · ')}`);
+    return 0;
+  }
+  if (!res.saved.length) return 0; // still down: try again next time
+  const confirm = res.saved.find((s) => s.item.action === 'confirm');
+  const patch = { confirm_pending: res.left.length ? res.left : null };
+  if (confirm && !res.left.length) Object.assign(patch, { confirm_wait_at: null, confirmed_at: confirm.data.confirmed_at ?? new Date(now).toISOString() });
+  await db.update(businessId, phone, patch);
+  if (!res.left.length) await replySaved(out, { to, businessId, saved: res.saved });
+  await out.notify(`${who}: נשמר עכשיו בבוסטר (${res.saved.map((s) => describe(s.item)).join(' · ')}).${res.left.length ? '' : ' ליזי עדכנה את הלקוח. אין צורך לרשום ידנית.'}`);
+  return res.saved.length;
 }
 
 let timer = null;

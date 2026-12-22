@@ -332,6 +332,22 @@ test('the retry: Booster no longer waits — the wait ends and Diva hears what w
   assert.match(w.notes[0], /not_waiting.*שעות פעילות/);
 });
 
+test('the retry: Diva is in the chat — no try and no reply, kept', async () => {
+  const pending = [{ action: 'confirm', messageId: 'm', at: new Date(T0 - 10 * 60000).toISOString() }];
+  const w = waiting({ pending, standdown: true });
+  assert.equal(await cf.retryPendingConfirms(T0), 0);
+  assert.equal(w.calls.length + w.sent.length + w.notes.length, 0);
+  assert.equal(w.session.confirm_pending.length, 1);
+});
+
+test('a message and the retry pass at the same moment: one works the queue, the other finds it empty', async () => {
+  const pending = [{ action: 'add', text: 'הלוגו', kind: 'text', messageId: 'wamid.old', at: new Date(T0 - 60000).toISOString() }];
+  const w = waiting({ pending });
+  await Promise.all([w.say(txt('ועוד משהו')), cf.retryPendingConfirms(T0)]);
+  assert.deepEqual(w.calls.map((c) => c.messageId), ['wamid.old', 'wamid.in1']);
+  assert.equal(w.session.confirm_pending, null);
+});
+
 test('reasonText: plain words for Diva', () => {
   assert.equal(cf.reasonText('http_200_not_json'), 'בוסטר ענה בלי אישור שמירה');
   assert.equal(cf.reasonText('http_503'), 'תקלה בבוסטר');
