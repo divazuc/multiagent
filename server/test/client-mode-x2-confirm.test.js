@@ -225,7 +225,7 @@ test('Booster 409 not_waiting / wrong_status / already_started on an addition: t
 });
 
 // ── Saved in Booster, or kept until it is (Diva 22.12) ──────────────────────
-const FAILED = 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.';
+const FAILED = 'קיבלתי, תודה! אני רק מוודאת שזה נרשם אצלנו, ואעדכן אתכם כאן ממש בקרוב.';
 const down = (error) => () => ({ ok: false, error });
 
 test('22.12 17:55: Booster answers 200 without saving an addition — 3 tries, no "added", kept, Diva gets the reason', async () => {
@@ -242,6 +242,12 @@ test('22.12 17:55: Booster answers 200 without saving an addition — 3 tries, n
   assert.match(w.notes[0], /בוסטר ענה בלי אישור שמירה \(http_200_not_json\)/);
   assert.match(w.notes[0], /הלוגו בדרך במייל/);
   assert.match(w.notes[0], /מנסה שוב כל 2 דקות/);
+  assert.match(w.notes[0], /ללקוח נאמר שליזי מוודאת שזה נרשם/);
+});
+
+test('Diva 22.12 19:13: the not-saved reply is her new wording, word for word — not the old "העברתי לדיוה"', () => {
+  assert.equal(texts.X2_CONFIRM_PENDING, FAILED);
+  assert.ok(!FAILED.includes('העברתי לדיוה'));
 });
 
 test('the confirm fails: no "not sure", no "started", still waiting, kept, Diva gets the reason', async () => {

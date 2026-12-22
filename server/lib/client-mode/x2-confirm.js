@@ -15,9 +15,8 @@
 // and the X2 flow. Never throws: any failure here → normal flow (false).
 // No reminder and no start without the confirm: Booster starts nothing by itself.
 
-import { X2_UNSURE, X2_BUTTONS as B, X2_CONFIRM_ADD_PROMPT, X2_CONFIRM_ADDED, X2_CONFIRM_STARTED, X2_CONFIRM_ALREADY } from './x2-texts.js';
+import { X2_UNSURE, X2_BUTTONS as B, X2_CONFIRM_ADD_PROMPT, X2_CONFIRM_ADDED, X2_CONFIRM_STARTED, X2_CONFIRM_ALREADY, X2_CONFIRM_PENDING } from './x2-texts.js';
 import { waPhone } from './updates.js';
-import { SKETCH_FAILED } from './x2-sketch.js';
 
 const BUTTONS = [B.confirmStart, B.addMore];
 const END_WAIT = new Set(['already_started', 'not_waiting', 'wrong_status']);
@@ -103,7 +102,7 @@ export async function markConfirmWait({ businessId, phone, at }) {
 // Now: each addition / confirm is tried 3 times; what Booster still did not
 // save is kept on the session (confirm_pending) and tried again every 2
 // minutes, up to 6 hours. The client hears "הוספתי" / "מתחילים" only after
-// Booster saved it; meanwhile SKETCH_FAILED (approved wording, "העברתי לדיוה"),
+// Booster saved it; meanwhile X2_CONFIRM_PENDING ("אני רק מוודאת שזה נרשם"),
 // and Diva gets the reason. Saved later: the success reply then, and a line to
 // Diva that nothing is left to do by hand. Given up: the words to Diva.
 export const RETRY_DELAYS_MS = [1000, 3000];
@@ -270,12 +269,12 @@ async function handleLocked({ businessId, from, phone, message, name = null }, n
       console.error('[x2-confirm] pending not kept:', e.message);
     }
   }
-  await out.sendText({ to, text: SKETCH_FAILED, businessId });
+  await out.sendText({ to, text: X2_CONFIRM_PENDING, businessId });
   if (kept) {
     // One line per outage: when something already waited, Diva has heard of it.
-    if (!before.length) await out.notify(`${who}: ליזי לא הצליחה לשמור בבוסטר את ה${describe(item)} — ${reasonOf(res.error)}. ללקוח נאמר שהעברתי אלייך. ליזי מנסה שוב כל 2 דקות עד 6 שעות, ותענה ללקוח רק אחרי שבוסטר שמר.`);
+    if (!before.length) await out.notify(`${who}: ליזי לא הצליחה לשמור בבוסטר את ה${describe(item)} — ${reasonOf(res.error)}. ללקוח נאמר שליזי מוודאת שזה נרשם ותעדכן בקרוב. ליזי מנסה שוב כל 2 דקות עד 6 שעות, ותענה ללקוח רק אחרי שבוסטר שמר.`);
   } else {
-    await out.notify(`${who}: ליזי לא הצליחה לשמור בבוסטר — ${reasonOf(res.error)}, ואין ניסיון חוזר. ללקוח נאמר שהעברתי אלייך. לרשום בליד בבוסטר: ${res.left.map(describe).join(' · ')}`);
+    await out.notify(`${who}: ליזי לא הצליחה לשמור בבוסטר — ${reasonOf(res.error)}, ואין ניסיון חוזר. ללקוח נאמר שליזי מוודאת שזה נרשם ותעדכן בקרוב. לרשום בליד בבוסטר: ${res.left.map(describe).join(' · ')}`);
   }
   return true;
 }
