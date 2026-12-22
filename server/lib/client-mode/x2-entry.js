@@ -90,7 +90,7 @@ const PAID_STATUSES = new Set(['x2_paid', 'x2_sketching', 'x2_sketch_review', 'x
 const COMPLETE_STATUSES = new Set(['x2_materials_done', 'x2_checkout']);
 // Where the lead stopped, from Booster's lead (null = not known → the questionnaire link and a code, which is always
 // right: the questionnaire opens on the screen the lead stopped at, and its summary leads to the payment).
-//   'purged' — Booster deleted the draft → a new start · 'paid' → the site's status
+//   'purged' — Booster deleted the draft → a new start (the link and a code, a new 30 days) · 'paid' → the site's status
 //   'pay'    — everything required is filled, not paid, and Booster sent the price → Diva's "pay-ready"
 //   'form'   — anything else → the link and a new code
 export function placeOf(lead) {
@@ -405,14 +405,9 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       await out.notify('question', `${who} שילם/ה וחזר/ה לליזי ("${text.slice(0, 120)}"), וליזי לא מצאה את מצב האתר. כדאי לענות לו/ה בעצמך.`);
       return 'unsure';
     }
-    if (place === 'purged') {
-      // The draft was deleted: a new start — the welcome and a code, and a new 30 days.
-      row.created_at = iso; row.welcome_sent_at = iso; row.extended_at = null; row.opted_out_at = null;
-      await save();
-      await out.sendButtons({ to: from, text: x2Welcome({ name, link }), buttons: WELCOME_BUTTONS, businessId });
-      await codeFlow();
-      return 'restart';
-    }
+    // The draft was deleted: a new start in the questionnaire (the portal opens a new draft) — the link and a code
+    // below, under the same one-a-minute guard, and a new 30 days here.
+    if (place === 'purged') { row.created_at = iso; row.extended_at = null; }
   }
   if (wantsCode) {
     if (!codeGapOk) { await save(); return 'quiet'; } // a code is already on its way

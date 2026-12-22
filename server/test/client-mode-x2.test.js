@@ -648,14 +648,16 @@ test('come back: after payment, no state from the portal → the "not sure" ques
   } finally { menusMod._setDepsForTest(null); }
 });
 
-test('come back: the draft was deleted in Booster → a new start (the welcome and a code, a new 30 days)', async () => {
+test('come back: the draft was deleted in Booster → a new start (the link and a code, a new 30 days), one code a minute', async () => {
   const w = world({ lead: { status: 'x2_purged' } });
   await welcomedYesterday(w);
   const before = w.session().created_at;
   await w.say(txt(SITE_TEXT));
-  assert.match(w.sent.at(-2).text, /^היי, נעים מאוד דיוה!/);
+  assert.match(w.sent.at(-2).text, /הנה הקישור לשאלון/);
   assert.equal(w.sent.at(-1).kind, 'code');
   assert.notEqual(w.session().created_at, before);
+  await w.say(txt(SITE_TEXT));                    // a burst: no second code inside the minute
+  assert.equal(w.codeCalls.length, 2);
 });
 
 test('come back: the Lizi session older than 30 days → the welcome and a code', async () => {
