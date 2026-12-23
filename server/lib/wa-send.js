@@ -1,9 +1,11 @@
 import { supabase } from './supabase.js';
 import { recordSentMessageId } from './sent-ids.js';
+import { x2Outbound } from './client-mode/x2-texts.js';
 
 const GRAPH_API = 'https://graph.facebook.com/v21.0';
 
 export async function sendWhatsAppMessage({ to, text, businessId }) {
+  ({ text } = x2Outbound({ text })); // Lizi's rule for every message (x2-texts.js): no voice line
   try {
     const { data: biz } = await supabase
       .from('businesses')
@@ -113,6 +115,8 @@ export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', 
 // Reply buttons inside the 24-hour window (up to 3, title up to 20 characters).
 // The tap comes back as an interactive button_reply carrying the button's id.
 export async function sendWhatsAppButtons({ to, text, buttons, businessId }) {
+  ({ text, buttons } = x2Outbound({ text, buttons })); // no voice line, no "הכל עובד" / "הכל בסדר"
+  if (!buttons?.length) return sendWhatsAppMessage({ to, text, businessId });
   try {
     const { data: biz } = await supabase
       .from('businesses')
@@ -177,6 +181,7 @@ export function listBody({ to, text, button, rows }) {
 }
 
 export async function sendWhatsAppList({ to, text, button, rows, businessId }) {
+  ({ text, buttons: rows } = x2Outbound({ text, buttons: rows }));
   try {
     const { data: biz } = await supabase
       .from('businesses')

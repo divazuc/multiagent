@@ -18,6 +18,7 @@
 import crypto from 'node:crypto';
 import { memDb } from './memdb.js';
 import { ONLY_PHONE } from './guard.js';
+import { x2Outbound } from '../lib/client-mode/x2-texts.js';
 
 export const BIZ = '86efa161-sandbox';
 export const PNID = 'sandbox-pnid';
@@ -96,6 +97,12 @@ export async function createWorld({
   const rec = (kind, source) => async (args = {}) => {
     const wa_id = `wamid.sandbox-${++waSeq}`;
     if (args.to && String(args.to).replace(/\D/g, '') !== FROM) throw new Error(`sandbox: a send to a phone that is not Diva's (${args.to})`);
+    // What lib/wa-send.js does at the exit (x2Outbound): no voice line, no "הכל עובד" / "הכל בסדר"; templates as they are.
+    if (kind === 'text' || kind === 'buttons' || kind === 'list') {
+      const o = x2Outbound({ text: args.text, buttons: kind === 'list' ? args.rows : args.buttons });
+      args = { ...args, text: o.text, ...(kind === 'list' ? { rows: o.buttons } : { buttons: o.buttons }) };
+      if (kind === 'buttons' && !o.buttons?.length) kind = 'text';
+    }
     sent.push({ kind, source, ...structuredClone(args), wa_id, at: now });
     return { messages: [{ id: wa_id }] };
   };

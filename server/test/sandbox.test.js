@@ -115,7 +115,8 @@ test('reproduced: "הכל עובד" under the link → a short closing line, no 
   await w.say('X2-L');
   w.tick(3 * 60 * 1000);
   await w.say(w.msg.tap('x2:start', 'יאללה, מתחילים'));
-  assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), ['x2:ok', 'x2:code', 'x2:question']);
+  // "הכל עובד" no longer goes out (tester 4b #33, 23.12); an old tap on it still gets the closing line.
+  assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), ['x2:code', 'x2:question']);
   const notes = w.notes.length;
   await w.say(w.msg.tap('x2:ok', 'הכל עובד'));
   assert.equal(w.sent.at(-1).text, texts.X2_ALL_GOOD);
@@ -128,13 +129,13 @@ test('reproduced: a question, then something Lizi does not know, then Diva by na
   const w = await createWorld({ start: T0 });
   await w.say('X2-L');
   await w.say(w.msg.tap('x2:question', 'יש לי שאלה'));
-  assert.equal(w.sent.at(-1).text, texts.X2_ASK);
+  assert.equal(w.sent.at(-1).text, texts.x2Outbound({ text: texts.X2_ASK }).text); // no voice line (23.12)
   await w.say('אפשר אתר בשלוש שפות?');
   assert.equal(w.sent.at(-1).text, texts.X2_UNSURE);
   assert.equal(w.notes.at(-1).kind, 'question');
   const before = w.sent.length;
   await w.say('ועוד שאלה');
-  assert.equal(w.sent.length, before);
+  assert.equal(w.sent.length, before + 1); // the short thanks (tester 4b #2)
   assert.equal(w.notes.length, 2);
   await w.say('אני רוצה לדבר עם דיוה');
   assert.equal(w.sent.at(-1).text, texts.X2_HANDOFF_DIVA);

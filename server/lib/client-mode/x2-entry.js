@@ -36,6 +36,7 @@
 
 import { normalizeIlPhone } from '../booster-client.js';
 import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
+import { SKETCH_FAILED } from './x2-sketch.js';
 import {
   x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT,
@@ -463,6 +464,9 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   await save();
   if (!said && menusOn) await out.sendButtons({ to: from, text: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS, businessId });
   else if (!said) await out.sendText({ to: from, text: X2_UNSURE, businessId });
+  // A second message within the 30 minutes, or the message after "כן, אכתוב" / "כן, אוסיף" (tester 4b #2): the
+  // client is never left with nothing — the approved short thanks, and the line to Diva below.
+  else await out.sendText({ to: from, text: SKETCH_FAILED, businessId });
   await out.notify('question', `${who} כתב לליזי בזמן מילוי השאלון, וליזי לא ידעה לענות: "${(text || `(${message?.type ?? 'הודעה'})`).slice(0, 300)}"`);
   return 'unsure';
 }

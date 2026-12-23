@@ -18,6 +18,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import crypto from 'node:crypto';
 import { CACHE_WRITE_5M_MULTIPLIER, CACHE_READ_MULTIPLIER } from '../lib/model-usage.js';
+import { x2Outbound, DROPPED_BUTTON_IDS } from '../lib/client-mode/x2-texts.js';
 
 export const CUSTOMER_MODEL = 'claude-haiku-5-5';
 export const JUDGE_MODEL = 'claude-sonnet-5-5';
@@ -102,11 +103,14 @@ export async function judgeStep(expect = {}, { out, diva, claimed, boosterFns = 
   const last = out.at(-1);
   const want = expect.key ? await textOf(expect.key) : expect.text;
   if (expect.key && typeof want !== 'string') fails.push(`אין נוסח קבוע בשם ${expect.key}`);
-  if (want !== undefined && !out.some((s) => s.text === want)) fails.push(`מצופה הנוסח ${expect.key ?? ''}: "${want}" · נשלח: "${last?.text ?? '(כלום)'}"`);
+  // The approved wording as it leaves (x2Outbound: no voice line, 23.12) — a template keeps its own wording.
+  const wantOut = typeof want === 'string' ? x2Outbound({ text: want }).text : want;
+  if (want !== undefined && !out.some((s) => s.text === want || s.text === wantOut)) fails.push(`מצופה הנוסח ${expect.key ?? ''}: "${want}" · נשלח: "${last?.text ?? '(כלום)'}"`);
   if (expect.match && !out.some((s) => new RegExp(expect.match).test(s.text ?? ''))) fails.push(`מצופה תשובה שמתאימה ל-/${expect.match}/ · נשלח: "${last?.text ?? '(כלום)'}"`);
   if (expect.buttons) {
     const got = idsOf(out) ?? [];
-    if (JSON.stringify(got) !== JSON.stringify(expect.buttons)) fails.push(`מצופים הכפתורים ${expect.buttons.join(',')} · נשלחו: ${got.join(',') || '(אין)'}`);
+    const wantIds = expect.buttons.filter((id) => !DROPPED_BUTTON_IDS.has(id)); // "הכל עובד" / "הכל בסדר" are gone (23.12)
+    if (JSON.stringify(got) !== JSON.stringify(expect.buttons) && JSON.stringify(got) !== JSON.stringify(wantIds)) fails.push(`מצופים הכפתורים ${expect.buttons.join(',')} · נשלחו: ${got.join(',') || '(אין)'}`);
   }
   if (expect.titles) {
     const m = out.findLast((x) => buttonsOf(x));

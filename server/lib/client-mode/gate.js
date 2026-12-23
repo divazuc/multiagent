@@ -234,11 +234,13 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   try {
     contact = await cachedLookup(phone, now);
   } catch (e) {
-    console.error('[client-gate] portal lookup failed — leads pipeline:', e.message);
-    return false;
+    // Express (23.12, tester 4b #1): the old leads bot never answers an express sender — Lizi of the express does.
+    console.error(`[client-gate] portal lookup failed — ${x2 ? 'express' : 'leads pipeline'}:`, e.message);
+    return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
   }
   if (!contact) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
-  if (!clientModeOn) return false; // a client, but client mode is off: leads, as before
+  // A client, but client mode is off: leads, as before — on the express business, Lizi of the express.
+  if (!clientModeOn) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
 
   try {
     const lookupLead = boosterLookupFn
@@ -246,8 +248,8 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     const lead = await lookupLead(from);
     if (lead && ACTIVE_EXPRESS_STATUSES.has(lead.status)) return false;
   } catch (e) {
-    console.error('[client-gate] booster lead lookup failed — leads pipeline:', e.message);
-    return false;
+    console.error(`[client-gate] booster lead lookup failed — ${x2 ? 'express' : 'leads pipeline'}:`, e.message);
+    return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
   }
 
   // From here the sender is a client: the message never reaches the leads

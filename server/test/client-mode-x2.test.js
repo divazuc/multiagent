@@ -205,11 +205,11 @@ test('conversation: an existing client keeps client mode, even with an X2 code',
   assert.equal(w.codeCalls.length, 0);
 });
 
-test('conversation: a client while client mode is off → leads, as before', async () => {
+test('conversation: a client while client mode is off → Lizi of the express, never the old leads bot (tester 4b #1)', async () => {
   const w = world({ contact: CONTACT, clientMode: false });
-  assert.equal(await w.say(txt('שלום')), false);
+  assert.equal(await w.say(txt('שלום')), true);
   assert.equal(w.clientTurns.length, 0);
-  assert.equal(w.sent.length, 0);
+  assert.ok(w.sent.length >= 1);
 });
 
 test('conversation: an old lead (Booster status not express) is now claimed, with or without a code', async () => {
@@ -328,7 +328,8 @@ test('conversation: a question, then something Lizi does not know, then Diva by 
   assert.equal(w.notes.at(-1).kind, 'question');
   const before = w.sent.length;
   await w.say(txt('ועוד שאלה'));                  // the sentence once in 30 minutes; Diva still told
-  assert.equal(w.sent.length, before);
+  assert.equal(w.sent.length, before + 1);         // …and the client the short thanks (tester 4b #2)
+  assert.equal(w.sent.at(-1).text, 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.');
   assert.equal(w.notes.length, 2);
   await w.say(txt('אני רוצה לדבר עם דיוה'));
   assert.equal(w.sent.at(-1).text, texts.X2_HANDOFF_DIVA);

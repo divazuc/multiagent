@@ -190,7 +190,8 @@ test('before payment: "היי" opens the menu; a real question gets the "not sur
   assert.equal(w.sent.at(-1).text, texts.X2_WRITE_PROMPT);
   const before = w.sent.length;
   await w.say(txt('בעברית, אנגלית ורוסית'));
-  assert.equal(w.sent.length, before);
+  assert.equal(w.sent.length, before + 1); // the client is never left with nothing (tester 4b #2, 23.12)
+  assert.equal(w.sent.at(-1).text, 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.');
   assert.match(w.notes.at(-1).text, /אנגלית ורוסית/);
   await w.say(btn('x2u:wait', 'לא, מחכים'));
   assert.equal(w.sent.at(-1).text, texts.X2_WAIT_OK);

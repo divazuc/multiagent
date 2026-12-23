@@ -16,6 +16,18 @@ export const VOICE_LINE = 'אפשר גם לכתוב או להקליט הודעה
 // message; a choice goes out without it).
 export const withoutVoiceLine = (text) => String(text ?? '').replace(/\s*אפשר גם לכתוב או להקליט הודעה קולית\.\s*$/, '');
 
+// Tester 4b #32, #33 (Diva's rule for every message, 23.12): no message of Lizi leaves with the voice line, and no
+// message leaves with the buttons "הכל עובד" / "הכל בסדר". Applied once, where a session message leaves
+// (lib/wa-send.js; the sandbox's recorder the same way). The approved templates are not touched — their wording is
+// Meta's until re-submitted. One button left out of zero → the message goes as text.
+export const DROPPED_BUTTON_IDS = new Set(['x2:ok', 'x2m:ok']);
+export function x2Outbound({ text, buttons } = {}) {
+  const clean = String(text ?? '').replace(/[ \t]*\n?[ \t]*אפשר גם לכתוב או להקליט הודעה קולית\.[ \t]*\n?/g, (m) => (m.includes('\n') ? '\n' : ' '))
+    .replace(/[ \t]+\n/g, '\n').trim();
+  const kept = Array.isArray(buttons) ? buttons.filter((b) => !DROPPED_BUTTON_IDS.has(b?.id)) : buttons;
+  return { text: clean, buttons: kept };
+}
+
 // Diva's two fixed sentences (decisions 01.12 evening).
 export const X2_UNSURE = 'אני לא בטוחה לגבי זה. אבדוק עם דיוה ואחזור אליכם.';
 export const X2_HANDOFF_DIVA = 'אין שום בעיה, אני מעבירה את זה לדיוה, והיא תיצור איתכם קשר בקרוב.';
