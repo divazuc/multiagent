@@ -1,0 +1,253 @@
+// The sandbox world (spec 2026-12-23 "lizi tester sandbox" §6): Lizi's REAL
+// code — the client gate and everything behind it — runs in this process with
+// every test seam wired to ONE fake world:
+//
+//   Booster  — a lead by stage (new … revisions), extend / opt-out / start /
+//              sketch / request choice, and a Booster event into the outbox;
+//   portal   — /bot/lookup (contact or not), login codes (3 an hour), the
+//              express state, the client agent's tools (eval.js fakePortal);
+//   recorder — everything Lizi "sends": text, buttons, list, template, code,
+//              and every line to Diva (notify / Telegram / Booster alert);
+//   memdb    — one in-memory database under every module's own store code;
+//   clock    — world.now(), moved by world.tick(ms) ("3 days later" in a call);
+//   failures — world.fail.booster / .portal / .codes = null | 'down' | 'error'.
+//
+// No behaviour of Lizi changes: only the seams the code already exposes are set.
+// guard.install() must have run first (run.mjs does it; tests import ./setup.js).
+
+import crypto from 'node:crypto';
+import { memDb } from './memdb.js';
+import { ONLY_PHONE } from './guard.js';
+
+export const BIZ = '86efa161-sandbox';
+export const PNID = 'sandbox-pnid';
+export const FROM = ONLY_PHONE;            // 972528250088 — Diva's own number, the only phone here
+export const PHONE = '0528250088';
+export const QUESTIONNAIRE_URL = 'https://divazuc.com/express/questionnaire';
+
+// Booster lead by stage. Before payment the lead is not a portal contact (X2 flow);
+// from 'paid' on it is a contact and reaches client mode.
+export const STAGES = {
+  new: { lead: null, contact: false },
+  questionnaire: { lead: { status: 'x2_filling', requiredMissing: ['logo'], price: null }, contact: false },
+  pay: { lead: { status: 'x2_checkout', requiredMissing: [], price: 1490, business: 'עסק בדיקה' }, contact: false },
+  paid: { lead: { status: 'x2_paid' }, contact: true },
+  sketches: { lead: { status: 'x2_sketches_sent' }, contact: true },
+  revisions: { lead: { status: 'x2_revisions' }, contact: true },
+};
+
+const FAIL_ERR = { down: () => new Error('sandbox: service down (timeout)'), error: () => new Error('sandbox: service error 500') };
+
+let mods = null;
+async function load() {
+  if (mods) return mods;
+  const [gate, x2, confirm, menus, sketch, choice, outbox, updates, handler, notify, shadow, playbook, coex, evalMod] = await Promise.all([
+    import('../lib/client-mode/gate.js'), import('../lib/client-mode/x2-entry.js'), import('../lib/client-mode/x2-confirm.js'),
+    import('../lib/client-mode/x2-menus.js'), import('../lib/client-mode/x2-sketch.js'), import('../lib/client-mode/x2-request-choice.js'),
+    import('../lib/client-mode/x2-outbox.js'), import('../lib/client-mode/updates.js'), import('../lib/client-mode/handler.js'),
+    import('../lib/client-mode/notify.js'), import('../lib/client-mode/shadow.js'), import('../lib/client-mode/playbook.js'),
+    import('../lib/coexistence.js'), import('../lib/client-mode/eval.js'),
+  ]);
+  mods = { gate, x2, confirm, menus, sketch, choice, outbox, updates, handler, notify, shadow, playbook, coex, evalMod };
+  return mods;
+}
+
+export async function createWorld({
+  stage = 'new', lead, contact, xState = null, clientMode = true, shadowMode = false, start = Date.now(),
+  env: envExtra = {}, agent = null, portalTools = null, quietMs = 20,
+} = {}) {
+  const m = await load();
+  const st = STAGES[stage];
+  if (!st) throw new Error(`world: unknown stage ${stage}`);
+
+  let now = start;
+  let waSeq = 0;
+  const sent = [];      // { kind: text|buttons|list|template|code, to, text?, buttons?, ..., wa_id, at, source }
+  const notes = [];     // lines to Diva: { source, kind, text, at }
+  const booster = [];   // calls into Booster: { fn, args }
+  const portal = [];    // calls into the portal: { fn, args }
+  const fail = { booster: null, portal: null, codes: null, lookup: null };
+  const state = {
+    lead: lead !== undefined ? lead : (st.lead ? { ...st.lead } : null),
+    contact: contact !== undefined ? contact
+      : st.contact ? { name: 'דיוה', clients: [{ client_ref: 'c-sandbox', client_name: 'עסק בדיקה', contact_name: 'דיוה' }] } : null,
+    xState: xState ?? (st.contact ? { status: st.lead.status } : null),
+    extended: false,
+  };
+  const failIf = (svc) => { if (fail[svc]) throw FAIL_ERR[fail[svc]](); };
+
+  // ── env the bot's switches read (fake secrets stay from guard.install) ──
+  Object.assign(process.env, { LIZI_X2: 'on', LIZI_X2_BUSINESS_ID: BIZ, X2_QUESTIONNAIRE_URL: QUESTIONNAIRE_URL }, envExtra);
+  const env = { ...process.env };
+
+  // ── one database ──
+  const db = memDb({ now: () => now });
+  db.tables.businesses = [{ id: BIZ, wa_phone_number_id: PNID, name: 'דיוה אוסט בניית אתרים' }];
+  db.tables.business_profiles = [{ business_id: BIZ, client_mode_enabled: clientMode, client_shadow: shadowMode }];
+
+  // ── the recorder ──
+  const rec = (kind, source) => async (args = {}) => {
+    const wa_id = `wamid.sandbox-${++waSeq}`;
+    if (args.to && String(args.to).replace(/\D/g, '') !== FROM) throw new Error(`sandbox: a send to a phone that is not Diva's (${args.to})`);
+    sent.push({ kind, source, ...structuredClone(args), wa_id, at: now });
+    return { messages: [{ id: wa_id }] };
+  };
+  const note = (source) => async (a, b) => {
+    const [kind, text] = b === undefined ? ['question', a] : [a, b];
+    notes.push({ source, kind, text: typeof text === 'string' ? text : JSON.stringify(text), at: now });
+    return true;
+  };
+  const io = (source, extra = {}) => ({
+    sendText: rec('text', source), sendButtons: rec('buttons', source), sendList: rec('list', source),
+    sendCode: rec('code', source), sendTemplate: rec('template', source),
+    notify: note(source),
+    async saveOut(row) { await db.from('client_messages').insert(row); },
+    ...extra,
+  });
+
+  // ── Booster ──
+  const lookupLead = async () => { booster.push({ fn: 'lookupLead' }); failIf('booster'); return state.lead ? { ...state.lead } : null; };
+  const boosterCall = (fn, answer) => async (args) => {
+    booster.push({ fn, args });
+    if (fail.booster === 'down') return { ok: false, error: 'timeout' };
+    if (fail.booster === 'error') return { ok: false, error: 'http_500' };
+    return answer(args);
+  };
+  const extendLead = boosterCall('extendLead', () => {
+    if (state.extended) return { ok: false, error: 'already_extended' };
+    state.extended = true;
+    return { ok: true, keepUntil: new Date(now + 3 * 86400e3).toISOString().slice(0, 10) };
+  });
+  const optOutLead = boosterCall('optOutLead', () => ({ ok: true }));
+  const startAction = boosterCall('x2StartAction', () => ({ ok: true, data: {} }));
+  const sketchCall = boosterCall('sketchX2Lead', () => ({ ok: true }));
+  const sendChoice = boosterCall('sendX2RequestChoice', () => ({ ok: true, changes: 5 }));
+
+  // ── portal ──
+  let codes = 0;
+  const portalLookup = async (phone) => { portal.push({ fn: 'lookup', args: { phone } }); failIf('lookup'); failIf('portal'); return state.contact; };
+  const requestCode = async (args) => {
+    const lastHour = portal.filter((c) => c.fn === 'requestCode' && c.at > now - 3600e3).length;
+    portal.push({ fn: 'requestCode', args, at: now });
+    failIf('codes'); failIf('portal');
+    if (lastHour >= 3) return { limited: true }; // the portal's own limit: 3 an hour per phone
+    return { code: String(100000 + ++codes) };
+  };
+  const fetchXState = async (phone) => { portal.push({ fn: 'xState', args: { phone } }); failIf('portal'); return state.xState; };
+  const fake = portalTools ?? m.evalMod.fakePortal({ client: { name: 'עסק בדיקה', sites: ['sandbox.example.com'] } }, now);
+  const portalRest = async (method, path, body) => { portal.push({ fn: 'rest', args: { method, path, body } }); failIf('portal'); return { ok: true, updates: [] }; };
+
+  // ── wire every seam ──
+  const g = m.gate;
+  g._clearCacheForTest();
+  g._setDbForTest(g._realDbWith(db));
+  g._setPortalLookupForTest(portalLookup);
+  g._setBoosterLookupForTest(lookupLead);
+  g._setStanddownForTest(null);
+  g._setHandlerForTest(null);
+  g._setTapForTest(null);
+  g._setMenuForTest(null);
+  g._setSketchTapForTest(null);
+  g._setChoiceForTest(null);
+  g._setX2HandlerForTest(null);
+  g._setConfirmWaitForTest(null);
+
+  m.coex._setDbForTest(m.coex._realDbWith(db));
+  m.x2._setDbForTest(m.x2._realDbWith(db));
+  m.x2._setDepsForTest({ now: () => now, env, io: io('x2-entry'), lookupLead, extendLead, optOutLead, requestCode });
+  m.confirm._setDepsForTest({
+    now: () => now, db: m.confirm._realDbWith(db),
+    io: io('x2-confirm', {
+      standdown: (...a) => m.coex.standdownActive(...a), start: startAction,
+      async transcribe() { return state.transcript ?? null; },
+    }),
+  });
+  m.menus._setDepsForTest({ now: () => now, env, io: io('x2-menus'), fetchXState });
+  m.sketch._setDepsForTest({ io: io('x2-sketch'), sketch: sketchCall });
+  m.choice._setDepsForTest({
+    io: io('x2-request-choice', {
+      sendChoice,
+      async outboxRow(businessId, phone, waMessageId) {
+        const { data } = await db.from('x2_outbox_log').select('event_id, key')
+          .eq('business_id', businessId).eq('phone', phone).eq('wa_message_id', waMessageId).maybeSingle();
+        return data ?? null;
+      },
+    }),
+  });
+  m.outbox._setDepsForTest({
+    now: () => now, env, db: m.outbox._realDbWith(db),
+    io: io('x2-outbox', { standdown: (...a) => m.coex.standdownActive(...a) }),
+  });
+  m.updates._setDbForTest(m.updates._realDbWith(db));
+  m.updates._setDepsForTest({
+    now: () => now, portal: portalRest, send: rec('text', 'updates'), sendButtons: rec('buttons', 'updates'),
+    sendTemplate: rec('template', 'updates'), sendTelegram: note('telegram'), templatesOn: false,
+    standdown: (...a) => m.coex.standdownActive(...a), tools: () => fake.tools,
+  });
+  m.notify._setDepsForTest({ env, sendTelegram: note('telegram'), postBooster: async ({ kind, text }) => { notes.push({ source: 'booster-alert', kind, text, at: now }); return { ok: true }; } });
+  m.shadow._setDbForTest(m.shadow._realDbWith(db));
+  m.shadow._setDepsForTest({ now: () => now, send: rec('text', 'shadow'), sendTelegram: note('telegram'), armStanddown: (...a) => m.coex.armStanddown(...a) });
+  m.playbook._setSupabaseForTest(db);
+  m.handler._setDbForTest(m.handler._realDbWith(db));
+  m.handler._setDepsForTest({
+    quietMs, send: rec('text', 'client-agent'), sendButtons: rec('buttons', 'client-agent'), sendTelegram: note('telegram'),
+    tools: fake.tools,
+    media: {
+      async download() { return { bytes: Buffer.from('OggS-sandbox'), mime: 'audio/ogg' }; },
+      async transcribe() { return state.transcript ?? 'הקלטה של בדיקה'; },
+      async token() { return 'sandbox-fake-wa-token'; },
+    },
+    ...(agent ? { agent } : {}),
+  });
+
+  // ── the customer's side ──
+  const lastSentId = () => sent.at(-1)?.wa_id ?? null;
+  const msg = {
+    text: (body) => ({ id: `in-${crypto.randomUUID()}`, type: 'text', text: { body } }),
+    tap: (id, title, { context = lastSentId() } = {}) => ({
+      id: `in-${crypto.randomUUID()}`, type: 'interactive', ...(context ? { context: { id: context } } : {}),
+      interactive: { type: 'button_reply', button_reply: { id, title } },
+    }),
+    row: (id, title, { context = lastSentId() } = {}) => ({
+      id: `in-${crypto.randomUUID()}`, type: 'interactive', ...(context ? { context: { id: context } } : {}),
+      interactive: { type: 'list_reply', list_reply: { id, title } },
+    }),
+    voice: ({ id = `media-${crypto.randomUUID()}` } = {}) => ({ id: `in-${crypto.randomUUID()}`, type: 'audio', audio: { id, mime_type: 'audio/ogg; codecs=opus', voice: true } }),
+    image: ({ caption = null } = {}) => ({ id: `in-${crypto.randomUUID()}`, type: 'image', image: { id: `media-${crypto.randomUUID()}`, mime_type: 'image/jpeg', ...(caption ? { caption } : {}) } }),
+  };
+
+  // Any Meta-shaped message, the way index.js#clientGate hands text and media to the gate.
+  async function say(message, profileName = 'דיוה צוקר') {
+    const message_ = typeof message === 'string' ? msg.text(message) : message;
+    const claimed = await m.gate.routeClientMessage({ phoneNumberId: PNID, from: FROM, message: message_, profileName }, now);
+    await settle();
+    return claimed;
+  }
+
+  // Waits for the client agent's quiet window (handler.js) to fire and finish.
+  async function settle(timeoutMs = 120_000) {
+    const pending = m.handler._pendingForTest();
+    const until = Date.now() + timeoutMs;
+    while (pending.size && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
+  }
+
+  // Booster sends an event for this lead (sketches ready, payment, a request update …) → the outbox.
+  async function boosterEvent(key, params = {}, { eventId = `ev-${crypto.randomUUID()}` } = {}) {
+    return m.outbox.deliverX2Message({ eventId, payload: { key, phone: PHONE, params }, lead: { phone: PHONE, name: 'דיוה' } }, now);
+  }
+
+  return {
+    say, msg, boosterEvent, settle, sent, notes, booster, portal, fail, state, db,
+    now: () => now,
+    tick(ms) { now += ms; },
+    setStage(name) {
+      const s = STAGES[name];
+      state.lead = s.lead ? { ...s.lead } : null;
+      state.contact = s.contact ? (state.contact ?? { name: 'דיוה', clients: [{ client_ref: 'c-sandbox', client_name: 'עסק בדיקה', contact_name: 'דיוה' }] }) : null;
+      state.xState = s.contact ? { status: s.lead.status } : null;
+      m.gate._clearCacheForTest();
+    },
+    session: () => (db.tables.x2_sessions ?? []).find((r) => r.business_id === BIZ && r.phone === PHONE) ?? null,
+    portalTools: fake,
+  };
+}
