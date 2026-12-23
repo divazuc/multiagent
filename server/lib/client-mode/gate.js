@@ -60,6 +60,8 @@ let choiceFn = null;
 export function _setChoiceForTest(fn) { choiceFn = fn; }
 let x2HandlerFn = null;
 export function _setX2HandlerForTest(fn) { x2HandlerFn = fn; }
+let resendFn = null;
+export function _setResendForTest(fn) { resendFn = fn; }
 let confirmFn = null;
 export function _setConfirmWaitForTest(fn) { confirmFn = fn; }
 let notesFn = null;
@@ -304,6 +306,40 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   }
 
   if (stoodDown) return true; // Diva is answering this chat herself — silence
+  // An old button (Diva 23.12 22:07–22:10, tester 4b #16): the open question again; none open → live: the
+  // main menu, not live yet: the current stage. Nothing known (after a restart): as before.
+  if (x2 && (message?.type === 'interactive' || message?.type === 'button')) {
+    try {
+      const lq = await import('./x2-last-question.js');
+      const old = lq.oldTap(from, message, now);
+      if (old?.act === 'resend') {
+        const sent = await (resendFn ?? (async (q) => lq.resendQuestion(q, await import('../wa-send.js'))))(old.question);
+        const t = old.question.args?.text ?? null;
+        if (t) {
+          await store.saveClientMessage({
+            business_id: biz.id, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
+            message_type: 'text', text: t, sent_text: t, client_refs: contact?.clients ?? null, handled: 'client_mode',
+          }).catch((e) => console.error('[client-gate] saving the repeated question failed:', e.message));
+        }
+        return true;
+      }
+      if (old?.act === 'stage') {
+        const menus = await import('./x2-menus.js');
+        if (menus.menusOn()) {
+          const { stageOf } = await import('./x2-texts.js');
+          const st = await menus.expressState(from, now);
+          const live = (st?.stage ?? stageOf(st?.status)) === 6;
+          const id = live ? 'x2m:menu' : 'x2m:status';
+          const r = await (menuFn ?? menus.handlePaidMenu)({
+            businessId: biz.id, from, contact, message: { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id, title: '' } } }, text: null,
+          }, now);
+          if (r?.handled) return true;
+        }
+      }
+    } catch (e) {
+      console.error('[client-gate] old button check failed — on as before:', e.message);
+    }
+  }
   // A tap on the three choices under Booster's "received, short" request update:
   // the choice goes to Booster (x2-request-choice.js); null → the agent, as before.
   if (message?.context?.id && (message?.type === 'interactive' || message?.type === 'button')) {

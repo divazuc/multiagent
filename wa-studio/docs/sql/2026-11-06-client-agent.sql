@@ -26,6 +26,10 @@ create table if not exists client_messages (
   handled       text,                     -- client_mode | standdown
   created_at    timestamptz not null default now()
 );
+-- As in 2026-11-06-client-mode-gate.sql: service role only.
+alter table client_messages enable row level security;
+grant select, insert, update, delete on public.client_messages to service_role;
+grant usage, select on sequence public.client_messages_id_seq to service_role;
 
 alter table client_messages
   add column if not exists request_id text;   -- the portal request this reply was about

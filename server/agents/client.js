@@ -384,8 +384,8 @@ async function cancelTurn({ message, history, askDiva, call, who, refund, now })
     } catch { /* Diva's line below still carries it */ }
   }
   const res = await askDiva({ reason: 'cancel', summary: refundLine(who, { until, paidAt: refund?.paid_at, business: refund?.business, now }) });
-  // After the window, or Diva did not get it: no promise of a refund.
-  if (res?.ok === false || inRefundWindow(until, now) === false) return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+  // Fail closed: a refund is promised only inside a known window, refund not used, and Diva got the line.
+  if (res?.ok === false || refund?.used === true || inRefundWindow(until, now) !== true) return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
   return { reply: REFUND_YES_TEXT, buttons: REFUND_YES_BUTTONS };
 }
 

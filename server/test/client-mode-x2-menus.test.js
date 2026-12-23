@@ -401,3 +401,48 @@ test('after payment: "החיוב לא עבר" → the approved "העברתי ל�
   assert.equal(menus.chargeFailed('שילמתי'), false);
   assert.equal(menus.chargeFailed('מתי החיוב הבא?'), false);
 });
+
+// ── an old button (Diva 23.12 22:07–22:10, tester 4b #16) ──────────────────
+const lq = await import('../lib/client-mode/x2-last-question.js');
+const tapOn = (id, title, context) => ({ ...btn(id, title), context: { id: context } });
+const Q = { to: FROM, text: 'לבצע את השינויים?', buttons: [{ id: 'x2r:yes', title: 'כן, לבצע' }, { id: 'x2r:fix', title: 'לתקן את הרשימה' }], businessId: BIZ };
+
+test('old button with an open question: the same question again, its buttons, no agent turn; then a tap on it is answered', async () => {
+  lq._clearForTest();
+  const w = world({ contact: CONTACT, state: PAID });
+  const resent = [];
+  gate._setResendForTest(async (q) => { resent.push(q); return { messages: [{ id: 'wamid.Q2' }] }; });
+  lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, Q.buttons.map((b) => b.id), T0);
+  assert.equal(await w.say(tapOn('x2:start', 'יאללה, מתחילים', 'wamid.OLD')), true);
+  assert.equal(resent.length, 1);
+  assert.deepEqual(resent[0].args, Q);
+  assert.equal(w.agentTurns.length, 0);
+  // A tap on the question itself: not old — it goes on as before, and the question is answered.
+  assert.equal(lq.oldTap(FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0), null);
+  assert.equal(lq.lastQuestionOf(FROM, T0).answered, true);
+  gate._setResendForTest(null);
+});
+
+test('old button, no open question: a live client gets the main menu, one not live yet the current stage', async () => {
+  for (const [state, kind] of [[PAID, 'list'], [{ ...PAID, status: 'x2_sketches_sent', stage: 4 }, 'buttons']]) {
+    lq._clearForTest();
+    const w = world({ contact: CONTACT, state });
+    lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, Q.buttons.map((b) => b.id), T0);
+    lq.oldTap(FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0); // answered
+    assert.equal(await w.say(tapOn('x2a:no', 'לא עכשיו', 'wamid.OLD')), true);
+    assert.equal(w.sent.at(-1).kind, kind);
+    if (kind === 'list') assert.deepEqual(w.sent.at(-1).rows.map((r) => r.id), texts.MENU_PAID.map((r) => r.id));
+    else assert.match(w.sent.at(-1).text, /שלב 4 מתוך 6/);
+    assert.equal(w.agentTurns.length, 0);
+  }
+});
+
+test('old button rule: Booster\'s own decisions, no context, or nothing known → as before', () => {
+  lq._clearForTest();
+  assert.equal(lq.oldTap(FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0), null); // nothing known (a restart)
+  lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, ['x2r:yes'], T0);
+  for (const id of ['x2s:1', 'x2r:part', 'x2c:publish', 'x2p:go', 'x2m:menu']) assert.equal(lq.oldTap(FROM, tapOn(id, 't', 'wamid.OLD'), T0), null, id);
+  assert.equal(lq.oldTap(FROM, btn('x2b:yes', 'כן'), T0), null);
+  assert.equal(lq.oldTap(FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0 + lq.KEEP_MS + 1), null);
+  assert.equal(lq.oldTap(FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0).act, 'resend');
+});

@@ -1,6 +1,7 @@
 import { supabase } from './supabase.js';
 import { recordSentMessageId } from './sent-ids.js';
 import { x2Outbound } from './client-mode/x2-texts.js';
+import { rememberQuestion } from './client-mode/x2-last-question.js';
 
 const GRAPH_API = 'https://graph.facebook.com/v21.0';
 
@@ -106,6 +107,8 @@ export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', 
     // reminders, follow-ups) echo back on coexistence numbers too, and they
     // are exactly what auto-'contacted' the owner's own lead row in the pilot.
     recordSentMessageId(data?.messages?.[0]?.id);
+    rememberQuestion(to, data?.messages?.[0]?.id, 'template', { to, templateName, langCode, bodyParams, buttonPayloads, buttonParams, businessId },
+      buttons.filter((b) => b.sub_type === 'quick_reply').map((b) => String(b.value)));
     return data;
   } catch (e) {
     console.error('[wa-send] template fetch error:', e.message);
@@ -154,6 +157,7 @@ export async function sendWhatsAppButtons({ to, text, buttons, businessId }) {
     const data = await res.json();
     if (!res.ok) console.error('[wa-send] buttons API error:', JSON.stringify(data));
     recordSentMessageId(data?.messages?.[0]?.id);
+    rememberQuestion(to, data?.messages?.[0]?.id, 'buttons', { to, text, buttons, businessId }, buttons.map((b) => b.id));
     return data;
   } catch (e) {
     console.error('[wa-send] buttons fetch error:', e.message);
@@ -209,6 +213,7 @@ export async function sendWhatsAppList({ to, text, button, rows, businessId }) {
     const data = await res.json();
     if (!res.ok) console.error('[wa-send] list API error:', JSON.stringify(data));
     recordSentMessageId(data?.messages?.[0]?.id);
+    rememberQuestion(to, data?.messages?.[0]?.id, 'list', { to, text, button, rows, businessId }, rows.map((r) => r.id));
     return data;
   } catch (e) {
     console.error('[wa-send] list fetch error:', e.message);
