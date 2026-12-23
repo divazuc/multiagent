@@ -4,7 +4,10 @@
 //
 //   "סקיצה 1/2" (x2s:1 / x2s:2)          → choice n, then "מעולה, סקיצה N נבחרה. תרצו שינויים…"
 //                                          with "הכל מושלם אוהבים ככה" · "יש לי תיקונים"
-//   "סקיצה נוספת ב-99 ₪" (x2s:extra)    → a line to Diva, the client "העברתי לדיוה" (until the paid path is built)
+//   "סקיצה נוספת ב-99 ₪" (x2s:extra)    → an order in the portal (order_addon, extra_sketch, the price from the
+//                                          portal's list) and "הקישור בדרך"; Booster pulls it and sends the payment
+//                                          link (x2_addon_pay, with "סקיצה 1" · "סקיצה 2" back). A second tap → "כבר
+//                                          הזמנתם". The list or the portal fails → a line to Diva, the client "העברתי לדיוה"
 //   "יש לי תיקונים" / the old "רוצים תיקונים" → the changes question, a free answer; changes open only after a
 //                                          choice: Booster's no_sketch_chosen → the choice again, three buttons
 //   the next text or voice after either question (handler.js) → notes; "הכל מושלם" in words → approve
@@ -15,6 +18,7 @@
 // with what the client chose or wrote, so nothing the client said is lost.
 import { normalizeIlPhone } from '../booster-client.js';
 import { X2_BUTTONS as B, VOICE_LINE } from './x2-texts.js';
+import { cleanAddons, priceText } from './x2-addons.js';
 
 // client_messages.message_type of a question whose next message is the notes.
 export const SKETCH_NOTES_TYPE = 'sketch_notes_question';
@@ -27,6 +31,11 @@ export const SKETCH_APPROVED = 'מעולה, שמחה שאהבתם! רשמתי ש
 export const SKETCH_PICK = 'תודה, העברתי את התיקונים לדיוה. ואיזו סקיצה בחרתם?';
 export const SKETCH_PICK_BUTTONS = [B.sketch1, B.sketch2, B.sketchExtra];
 export const SKETCH_FAILED = 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.';
+// A third sketch ordered (spec 2026-12-23 §6). Proposed wording, waiting for Diva's approval.
+export const EXTRA_KEY = 'extra_sketch';
+export const SKETCH_EXTRA_TYPE = 'sketch_extra_ordered';
+export const SKETCH_EXTRA_ORDERED = 'מעולה! הקישור לתשלום יגיע לכאן בעוד רגע. אחרי התשלום אשאל אתכם מה לשנות בכיוון, והסקיצה הנוספת תגיע עד 48 שעות בימי עסקים.';
+export const SKETCH_EXTRA_AGAIN = 'כבר הזמנתם סקיצה נוספת, הקישור לתשלום נמצא למעלה בשיחה.';
 
 const TAPS = new Set(['x2s:1', 'x2s:2', 'x2s:extra', 'x2s:notes', 'x2s:fix', 'x2s:ok']);
 export function sketchTap(message) {
@@ -43,6 +52,7 @@ export const approvesInWords = (text) => {
 // ── test seams ──────────────────────────────────────────────────────────────
 let deps = {};
 export function _setDepsForTest(d) { deps = d ?? {}; }
+export const _depsForTest = () => deps;
 
 async function io() {
   if (deps.io) return deps.io;
@@ -58,7 +68,21 @@ async function io() {
       const { error } = await supabase.from('client_messages').insert(row);
       if (error) throw error;
     },
+    // A third sketch was already ordered in this chat: Lizi's "הקישור בדרך" is in its history.
+    async orderedExtra(businessId, from) {
+      const { count, error } = await supabase.from('client_messages').select('id', { count: 'exact', head: true })
+        .eq('business_id', businessId).eq('session_id', from).eq('direction', 'out').eq('message_type', SKETCH_EXTRA_TYPE);
+      if (error) throw error;
+      return (count ?? 0) > 0;
+    },
   };
+}
+// The portal's add-on list and order (portal-tools.js), for the one client of this chat.
+async function portalOf(contact, phone) {
+  if (deps.portal) return deps.portal;
+  const { makePortalTools } = await import('./portal-tools.js');
+  const c = contact?.clients?.[0] ?? {};
+  return makePortalTools({ phone, clientRef: c.client_ref, who: c.client_name ?? c.contact_name ?? 'לקוח' });
 }
 const toBooster = async (args) => (deps.sketch ?? (await import('../booster-client.js')).sketchX2Lead)(args);
 
@@ -80,12 +104,7 @@ export async function handleSketchTap({ businessId, from, contact, tap, messageI
     return 'asked';
   }
   if (tap === 'x2s:ok') return approve(out, { businessId, from, contact, phone, messageId });
-  // A third sketch (99 ₪ + VAT): the paid path is not built yet, so Diva gets a line and the client the approved wording.
-  if (tap === 'x2s:extra') {
-    await out.notify(`🎨 ${whoOf(contact, from)} ביקש/ה סקיצה נוספת ב-99 ₪ + מע"מ. כדאי לשלוח קישור לתשלום ולעדכן בליד.`).catch(() => {});
-    await reply(out, { businessId, from, contact, text: SKETCH_FAILED });
-    return 'extra';
-  }
+  if (tap === 'x2s:extra') return orderExtra(out, { businessId, from, contact, phone });
   const n = tap === 'x2s:1' ? 1 : 2;
   const r = await toBooster({ phone, action: 'choice', n, messageId });
   if (!r.ok) {
@@ -95,6 +114,41 @@ export async function handleSketchTap({ businessId, from, contact, tap, messageI
   }
   await reply(out, { businessId, from, contact, text: sketchChosenText(n), buttons: SKETCH_CHOSEN_BUTTONS, type: SKETCH_NOTES_TYPE });
   return 'chosen';
+}
+
+// "סקיצה נוספת ב-99 ₪": the order goes to the portal at the price of its list (never a sum in code); Booster
+// pulls it (awaiting payment) and sends the payment link as x2_addon_pay with addon_key extra_sketch.
+async function orderExtra(out, { businessId, from, contact, phone }) {
+  const who = whoOf(contact, from);
+  let before = false;
+  try { before = await out.orderedExtra(businessId, from); } catch (e) {
+    console.error('[x2-sketch] reading an earlier order failed — ordering:', e.message);
+  }
+  if (before) {
+    await reply(out, { businessId, from, contact, text: SKETCH_EXTRA_AGAIN });
+    return 'extra_again';
+  }
+  const toDiva = async (why) => {
+    await out.notify(`🎨 ${who} ביקש/ה סקיצה נוספת, וההזמנה לא נרשמה בפורטל (${why}). כדאי לשלוח קישור לתשלום ולעדכן בליד.`).catch(() => {});
+    await reply(out, { businessId, from, contact, text: SKETCH_FAILED });
+    return 'extra_failed';
+  };
+  let row = null;
+  let res;
+  try {
+    const tools = await portalOf(contact, phone);
+    const list = await tools.get_addons();
+    if (!list.ok) return toDiva(list.error ?? 'no_list');
+    row = cleanAddons(list.addons).find((r) => r.key === EXTRA_KEY);
+    if (!row) return toDiva('not_in_list');
+    res = await tools.order_addon({ addon_key: EXTRA_KEY, price_ils: row.price_ils });
+  } catch (e) {
+    return toDiva(e.message);
+  }
+  if (!res?.ok) return toDiva(res?.error ?? 'order_failed');
+  console.log(`[x2-sketch] extra sketch ordered for …${String(from).slice(-4)} (${priceText(row)}, order ${res.order_id ?? '?'})`);
+  await reply(out, { businessId, from, contact, text: SKETCH_EXTRA_ORDERED, type: SKETCH_EXTRA_TYPE });
+  return 'extra';
 }
 
 async function approve(out, { businessId, from, contact, phone, messageId }) {

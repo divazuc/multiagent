@@ -28,7 +28,7 @@
 import { normalizeIlPhone } from '../booster-client.js';
 import { waPhone, inWindow } from './updates.js';
 import { X2_PREPAID_STATUSES } from './x2-entry.js';
-import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate, sketchLink } from './x2-texts.js';
+import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate, sketchLink, extraSketch } from './x2-texts.js';
 
 export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
 
@@ -157,6 +157,9 @@ export const X2_MESSAGES = {
     need: ['addon', 'price', 'link'],
     valid: (p) => Number.isInteger(Number(p.price)) && Number(p.price) >= 0,
     buttons: [],
+    // A third sketch (addon_key extra_sketch, spec 2026-12-23): the client can still pick sketch 1 or 2 (x2-sketch.js).
+    // Outside the window the approved x2_addon_pay template, without buttons.
+    buttonsOf: (p) => (extraSketch(p) && !p.pack ? [B.sketch1, B.sketch2] : []),
     template: (p) => ({
       name: p.pack ? 'x2_addon_pay_pack' : p.yearly ? 'x2_addon_pay_yearly' : 'x2_addon_pay',
       params: [firstName(p), String(p.addon).trim(), String(p.link).trim(), String(Number(p.price))],

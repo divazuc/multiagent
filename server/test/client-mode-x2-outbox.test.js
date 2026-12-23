@@ -361,6 +361,18 @@ test('add-on pay and paid: Diva\'s approved wording (17.12), no buttons, the voi
   assert.match(w.sent.at(-1).text, /הסכום: 99 ₪ \+ מע"מ, תשלום חד-פעמי\.\nמיד אחרי התשלום מתחילים לעבוד על זה\.\nאפשר גם/);
   await w.push('x2_addon_pay', { lead, params: { addon: 'כתובת לאתר (דומיין)', price: 100, link: 'https://p/y', yearly: true } });
   assert.match(w.sent.at(-1).text, /הסכום: 100 ₪ \+ מע"מ לשנה\.\nמיד אחרי/);
+  // A third sketch (addon_key from Booster): "סקיצה 1" · "סקיצה 2" back, the way back instead of "מיד אחרי התשלום".
+  await w.push('x2_addon_pay', { lead, params: { addon: 'סקיצה נוספת', addon_key: 'extra_sketch', price: 99, link: 'https://p/z' } });
+  assert.equal(w.sent.at(-1).text, [
+    'שלום דיוה, הנה הקישור לתשלום על סקיצה נוספת:',
+    'https://p/z',
+    'הסכום: 99 ₪ + מע"מ, תשלום חד-פעמי.',
+    'התחרטתם? אפשר עדיין לבחור באחת משתי הסקיצות.',
+  ].join('\n'));
+  assert.deepEqual(w.sent.at(-1).buttons.map((b) => [b.id, b.title]), [['x2s:1', 'סקיצה 1'], ['x2s:2', 'סקיצה 2']]);
+  await w.push('x2_addon_pay', { lead, params: { addon: 'בלוג', addon_key: 'blog', price: 290, link: 'https://p/b' } });
+  assert.equal(w.sent.at(-1).buttons, undefined);
+  assert.match(w.sent.at(-1).text, /מיד אחרי התשלום מתחילים לעבוד על זה\.\nאפשר גם/);
 
   await w.push('x2_addon_paid', { lead });
   assert.equal(w.sent.at(-1).text, [
@@ -387,6 +399,12 @@ test('add-on pay and paid: Diva\'s approved wording (17.12), no buttons, the voi
   // The one-time add-on template is not approved yet: Diva gets the ready text.
   const held = await t.push('x2_addon_paid', { lead, params: { addon: 'סקיצה נוספת' } });
   assert.equal(held.body.status, 'held');
+  // Outside the window a third sketch's link is the approved x2_addon_pay, without buttons.
+  const u = world({ approved: 'x2_addon_pay' });
+  await u.push('x2_addon_pay', { lead, params: { addon: 'סקיצה נוספת', addon_key: 'extra_sketch', price: 99, link: 'https://p/z' } });
+  assert.equal(u.sent.at(-1).templateName, 'x2_addon_pay');
+  assert.deepEqual(u.sent.at(-1).bodyParams, ['דיוה', 'סקיצה נוספת', 'https://p/z', '99']);
+  assert.deepEqual(u.sent.at(-1).buttonParams, []);
 });
 
 test('the change is on the site: "עלה לאתר" with the link (Diva 16.12)', async () => {

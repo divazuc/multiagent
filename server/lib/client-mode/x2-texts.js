@@ -268,8 +268,10 @@ export const X2_FREE_TEXT = {
     String(p.link).trim(),
     `הסכום: ${addonPrice(p.price)}${p.yearly ? ' לשנה' : ', תשלום חד-פעמי'}.`,
     p.pack ? `5 העדכונים לניצול תוך ${PACK_DAYS} יום מרגע התשלום. ברגע שהתשלום עובר, החבילה מתרחבת.`
-      : 'מיד אחרי התשלום מתחילים לעבוד על זה.',
-    VOICE_LINE,
+      : extraSketch(p) ? EXTRA_SKETCH_BACK
+        : 'מיד אחרי התשלום מתחילים לעבוד על זה.',
+    // A third sketch goes out with "סקיצה 1" · "סקיצה 2" (x2-outbox.js): a choice, so no voice line.
+    ...(extraSketch(p) && !p.pack ? [] : [VOICE_LINE]),
   ].join('\n'),
   x2_addon_paid: (p) => (p.pack
     ? [
@@ -280,6 +282,11 @@ export const X2_FREE_TEXT = {
     ]
     : [`התשלום על ${String(p.addon).trim()} התקבל, תודה! מתחילים לעבוד על זה, ואעדכן כשזה באתר.`, VOICE_LINE]).join('\n'),
 };
+
+// The payment link of a third sketch (spec 2026-12-23 §6; Booster sends addon_key): the way back to sketches 1 and 2.
+// Proposed wording, waiting for Diva's approval.
+export const extraSketch = (p) => p?.addon_key === 'extra_sketch';
+export const EXTRA_SKETCH_BACK = 'התחרטתם? אפשר עדיין לבחור באחת משתי הסקיצות.';
 
 // "בקשה אחת" / "3 בקשות" — a request's size, and what is left of the month (also the template params).
 export const unitsText = (n) => (Number(n) === 1 ? 'בקשה אחת' : `${Number(n)} בקשות`);

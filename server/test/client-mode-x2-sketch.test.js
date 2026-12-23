@@ -106,13 +106,59 @@ test('notes before any choice (also after the old "רוצים תיקונים") �
   assert.notEqual(s.saved[0].message_type, S.SKETCH_NOTES_TYPE); // the next message is not notes again
 });
 
-test('"סקיצה נוספת ב-99 ₪" → nothing to Booster, Diva gets a line, the client the approved "העברתי לדיוה"', async () => {
+const LIST = [
+  { key: 'blog', name: 'בלוג', price_ils: 290, status: 'approved' },
+  { key: 'extra_sketch', name: 'סקיצה נוספת', price_ils: 99, status: 'approved' },
+];
+function withPortal({ list = { ok: true, addons: LIST }, order = { ok: true, order_id: 'ADD-1' }, before = false, throws = false } = {}) {
   const s = setup();
+  const portal = [];
+  const d = { ...S._depsForTest() };
+  d.io = { ...d.io, orderedExtra: async () => before };
+  d.portal = {
+    async get_addons() { portal.push(['get_addons']); if (throws) throw new Error('timeout'); return list; },
+    async order_addon(a) { portal.push(['order_addon', a]); return order; },
+  };
+  S._setDepsForTest(d);
+  return { ...s, portal };
+}
+
+test('"סקיצה נוספת ב-99 ₪" → an order in the portal at the price of its list, then "הקישור בדרך"; nothing to Booster', async () => {
+  const s = withPortal({ list: { ok: true, addons: [{ ...LIST[1], price_ils: 120 }] } });
   assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:extra', messageId: 'wamid.IN8' }), 'extra');
+  assert.deepEqual(s.portal, [['get_addons'], ['order_addon', { addon_key: 'extra_sketch', price_ils: 120 }]]);
   assert.equal(s.calls.length, 0);
-  assert.match(s.notes[0], /נועה.*סקיצה נוספת ב-99/);
-  assert.equal(s.sent[0].text, 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.');
+  assert.equal(s.notes.length, 0);
+  assert.equal(s.sent[0].text, S.SKETCH_EXTRA_ORDERED);
+  assert.match(s.sent[0].text, /הקישור לתשלום יגיע לכאן/);
   assert.equal(s.sent[0].buttons, undefined);
+  assert.equal(s.saved[0].message_type, S.SKETCH_EXTRA_TYPE);
+});
+
+test('a second tap on "סקיצה נוספת" → "כבר הזמנתם", no second order', async () => {
+  const s = withPortal({ before: true });
+  assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:extra', messageId: 'wamid.IN9' }), 'extra_again');
+  assert.equal(s.portal.length, 0);
+  assert.equal(s.sent[0].text, S.SKETCH_EXTRA_AGAIN);
+  assert.notEqual(s.saved[0].message_type, S.SKETCH_EXTRA_TYPE);
+});
+
+test('the list or the portal fails → no order guessed: a line to Diva, the client the approved "העברתי לדיוה"', async () => {
+  for (const [opts, why, orders] of [
+    [{ list: { ok: false, error: 'http_502' } }, /http_502/, 0],
+    [{ list: { ok: true, addons: [LIST[0]] } }, /not_in_list/, 0],
+    [{ list: { ok: true, addons: [{ ...LIST[1], status: 'draft' }] } }, /not_in_list/, 0],
+    [{ order: { ok: false, error: 'http_404' } }, /http_404/, 1],
+    [{ throws: true }, /timeout/, 0],
+  ]) {
+    const s = withPortal(opts);
+    assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:extra', messageId: 'wamid.X' }), 'extra_failed');
+    assert.equal(s.portal.filter((c) => c[0] === 'order_addon').length, orders);
+    assert.match(s.notes[0], /נועה.*סקיצה נוספת/);
+    assert.match(s.notes[0], why);
+    assert.equal(s.sent[0].text, 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.');
+    assert.notEqual(s.saved[0].message_type, S.SKETCH_EXTRA_TYPE); // a later tap may order again
+  }
 });
 
 test('Booster refused or down → a short "passed to Diva", and Diva gets what the client chose or wrote', async () => {
