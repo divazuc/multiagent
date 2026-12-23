@@ -3,9 +3,6 @@
 // what it must — run with scripted stand-in agents, no model.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 
 import { EVAL_CASES } from '../lib/client-mode/eval-cases.js';
 import { EXPECTATIONS, fakePortal, findUngroundedCommitments, runCase, runEval } from '../lib/client-mode/eval.js';
@@ -181,11 +178,4 @@ test('runEval runs every case and passes the playbook and history through', asyn
     { role: 'user', content: EVAL_CASES[0].turns[0].text },
     { role: 'assistant', content: 'בודקת עם דיוה 🙏' },
   ]);
-});
-
-test('the CLI says the agent is not built yet (exit 2) until stage 3 adds it', { skip: existsSync(fileURLToPath(new URL('../agents/client.js', import.meta.url))) }, () => {
-  const script = fileURLToPath(new URL('../scripts/eval-client-mode.mjs', import.meta.url));
-  const res = spawnSync(process.execPath, [script], { encoding: 'utf8' });
-  assert.equal(res.status, 2, res.stderr);
-  assert.match(res.stderr, /שלב 3/);
 });
