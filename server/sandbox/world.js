@@ -50,7 +50,11 @@ async function load() {
     import('../lib/client-mode/notify.js'), import('../lib/client-mode/shadow.js'), import('../lib/client-mode/playbook.js'),
     import('../lib/coexistence.js'), import('../lib/client-mode/eval.js'),
   ]);
-  mods = { gate, x2, confirm, menus, sketch, choice, outbox, updates, handler, notify, shadow, playbook, coex, evalMod };
+  // Modules a branch that is not live yet may add (x2-taps / x2-paycheck: 36765f8c): wired when present.
+  const [taps, paycheck] = await Promise.all([
+    import('../lib/client-mode/x2-taps.js').catch(() => null), import('../lib/client-mode/x2-paycheck.js').catch(() => null),
+  ]);
+  mods = { gate, x2, confirm, menus, sketch, choice, outbox, updates, handler, notify, shadow, playbook, coex, evalMod, taps, paycheck };
   return mods;
 }
 
@@ -168,11 +172,24 @@ export async function createWorld({
   m.confirm._setDepsForTest({
     now: () => now, db: m.confirm._realDbWith(db),
     io: io('x2-confirm', {
-      standdown: (...a) => m.coex.standdownActive(...a), start: startAction,
+      standdown: (...a) => m.coex.standdownActive(...a), start: startAction, sketch: sketchCall,
       async transcribe() { return state.transcript ?? null; },
     }),
   });
   m.menus._setDepsForTest({ now: () => now, env, io: io('x2-menus'), fetchXState });
+  m.taps?._setDepsForTest({
+    now: () => now,
+    io: io('x2-taps', {
+      standdown: (...a) => m.coex.standdownActive(...a),
+      async skipUnsure(businessId, phone, at) {
+        await db.from('x2_sessions').update({ last_unsure_at: at }).eq('business_id', businessId).eq('phone', phone);
+      },
+    }),
+  });
+  m.paycheck?._setDepsForTest({
+    now: () => now, env, db: m.paycheck._realDbWith(db),
+    io: io('x2-paycheck', { standdown: (...a) => m.coex.standdownActive(...a), lookupLead }),
+  });
   m.sketch._setDepsForTest({ io: io('x2-sketch'), sketch: sketchCall });
   m.choice._setDepsForTest({
     io: io('x2-request-choice', {
