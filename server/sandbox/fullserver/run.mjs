@@ -22,18 +22,8 @@ const PNID = 'sandbox-pnid';
 const FROM = '972528250088'; // Diva's own number — the only phone a test may use
 const PHONE = '0528250088';
 
-// What the repo does not define but the code reads (each one is reported as a finding).
-const GAP_SQL = `
-alter table businesses add column if not exists contact_name text;
-alter table businesses add column if not exists wa_phone_number_id text;
-alter table businesses add column if not exists owner_name text;
-alter table businesses add column if not exists contact_email text;
-alter table businesses add column if not exists phone text;
-alter table business_profiles add column if not exists contact_name text;
-alter table business_profiles add column if not exists contact_email text;
-alter table business_profiles add column if not exists contact_phone text;
-`;
-
+// The repo now defines everything the code reads (wa-studio/docs/sql/2026-04-20-*.sql), so nothing extra is created here.
+const GAP_SQL = '';
 // ── 1. guard first, before any module of the bot is imported ────────────────
 for (const k of Object.keys(process.env)) if (/ANTHROPIC/.test(k)) delete process.env[k]; // no model, no key
 const guard = await import('../guard.js');
@@ -220,7 +210,7 @@ console.info(`full server on :${PORT}, local test DB ${dbInfo.restUrl}, business
 
 // 6e. A paid client (portal contact) writes free text → client mode, saved in client_messages
 {
-  // The gate keeps "not a contact" 10 minutes (LOOKUP_CACHE_MS): the clock moves 11 minutes, as a payment would take.
+  // The gate keeps "not a contact" one minute (NOT_CONTACT_CACHE_MS): the clock moves 11 minutes, as a payment would take.
   const realNow = Date.now; const skew = 11 * 60 * 1000; Date.now = () => realNow() + skew;
   world.contact = { client_ref: 'c-sandbox', client_name: 'עסק בדיקה', contact_name: 'דיוה' };
   world.lead = { status: 'x2_sketches_sent' }; world.xState = { status: 'x2_sketches_sent' };
