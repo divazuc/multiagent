@@ -36,6 +36,11 @@ export function matchSite(sites, wanted) {
 const FILE_ERRORS = new Set(['too_many_files', 'file_too_large', 'file_type', 'empty_file', 'payload_too_large', 'http_413']);
 const transcriptOf = (files) => files.filter((f) => f.transcript).map((f) => f.transcript).join('\n\n');
 
+const REASON_HE = {
+  price: 'מחיר', deadline: 'מועד', hours: 'שעות', scope: 'מעבר לחבילה', complaint: 'תלונה', cancel: 'ביטול',
+  new_project: 'פרויקט חדש', live_change: 'שינוי באתר החי', fix: 'תיקון', unclear: 'לא ברור', other: 'אחר',
+};
+
 export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegram, attachments = null, fetchFn = fetch, env = process.env }) {
   const base = (env.PORTAL_URL || 'https://portal.divdev.co').replace(/\/+$/, '');
 
@@ -199,6 +204,7 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
       return res.ok ? { ok: true, id: res.id ?? null } : res;
     },
 
+    // The reason in Hebrew in Diva's line (tester full-server check #5: "unclear:" went out in English).
     async ask_diva({ reason, summary } = {}) {
       const tail = `(…${String(phone).slice(-4)})`;
       const about = String(summary ?? '').trim();
@@ -206,7 +212,7 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
         ? `🙋 ${who} ${tail} מחכה שתיצרי איתו/ה קשר${about ? ` · לגבי: ${about}` : ''}`
         : reason === 'urgent'
           ? `🚨 דחוף · מצב לקוחות · ${who} ${tail}\n${about}`
-          : `🙋 מצב לקוחות · ${who} ${tail}\n${reason ?? ''}: ${about}`;
+          : `🙋 מצב לקוחות · ${who} ${tail}\n${REASON_HE[reason] ? `${REASON_HE[reason]}: ` : ''}${about}`;
       const kind = reason === 'wants_diva' ? KIND.contact : reason === 'urgent' ? KIND.urgent : KIND.question;
       const sent = await notifyDiva({ kind, text, client: who }, { sendTelegram });
       return sent ? { ok: true } : { ok: false, error: 'telegram_failed' };
