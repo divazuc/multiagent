@@ -40,7 +40,6 @@ const firstName = (p) => String(p.name ?? '').trim().split(/\s+/)[0] || 'לכם'
 const bz = (p) => p.business || 'העסק שלכם';
 const qr = (...bs) => bs.map((b) => ({ sub_type: 'quick_reply', value: b.id }));
 const urlBtn = (suffix) => ({ sub_type: 'url', value: suffix });
-const urlHost = (url) => String(url ?? '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
 
 // key → { need: params that must be there, buttons: reply buttons inside the
 // window, template: (p) => { name, params, buttons } — names and order as in
@@ -108,15 +107,12 @@ export const X2_MESSAGES = {
   },
   x2_sketches_ready: {
     need: ['url'],
-    buttons: [B.sketch1, B.sketch2, B.sketchNotes],
-    // The v2 template (both links + a URL button to the chooser) once Meta approved it; until then the approved
-    // x2_sketches_ready with the chooser link.
+    buttons: [B.sketch1, B.sketch2, B.sketchExtra],
+    // The v2 template (Diva's wording of 22.12, both links, the three buttons) once Meta approved it; until then the
+    // approved x2_sketches_ready with the chooser link and its old buttons ("רוצים תיקונים" asks for a choice first).
     template: (p, env = process.env) => (templateApproved('x2_sketches_ready_v2', env)
-      ? {
-        name: 'x2_sketches_ready_v2', params: [nm(p), bz(p), sketchLink(p.url, 1), sketchLink(p.url, 2)],
-        buttons: [urlBtn(urlHost(p.url)), ...qr(B.sketch1, B.sketch2, B.sketchNotes)],
-      }
-      : { name: 'x2_sketches_ready', params: [nm(p), bz(p), p.url], buttons: qr(B.sketch1, B.sketch2, B.sketchNotes) }),
+      ? { name: 'x2_sketches_ready_v2', params: [bz(p), sketchLink(p.url, 1), sketchLink(p.url, 2)], buttons: qr(B.sketch1, B.sketch2, B.sketchExtra) }
+      : { name: 'x2_sketches_ready', params: [nm(p), bz(p), p.url], buttons: qr(B.sketch1Old, B.sketch2Old, B.sketchNotes) }),
   },
   x2_change_ready: {
     need: ['title', 'url'],

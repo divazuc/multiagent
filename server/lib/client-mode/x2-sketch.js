@@ -2,9 +2,11 @@
 // "הסקיצות מוכנות" (x2-outbox.js) carries three buttons; each answer goes to Booster
 // (POST /api/bot/x2/sketch, booster-client.js), which owns the choice, the notes and the approval:
 //
-//   "בוחרים בסקיצה 1/2" (x2s:1 / x2s:2) → choice n, then "מעולה, סקיצה N נבחרה. תרצו שינויים…"
+//   "סקיצה 1/2" (x2s:1 / x2s:2)          → choice n, then "מעולה, סקיצה N נבחרה. תרצו שינויים…"
 //                                          with "הכל מושלם אוהבים ככה" · "יש לי תיקונים"
-//   "רוצים תיקונים" / "יש לי תיקונים"   → the changes question, a free answer
+//   "סקיצה נוספת ב-99 ₪" (x2s:extra)    → a line to Diva, the client "העברתי לדיוה" (until the paid path is built)
+//   "יש לי תיקונים" / the old "רוצים תיקונים" → the changes question, a free answer; changes open only after a
+//                                          choice: Booster's no_sketch_chosen → the choice again, three buttons
 //   the next text or voice after either question (handler.js) → notes; "הכל מושלם" in words → approve
 //   "הכל מושלם אוהבים ככה" (x2s:ok)     → approve
 //
@@ -23,10 +25,10 @@ export const SKETCH_NOTES_ASK = `בשמחה. מה הייתם משנים?\n${VOIC
 export const SKETCH_NOTES_DONE = 'תודה, רשמתי את התיקונים. אעדכן אתכם כאן כשהסקיצה המעודכנת מוכנה.';
 export const SKETCH_APPROVED = 'מעולה, שמחה שאהבתם! רשמתי שהסקיצה מאושרת, ואעדכן אתכם כאן בהמשך.';
 export const SKETCH_PICK = 'תודה, העברתי את התיקונים לדיוה. ואיזו סקיצה בחרתם?';
-export const SKETCH_PICK_BUTTONS = [B.sketch1, B.sketch2];
+export const SKETCH_PICK_BUTTONS = [B.sketch1, B.sketch2, B.sketchExtra];
 export const SKETCH_FAILED = 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.';
 
-const TAPS = new Set(['x2s:1', 'x2s:2', 'x2s:notes', 'x2s:fix', 'x2s:ok']);
+const TAPS = new Set(['x2s:1', 'x2s:2', 'x2s:extra', 'x2s:notes', 'x2s:fix', 'x2s:ok']);
 export function sketchTap(message) {
   const id = String(message?.interactive?.button_reply?.id ?? message?.button?.payload ?? '');
   return TAPS.has(id) ? id : null;
@@ -78,6 +80,12 @@ export async function handleSketchTap({ businessId, from, contact, tap, messageI
     return 'asked';
   }
   if (tap === 'x2s:ok') return approve(out, { businessId, from, contact, phone, messageId });
+  // A third sketch (99 ₪ + VAT): the paid path is not built yet, so Diva gets a line and the client the approved wording.
+  if (tap === 'x2s:extra') {
+    await out.notify(`🎨 ${whoOf(contact, from)} ביקש/ה סקיצה נוספת ב-99 ₪ + מע"מ. כדאי לשלוח קישור לתשלום ולעדכן בליד.`).catch(() => {});
+    await reply(out, { businessId, from, contact, text: SKETCH_FAILED });
+    return 'extra';
+  }
   const n = tap === 'x2s:1' ? 1 : 2;
   const r = await toBooster({ phone, action: 'choice', n, messageId });
   if (!r.ok) {

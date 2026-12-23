@@ -36,15 +36,23 @@ test('sketchTap: the sketch buttons, from a reply button or a template quick rep
   assert.equal(S.sketchTap(tapOf('x2s:2')), 'x2s:2');
   assert.equal(S.sketchTap({ type: 'button', button: { payload: 'x2s:notes' } }), 'x2s:notes');
   assert.equal(S.sketchTap(tapOf('x2s:ok')), 'x2s:ok');
+  assert.equal(S.sketchTap(tapOf('x2s:extra')), 'x2s:extra');
   assert.equal(S.sketchTap(tapOf('x2c:publish')), null);
   assert.equal(S.sketchTap({ type: 'text', text: { body: 'x2s:1' } }), null);
 });
 
-test('"הסקיצות מוכנות": both links under the chooser address, three buttons; titles fit WhatsApp', () => {
-  const t = X2_FREE_TEXT.x2_sketches_ready({ name: 'נועה', business: 'סטודיו ליה', url: 'https://s-a7k2q9.divdev.co' });
-  assert.match(t, /סקיצה 1: https:\/\/s-a7k2q9\.divdev\.co\/variation-1/);
-  assert.match(t, /סקיצה 2: https:\/\/s-a7k2q9\.divdev\.co\/variation-2/);
-  assert.match(t, /איזו אהבתם יותר\?$/);
+test('"הסקיצות מוכנות": Diva\'s wording of 22.12 word for word, both links; titles fit WhatsApp', () => {
+  const t = X2_FREE_TEXT.x2_sketches_ready({ name: 'נועה', business: 'סטודיו ליה', url: 'https://s-a7k2q9.divdev.co/' });
+  assert.equal(t, [
+    'שתי הסקיצות של סטודיו ליה מוכנות!',
+    '',
+    'סקיצה 1: https://s-a7k2q9.divdev.co/variation-1',
+    'סקיצה 2: https://s-a7k2q9.divdev.co/variation-2',
+    '',
+    'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. היא לא סופית: אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.',
+    '',
+    'במידה ואף אחת מהן לא מדברת אליכם, אפשר להזמין סקיצה נוספת ב-99 ₪ + מע"מ, בתשלום חד-פעמי.',
+  ].join('\n'));
   for (const b of Object.values(X2_BUTTONS)) assert.ok([...b.title].length <= 20, b.title);
 });
 
@@ -86,11 +94,25 @@ test('"הכל מושלם" (tap or words) → Booster approve; a note in words �
   assert.equal(s.saved[0].message_type, 'text'); // the next message is not notes again
 });
 
-test('notes before any choice → the notes to Diva, the client is asked which sketch', async () => {
-  const s = setup({ notes: { ok: false, error: 'no_sketch_chosen' } });
+test('notes before any choice (also after the old "רוצים תיקונים") → the notes to Diva, the choice again with three buttons', async () => {
+  let s = setup();
+  assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:notes', messageId: 'wamid.OLD' }), 'asked');
+  assert.equal(s.calls.length, 0);
+  s = setup({ notes: { ok: false, error: 'no_sketch_chosen' } });
   assert.equal(await S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note: 'צבעים בהירים יותר', messageId: 'wamid.IN6' }), 'pick');
   assert.match(s.notes[0], /צבעים בהירים יותר/);
-  assert.deepEqual(s.sent[0].buttons.map((b) => b.id), ['x2s:1', 'x2s:2']);
+  assert.equal(s.sent[0].text, S.SKETCH_PICK);
+  assert.deepEqual(s.sent[0].buttons.map((b) => [b.id, b.title]), [['x2s:1', 'סקיצה 1'], ['x2s:2', 'סקיצה 2'], ['x2s:extra', 'סקיצה נוספת ב-99 ₪']]);
+  assert.notEqual(s.saved[0].message_type, S.SKETCH_NOTES_TYPE); // the next message is not notes again
+});
+
+test('"סקיצה נוספת ב-99 ₪" → nothing to Booster, Diva gets a line, the client the approved "העברתי לדיוה"', async () => {
+  const s = setup();
+  assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:extra', messageId: 'wamid.IN8' }), 'extra');
+  assert.equal(s.calls.length, 0);
+  assert.match(s.notes[0], /נועה.*סקיצה נוספת ב-99/);
+  assert.equal(s.sent[0].text, 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.');
+  assert.equal(s.sent[0].buttons, undefined);
 });
 
 test('Booster refused or down → a short "passed to Diva", and Diva gets what the client chose or wrote', async () => {

@@ -212,7 +212,8 @@ test('every wording: plural voice rules, ends with a question, buttons fit Whats
     assert.ok(text.length <= 1024, `${key} fits an interactive body`);
     // No buttons (the add-on's link and "paid", Diva 17.12): no question, the voice line closes it.
     if (!def.buttons.length) { assert.ok(text.endsWith(texts.VOICE_LINE), `${key} ends with the voice line`); continue; }
-    assert.match(text, /\?/, `${key} asks a question`);
+    // "הסקיצות מוכנות" in Diva's wording of 22.12 asks with "בחרו…", not with a question mark.
+    assert.match(text, key === 'x2_sketches_ready' ? /בחרו את הסקיצה/ : /\?/, `${key} asks a question`);
     assert.ok(def.buttons.length <= 3, key);
     for (const b of def.buttons) assert.ok(b.title.length <= 20, `${key}: ${b.title}`);
     assert.doesNotMatch(def.buttons.map((b) => b.title).join(' '), /דיוה/, `${key}: never "talk to Diva"`);

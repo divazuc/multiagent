@@ -124,8 +124,13 @@ export const X2_BUTTONS = {
   // After payment, before the sketches start (16.12): the client confirms in WhatsApp.
   confirmStart: { id: 'x2p:go', title: 'מאושר, נצא לדרך' },
   addMore: { id: 'x2p:more', title: 'רוצים להוסיף משהו' },
-  sketch1: { id: 'x2s:1', title: 'בוחרים בסקיצה 1' },
-  sketch2: { id: 'x2s:2', title: 'בוחרים בסקיצה 2' },
+  // "הסקיצות מוכנות" in Diva's wording of 22.12 16:46: the choice, or a third sketch — no changes before a choice.
+  sketch1: { id: 'x2s:1', title: 'סקיצה 1' },
+  sketch2: { id: 'x2s:2', title: 'סקיצה 2' },
+  sketchExtra: { id: 'x2s:extra', title: 'סקיצה נוספת ב-99 ₪' },
+  // The titles of the template Meta approved before 22.12 (x2_sketches_ready): same ids, still arrive from old messages.
+  sketch1Old: { id: 'x2s:1', title: 'בוחרים בסקיצה 1' },
+  sketch2Old: { id: 'x2s:2', title: 'בוחרים בסקיצה 2' },
   sketchNotes: { id: 'x2s:notes', title: 'רוצים תיקונים' },
   // After the choice (spec 2026-12-16 §6): Diva's "הכל מושלם, אוהבים ככה" without its comma — 20 characters at most.
   sketchOk: { id: 'x2s:ok', title: 'הכל מושלם אוהבים ככה' },
@@ -217,12 +222,16 @@ export const X2_FREE_TEXT = {
     'רוצים להוסיף משהו בינתיים?',
   ].join('\n')),
   // p.url = the root of the temporary address (the chooser page); the two sketches are its /variation-1 and /variation-2.
+  // Diva's wording of 22.12 16:46, word for word (no greeting line in it).
   x2_sketches_ready: (p) => [
-    hi(p.name),
-    `שתי הסקיצות של ${biz(p.business)} מוכנות לצפייה:`,
+    `שתי הסקיצות של ${biz(p.business)} מוכנות!`,
+    '',
     `סקיצה 1: ${sketchLink(p.url, 1)}`,
     `סקיצה 2: ${sketchLink(p.url, 2)}`,
-    'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון. איזו אהבתם יותר?',
+    '',
+    'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. היא לא סופית: אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.',
+    '',
+    'במידה ואף אחת מהן לא מדברת אליכם, אפשר להזמין סקיצה נוספת ב-99 ₪ + מע"מ, בתשלום חד-פעמי.',
   ].join('\n'),
   x2_change_ready: (p) => [
     hi(p.name),
