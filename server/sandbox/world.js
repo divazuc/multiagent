@@ -34,6 +34,8 @@ export const STAGES = {
   paid: { lead: { status: 'x2_paid' }, contact: true },
   sketches: { lead: { status: 'x2_sketches_sent' }, contact: true },
   revisions: { lead: { status: 'x2_revisions' }, contact: true },
+  building: { lead: { status: 'x2_building' }, contact: true },
+  live: { lead: { status: 'x2_live' }, contact: true },
 };
 
 const FAIL_ERR = { down: () => new Error('sandbox: service down (timeout)'), error: () => new Error('sandbox: service error 500') };
@@ -54,7 +56,7 @@ async function load() {
 
 export async function createWorld({
   stage = 'new', lead, contact, xState = null, clientMode = true, shadowMode = false, start = Date.now(),
-  env: envExtra = {}, agent = null, portalTools = null, quietMs = 20,
+  env: envExtra = {}, agent = null, portalTools = null, quietMs = 20, transcript = null,
 } = {}) {
   const m = await load();
   const st = STAGES[stage];
@@ -73,6 +75,7 @@ export async function createWorld({
       : st.contact ? { name: 'דיוה', clients: [{ client_ref: 'c-sandbox', client_name: 'עסק בדיקה', contact_name: 'דיוה' }] } : null,
     xState: xState ?? (st.contact ? { status: st.lead.status } : null),
     extended: false,
+    transcript,
   };
   const failIf = (svc) => { if (fail[svc]) throw FAIL_ERR[fail[svc]](); };
 
@@ -121,7 +124,14 @@ export async function createWorld({
   const optOutLead = boosterCall('optOutLead', () => ({ ok: true }));
   const startAction = boosterCall('x2StartAction', () => ({ ok: true, data: {} }));
   const sketchCall = boosterCall('sketchX2Lead', () => ({ ok: true }));
-  const sendChoice = boosterCall('sendX2RequestChoice', () => ({ ok: true, changes: 5 }));
+  // Booster takes one choice per request; a second one is refused (already_chosen), as in its contract.
+  const chosen = new Set();
+  const sendChoice = boosterCall('sendX2RequestChoice', (args = {}) => {
+    const key = args.requestId ?? args.request_id ?? args.eventId ?? 'one';
+    if (chosen.has(key)) return { ok: false, error: 'already_chosen' };
+    chosen.add(key);
+    return { ok: true, changes: 5 };
+  });
 
   // ── portal ──
   let codes = 0;
@@ -244,7 +254,8 @@ export async function createWorld({
       const s = STAGES[name];
       state.lead = s.lead ? { ...s.lead } : null;
       state.contact = s.contact ? (state.contact ?? { name: 'דיוה', clients: [{ client_ref: 'c-sandbox', client_name: 'עסק בדיקה', contact_name: 'דיוה' }] }) : null;
-      state.xState = s.contact ? { status: s.lead.status } : null;
+      // the portal's other fields (billing dates …) given to createWorld stay; only the status moves
+      state.xState = s.contact ? { ...(xState ?? {}), status: s.lead.status } : null;
       m.gate._clearCacheForTest();
     },
     session: () => (db.tables.x2_sessions ?? []).find((r) => r.business_id === BIZ && r.phone === PHONE) ?? null,

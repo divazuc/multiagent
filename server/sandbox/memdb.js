@@ -13,6 +13,10 @@ export function memDb({ now = () => Date.now(), uniques = {} } = {}) {
   const tables = {};
   const log = [];
   const rows = (t) => (tables[t] ??= []);
+  // created_at strictly increases, as in a real table: two rows saved in the same fake millisecond (the clock
+  // only moves on tick) would otherwise tie, and an order by created_at could put an answer before its question.
+  let lastTs = 0;
+  const stamp = () => (lastTs = Math.max(now(), lastTs + 1));
 
   function builder(table) {
     const q = { op: 'select', cols: '*', filters: [], order: [], limit: null, single: null,
@@ -51,7 +55,7 @@ export function memDb({ now = () => Date.now(), uniques = {} } = {}) {
     };
 
     const match = (r) => q.filters.every((fn) => fn(r));
-    const withDefaults = (r) => ({ id: crypto.randomUUID(), created_at: new Date(now()).toISOString(), ...clone(r) });
+    const withDefaults = (r) => ({ id: crypto.randomUUID(), created_at: new Date(stamp()).toISOString(), ...clone(r) });
     const shape = (list) => {
       if (q.single) {
         if (list.length > 1 || (q.single === 'one' && !list.length)) {
