@@ -127,7 +127,7 @@ export function lastQuestion(text) {
 }
 const words = (t) => new Set(String(t).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3));
 // Scripts the agent writes itself (code sends the others with their own buttons).
-const SPECIAL_BUTTONS = { unknown: X2_UNKNOWN_BUTTONS, 'addon-yes': X2_UNKNOWN_BUTTONS, human: X2_HUMAN_BUTTONS, 'refund-yes': X2_HUMAN_BUTTONS };
+const SPECIAL_BUTTONS = { unknown: X2_UNKNOWN_BUTTONS, 'addon-yes': X2_UNKNOWN_BUTTONS, human: X2_HUMAN_BUTTONS };
 const AGENT_SCRIPTS = (scripts) => scripts
   .filter((s) => !SENT_BY_SYSTEM.has(s.id) && s.buttons.length)
   .map((s) => ({ ...s, question: lastQuestion(withoutVoiceLine(s.text)), words: words(withoutVoiceLine(s.text)) }));

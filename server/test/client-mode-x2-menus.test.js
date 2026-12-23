@@ -389,3 +389,15 @@ test('after payment: "השלמתי את התשלום" → the site status from t
   assert.match(w.sent.at(-1).text, /שלב 6 מתוך 6/);
   assert.equal(w.agentTurns.length, 0);
 });
+
+test('after payment: "החיוב לא עבר" → the approved "העברתי לדיוה" and a line to Diva, no new opening, no agent turn (tester 4b #10)', async () => {
+  const w = world({ contact: CONTACT, state: PAID });
+  assert.equal(await w.say(txt('קיבלתי הודעה שהחיוב נכשל')), true);
+  assert.equal(w.sent.at(-1).text, 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.');
+  assert.equal(w.notes.length, 1);
+  assert.match(w.notes[0].text, /החיוב החודשי לא עבר/);
+  assert.equal(w.agentTurns.length, 0);
+  for (const t of ['החיוב לא עבר', 'התשלום החודשי לא עבר, מה עושים?', 'הכרטיס נדחה']) assert.equal(menus.chargeFailed(t), true, t);
+  assert.equal(menus.chargeFailed('שילמתי'), false);
+  assert.equal(menus.chargeFailed('מתי החיוב הבא?'), false);
+});

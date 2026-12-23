@@ -12,7 +12,7 @@ process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
 const gate = await import('../lib/client-mode/gate.js');
 const { fakeSupabase } = await import('./helpers/fake-supabase.js');
 const {
-  routeClientMessage, portalLookup, signBotRequest, _realDbWith, LOOKUP_CACHE_MS,
+  routeClientMessage, portalLookup, signBotRequest, _realDbWith, LOOKUP_CACHE_MS, NOT_CONTACT_CACHE_MS,
   _setDbForTest, _setPortalLookupForTest, _setBoosterLookupForTest,
   _setStanddownForTest, _setHandlerForTest, _clearCacheForTest,
 } = gate;
@@ -143,6 +143,17 @@ test('lookup is cached for 10 minutes', async () => {
   assert.equal(s.calls.portal, 1);
   await run(TEXT_MSG, t0 + LOOKUP_CACHE_MS + 1);
   assert.equal(s.calls.portal, 2);
+});
+
+test('"not a contact" is kept only a minute — a lead who just paid is seen as a client soon (full-server #6)', async () => {
+  const s = setup({ contact: null });
+  const t0 = 1_800_000_000_000;
+  await run(TEXT_MSG, t0);
+  await run(TEXT_MSG, t0 + NOT_CONTACT_CACHE_MS - 1);
+  assert.equal(s.calls.portal, 1);
+  await run(TEXT_MSG, t0 + NOT_CONTACT_CACHE_MS + 1);
+  assert.equal(s.calls.portal, 2);
+  assert.ok(NOT_CONTACT_CACHE_MS < LOOKUP_CACHE_MS);
 });
 
 test('non-Israeli or missing sender → leads, untouched', async () => {

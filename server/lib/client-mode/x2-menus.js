@@ -23,9 +23,17 @@ import {
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_ASK, X2_MATERIALS_PROMPT, X2_REQUEST_PROMPT,
   stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText, claimsPaid,
 } from './x2-texts.js';
-import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_USED_TEXT } from './x2-cancel.js';
+import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_USED_TEXT, paidThrough, cancelText, CANCEL_BUTTONS } from './x2-cancel.js';
+
+import { SKETCH_FAILED } from './x2-sketch.js';
 
 export const menusOn = (env = process.env) => env.LIZI_X2_MENUS === 'on';
+
+// "החיוב לא עבר" in the client's words (tester 4b #10). Booster does not send the failed
+// charge's link and last date yet (task c93f5a17, row 11), so Diva's [failed] script cannot be
+// filled: Diva gets a line, the client the approved "העברתי לדיוה" — never silence or a new opening.
+const CHARGE_FAILED_RE = /(?:החיוב|התשלום|הכרטיס|האשראי|הוראת הקבע|הוראת קבע)[^.?!\n]{0,25}(?:לא עבר|נכשל|נדחה|לא הצליח|לא נקלט|לא אושר)|(?:חיוב|תשלום) (?:ש)?נכשל/;
+export const chargeFailed = (text) => CHARGE_FAILED_RE.test(String(text ?? ''));
 export const STATE_CACHE_MS = 10 * 60 * 1000;
 
 // The id of a menu row or button the client tapped (x2m: menus, x2u: under
@@ -141,7 +149,7 @@ async function io() {
 // the message is not for the menus (not an express client, or no trigger).
 export async function handlePaidMenu({ businessId, from, contact, message, text }, now = deps.now?.() ?? Date.now()) {
   // "השלמתי את התשלום" from a paid client (Diva 22.12): the site's status, as the "מה מצב האתר" answer.
-  const tap = menuTap(message) ?? (claimsPaid(text) ? 'x2m:status' : null);
+  const tap = menuTap(message) ?? (chargeFailed(text) ? 'x2m:bill:failed' : claimsPaid(text) ? 'x2m:status' : null);
   if (!tap && !wantsMenu(text)) return null;
   const state = await expressState(from, now);
   if (!state) return null;
@@ -212,7 +220,19 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
         await send(REFUND_TEXT, REFUND_BUTTONS);
         return { handled: true, done: 'refund_ask' };
       }
+      // Not entitled (Diva 23.12 22:08): her [cancel] question, "כן, לבטל" · "להמשיך עם האתר".
+      if (cancelOn(deps.env ?? process.env) && (state.refund_used === true || inRefundWindow(refundUntil(state), now) === false)) {
+        const through = paidThrough(state.paid_at, now);
+        if (through) {
+          await send(cancelText(through), CANCEL_BUTTONS);
+          return { handled: true, done: 'cancel_ask' };
+        }
+      }
       return { passOn: true };
+    case 'x2m:bill:failed':
+      await send(SKETCH_FAILED);
+      await out.notify('question', `${who} כתב/ה לליזי שהחיוב החודשי לא עבר: "${String(text ?? '').slice(0, 200)}". הקישור לעדכון אמצעי התשלום עוד לא מגיע מבוסטר, ולכן כדאי לשלוח לו/ה אותו בעצמך.`);
+      return { handled: true, done: 'charge_failed' };
     // The add-ons step answers this one.
     case 'x2m:bill:pack': return { passOn: true };
     default: return list(MENU_PAID); // "תפריט", "תפריט ראשי", or a row of the other menu

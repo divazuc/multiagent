@@ -45,6 +45,7 @@ import { choiceReply } from '../lib/client-mode/x2-book.js';
 import {
   inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_YES_TEXT, REFUND_YES_BUTTONS, KEEP_TEXT, KEEP_BUTTONS,
   askedRefund, confirmsRefund, keepsSite, refundLine,
+  askedCancel, paidThrough, cancelText, CANCEL_BUTTONS, cancelDoneText, cancelLine,
 } from '../lib/client-mode/x2-cancel.js';
 
 export const CLIENT_MODEL = 'claude-sonnet-5-5';
@@ -362,7 +363,18 @@ async function addonTurn({ message, history, call, askDiva, who, state }) {
 // Inside the window the yes is also recorded in the portal (kind refund) for
 // Booster to pull; a failed record changes nothing for the client or Diva.
 async function cancelTurn({ message, history, askDiva, call, who, refund, now }) {
-  if (!askedRefund(lastAssistantText(history))) return null;
+  const last = lastAssistantText(history);
+  // Not entitled to the refund (Diva 23.12): her [cancel] question was asked; the yes → one line to her.
+  if (askedCancel(last)) {
+    if (keepsSite(message)) return { reply: KEEP_TEXT, buttons: KEEP_BUTTONS };
+    if (!confirmsRefund(message)) return null;
+    const until = paidThrough(refund?.paid_at, now);
+    if (!until) return null;
+    const res = await askDiva({ reason: 'cancel', summary: cancelLine(who, { until, paidAt: refund?.paid_at, business: refund?.business, used: refund?.used === true }) });
+    if (res?.ok === false) return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+    return { reply: cancelDoneText(until), buttons: null };
+  }
+  if (!askedRefund(last)) return null;
   if (keepsSite(message)) return { reply: KEEP_TEXT, buttons: KEEP_BUTTONS };
   if (!confirmsRefund(message)) return null;
   const until = refund?.until ?? null;
@@ -524,6 +536,15 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
       // Diva's fixed wording, sent because the state says the 30 days are open.
       grounding.push({ refund_until: until, script: REFUND_TEXT });
       state.cancelSub = { reply: REFUND_TEXT, buttons: REFUND_BUTTONS };
+      return { ok: true, sent_to_client: true };
+    }
+    // Not entitled (after the 30 days, or the refund used): Diva's [cancel] question with the
+    // end of the paid period (Diva 23.12 22:08); its yes is cancelTurn's. Unknown date → Diva.
+    const through = inRefundWindow(until, now) === false || playbook.refund?.used ? paidThrough(playbook.refund?.paid_at, now) : null;
+    if (through) {
+      const reply = cancelText(through);
+      grounding.push({ paid_through: through, script: reply });
+      state.cancelSub = { reply, buttons: CANCEL_BUTTONS };
       return { ok: true, sent_to_client: true };
     }
     if (playbook.refund?.used) {

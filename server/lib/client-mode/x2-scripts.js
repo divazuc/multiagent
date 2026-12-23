@@ -3,6 +3,8 @@
 // GENERATED from that export: change the export, not this file by hand.
 // Not marked "approved" on the page yet; Diva's changes come later through Booster.
 // [placeholders] are filled by code or by the agent from real data, never invented.
+// By hand, Diva's decisions of 23.12: [cancel] buttons "כן, לבטל" · "להמשיך עם האתר";
+// [refund-yes] her wording of 22:10 (14 days, no question).
 
 export const X2_SCRIPTS = Object.freeze([
   {
@@ -241,7 +243,7 @@ export const X2_SCRIPTS = Object.freeze([
     "text": "אפשר לבטל בכל רגע. האתר יישאר באוויר עד [תאריך], סוף התקופה ששולמה, ואז יירד. לבטל את המנוי?\nאפשר גם לכתוב או להקליט הודעה קולית.",
     "buttons": [
       "כן, לבטל",
-      "להישאר"
+      "להמשיך עם האתר"
     ]
   },
   {
@@ -256,11 +258,8 @@ export const X2_SCRIPTS = Object.freeze([
   {
     "id": "refund-yes",
     "when": "הלקוח אישר ביטול והחזר",
-    "text": "בקשת הביטול וההחזר הועברה לדיוה. ההחזר חוזר לאמצעי התשלום שבו שילמתם, ותקבלו כאן הודעה כשהוא בוצע. רוצים לספר מה לא התאים?\nאפשר גם לכתוב או להקליט הודעה קולית.",
-    "buttons": [
-      "כן, אכתוב",
-      "לא צריך"
-    ]
+    "text": "בקשת הביטול התקבלה, ולא יהיו חיובים נוספים. החזר מלא על דמי המנוי יבוצע בתוך 14 יום, לאמצעי התשלום שבו שילמתם, ואעדכן אתכם כאן כשהוא בוצע. האתר יורד מהאוויר עם הביטול.",
+    "buttons": []
   },
   {
     "id": "human",

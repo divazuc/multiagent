@@ -45,8 +45,44 @@ export const REFUND_BUTTONS = [
   { id: 'x2x:yes', title: scriptOf('refund').buttons[0] }, // כן, לבטל ולקבל החזר
   { id: 'x2x:no', title: scriptOf('refund').buttons[1] },  // להמשיך עם האתר
 ];
+// After "כן, לבטל ולקבל החזר" — Diva's wording of 23.12 22:10 (14 days, as in 7.2 of the terms); no question, no buttons.
 export const REFUND_YES_TEXT = withoutVoiceLine(scriptOf('refund-yes').text);
-export const REFUND_YES_BUTTONS = X2_HUMAN_BUTTONS; // כן, אכתוב · לא צריך
+export const REFUND_YES_BUTTONS = null;
+
+// Not entitled to the refund (after the 30 days, or the refund already used; Diva 23.12 22:08):
+// Diva's [cancel] question with the end of the paid period, "כן, לבטל" · "להמשיך עם האתר".
+export const CANCEL_BUTTONS = [
+  { id: 'x2x:yes', title: scriptOf('cancel').buttons[0] }, // כן, לבטל
+  { id: 'x2x:no', title: scriptOf('cancel').buttons[1] },  // להמשיך עם האתר
+];
+const fill = (text, date) => withoutVoiceLine(text).replace('[תאריך]', date).replace('{תאריך}', date);
+export const cancelText = (until) => fill(scriptOf('cancel').text, dateText(until));
+// After "כן, לבטל" — Diva's wording of 23.12 22:10.
+export const CANCEL_DONE_SCRIPT = 'בקשת הביטול התקבלה, ולא יהיו חיובים נוספים בהוראת הקבע. המנוי שלכם פעיל עד {תאריך}, סוף התקופה ששילמתם עליה, והאתר נשאר באוויר עד אז.';
+export const cancelDoneText = (until) => fill(CANCEL_DONE_SCRIPT, dateText(until));
+
+// The last day the site stays up after a cancel without a refund (Diva 23.12 22:10):
+// the end of the period paid for, by the day of the first payment (terms 5.5) — the day
+// before the next monthly charge. Who joined on the 29th–31st is charged on the 28th
+// (terms 5.6) and gets the days between the 28th and the joining day on top.
+// A charge day counts as charged. Israel dates; null when paid_at is unknown.
+const IL = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit' });
+const ilDay = (ms) => { const [y, m, d] = IL.format(new Date(ms)).split('-').map(Number); return { y, m, d }; };
+export function paidThrough(paidAt, now = Date.now()) {
+  if (!paidAt || Number.isNaN(Date.parse(paidAt))) return null;
+  const joined = ilDay(Date.parse(paidAt)).d;
+  const chargeDay = Math.min(joined, 28);
+  const today = ilDay(now);
+  // The next charge: the charge day strictly after today.
+  let y = today.y; let m = today.m;
+  if (today.d >= chargeDay) { m += 1; if (m > 12) { m = 1; y += 1; } }
+  const extra = joined - chargeDay; // 0, or 1–3 days of the 5.6 bonus
+  const last = new Date(Date.UTC(y, m - 1, chargeDay - 1 + extra, 12)); // noon UTC = the same Israel day
+  return last.toISOString().slice(0, 10);
+}
+
+// The bot's last message was the [cancel] question (no refund).
+export const askedCancel = (lastText) => /לבטל את המנוי\?/.test(lastText ?? '') && /סוף התקופה ששולמה/.test(lastText ?? '');
 // No script for "להמשיך עם האתר": a closing line in the scripts' voice.
 export const KEEP_TEXT = 'מעולה, האתר ממשיך כרגיל. צריך עוד משהו?';
 export const KEEP_BUTTONS = [MENU_BUTTONS.menu, MENU_BUTTONS.allGood];
@@ -65,7 +101,7 @@ export const keepsSite = (message) => KEEP.test(String(message ?? '').trim());
 export function confirmsRefund(message) {
   const t = String(message ?? '').trim();
   if (!t || keepsSite(t)) return false;
-  return t === REFUND_BUTTONS[0].title || isPlainYes(t) || new RegExp(`^(לבטל|תבטלי|בטלי)${END}`).test(t);
+  return t === REFUND_BUTTONS[0].title || t === CANCEL_BUTTONS[0].title || isPlainYes(t) || new RegExp(`^(לבטל|תבטלי|בטלי)${END}`).test(t);
 }
 
 // The line to Diva after the client's yes: two separate actions, both hers.
@@ -78,6 +114,17 @@ export function refundLine(who, { until, paidAt = null, business = null, now = D
     '2. לזכות את העסקה (עסקאות ← ביטול עסקה).',
     [paidAt && dateText(paidAt) ? `תשלום ראשון: ${dateText(paidAt)}` : null, until ? `החזר מלא עד: ${dateText(until)}` : null].filter(Boolean).join(' · '),
     late ? `⚠️ האישור הגיע אחרי סוף תקופת ההחזר (${dateText(until)}). ללקוח נאמר שהבקשה עברה אלייך, בלי הבטחה להחזר.` : null,
-    'הלקוח/ה קיבל/ה: "ההחזר חוזר לאמצעי התשלום... ותקבלו כאן הודעה כשהוא בוצע". אחרי ההחזר: לשלוח לו/ה הודעה, ולמחוק את מה שנבנה.',
+    'הלקוח/ה קיבל/ה: "החזר מלא על דמי המנוי יבוצע בתוך 14 יום... האתר יורד מהאוויר עם הביטול". אחרי ההחזר: לשלוח לו/ה הודעה, ולמחוק את מה שנבנה.',
   ].filter(Boolean).join('\n');
+}
+
+// The line to Diva after "כן, לבטל" without a refund: one action, hers.
+export function cancelLine(who, { until, paidAt = null, business = null, used = false } = {}) {
+  const extra = paidAt ? ilDay(Date.parse(paidAt)).d - 28 : 0;
+  return [
+    `${who}${business ? ` (${business})` : ''}: אישר/ה ביטול המנוי, בלי החזר (${used ? 'ההחזר המלא כבר נוצל בהצטרפות קודמת' : 'אחרי 30 הימים הראשונים'}).`,
+    'פעולה אחת אצלך במורנינג (הבוט לא נוגע בכסף): לבטל את הוראת הקבע, כך שלא יהיו חיובים נוספים.',
+    [paidAt && dateText(paidAt) ? `תשלום ראשון: ${dateText(paidAt)}` : null, `האתר באוויר עד: ${dateText(until)}${extra > 0 ? ` (כולל ${extra} ימי הטבה, סעיף 5.6)` : ''}`].filter(Boolean).join(' · '),
+    `הלקוח/ה קיבל/ה: "לא יהיו חיובים נוספים בהוראת הקבע. המנוי שלכם פעיל עד ${dateText(until)}". אחרי התאריך: להוריד את האתר.`,
+  ].join('\n');
 }

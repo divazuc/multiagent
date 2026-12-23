@@ -34,6 +34,9 @@ export const ACTIVE_EXPRESS_STATUSES = new Set([
 ]);
 
 export const LOOKUP_CACHE_MS = 10 * 60 * 1000;
+// "Not a contact" is kept only a minute (full-server check #6): an express lead who
+// just paid becomes a portal contact, and must not wait 10 minutes to be seen as one.
+export const NOT_CONTACT_CACHE_MS = 60 * 1000;
 export const PORTAL_TIMEOUT_MS = 3000;
 
 // ── test seams ──────────────────────────────────────────────────────────────
@@ -134,7 +137,7 @@ export async function portalLookup(phone, { fetchFn = fetch, env = process.env }
 
 async function cachedLookup(phone, now) {
   const hit = lookupCache.get(phone);
-  if (hit && now - hit.at < LOOKUP_CACHE_MS) return hit.contact;
+  if (hit && now - hit.at < (hit.contact ? LOOKUP_CACHE_MS : NOT_CONTACT_CACHE_MS)) return hit.contact;
   const contact = await (portalLookupFn ?? portalLookup)(phone);
   // Only clean answers are cached — an error must be retried on the next message.
   lookupCache.set(phone, { at: now, contact });
