@@ -282,13 +282,19 @@ export const X2_FREE_TEXT = {
       'אפשר לשלוח בקשה חדשה כבר עכשיו.',
       VOICE_LINE,
     ]
-    : [`התשלום על ${String(p.addon).trim()} התקבל, תודה! מתחילים לעבוד על זה, ואעדכן כשזה באתר.`, VOICE_LINE]).join('\n'),
+    // A third sketch (addon_key extra_sketch): the direction question; the next message goes to Booster (x2-sketch.js).
+    : extraSketch(p) ? [SKETCH_DIRECTION_ASK, VOICE_LINE]
+      : [`התשלום על ${String(p.addon).trim()} התקבל, תודה! מתחילים לעבוד על זה, ואעדכן כשזה באתר.`, VOICE_LINE]).join('\n'),
 };
 
 // The payment link of a third sketch (spec 2026-12-23 §6; Booster sends addon_key): the way back to sketches 1 and 2.
 // Proposed wording, waiting for Diva's approval.
 export const extraSketch = (p) => p?.addon_key === 'extra_sketch';
 export const EXTRA_SKETCH_BACK = 'התחרטתם? אפשר עדיין לבחור באחת משתי הסקיצות.';
+// After its payment: the direction question, and the answer once Booster kept the direction (spec 2026-12-23 §6).
+// Proposed wording, waiting for Diva's approval.
+export const SKETCH_DIRECTION_ASK = 'התשלום התקבל, תודה! כדי שהסקיצה הנוספת תפגע בול: מה לא התחבר לכם בשתי הסקיצות, ומה הייתם רוצים לראות אחרת? (סגנון, צבעים, אתר שאהבתם…)';
+export const SKETCH_DIRECTION_DONE = 'תודה, רשמתי! הסקיצה הנוספת תגיע לכאן עד 48 שעות בימי עסקים.';
 
 // "בקשה אחת" / "3 בקשות" — a request's size, and what is left of the month (also the template params).
 export const unitsText = (n) => (Number(n) === 1 ? 'בקשה אחת' : `${Number(n)} בקשות`);

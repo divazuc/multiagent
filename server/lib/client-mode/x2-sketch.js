@@ -8,6 +8,9 @@
 //                                          portal's list) and "הקישור בדרך"; Booster pulls it and sends the payment
 //                                          link (x2_addon_pay, with "סקיצה 1" · "סקיצה 2" back). A second tap → "כבר
 //                                          הזמנתם". The list or the portal fails → a line to Diva, the client "העברתי לדיוה"
+//   Booster's x2_addon_paid of the extra sketch (x2-outbox.js) → the direction question; the next text or voice
+//                                          (handler.js) → Booster's 'direction' (one task "סקיצה 3") → "רשמתי, עד 48
+//                                          שעות". Booster down → kept and retried (x2-confirm.js), "אני רק מוודאת"
 //   "יש לי תיקונים" / the old "רוצים תיקונים" → the changes question, a free answer; changes open only after a
 //                                          choice: Booster's no_sketch_chosen → the choice again, three buttons
 //   the next text or voice after either question (handler.js) → notes; "הכל מושלם" in words → approve
@@ -17,7 +20,7 @@
 // Booster refused or is down → the client gets a short "passed to Diva" and Diva a line
 // with what the client chose or wrote, so nothing the client said is lost.
 import { normalizeIlPhone } from '../booster-client.js';
-import { X2_BUTTONS as B, VOICE_LINE } from './x2-texts.js';
+import { X2_BUTTONS as B, VOICE_LINE, SKETCH_DIRECTION_DONE, X2_CONFIRM_PENDING } from './x2-texts.js';
 import { cleanAddons, priceText } from './x2-addons.js';
 
 // client_messages.message_type of a question whose next message is the notes.
@@ -35,6 +38,7 @@ export const SKETCH_FAILED = 'תודה! העברתי לדיוה, והיא תעד
 export const EXTRA_KEY = 'extra_sketch';
 export const SKETCH_EXTRA_TYPE = 'sketch_extra_ordered';
 export const SKETCH_EXTRA_ORDERED = 'מעולה! הקישור לתשלום יגיע לכאן בעוד רגע. אחרי התשלום אשאל אתכם מה לשנות בכיוון, והסקיצה הנוספת תגיע עד 48 שעות בימי עסקים.';
+export const SKETCH_DIRECTION_TYPE = 'sketch_direction_question';
 export const SKETCH_EXTRA_AGAIN = 'כבר הזמנתם סקיצה נוספת, הקישור לתשלום נמצא למעלה בשיחה.';
 
 const TAPS = new Set(['x2s:1', 'x2s:2', 'x2s:extra', 'x2s:notes', 'x2s:fix', 'x2s:ok']);
@@ -84,6 +88,7 @@ async function portalOf(contact, phone) {
   const c = contact.clients[0];
   return makePortalTools({ phone, clientRef: c.client_ref, who: c.client_name ?? c.contact_name ?? 'לקוח' });
 }
+const saveDirection = async (args) => (deps.saveDirection ?? (await import('./x2-confirm.js')).saveDirection)(args);
 const toBooster = async (args) => (deps.sketch ?? (await import('../booster-client.js')).sketchX2Lead)(args);
 
 async function reply(out, { businessId, from, contact, text, buttons = null, type = 'text' }) {
@@ -185,4 +190,41 @@ export async function recordSketchNotes({ businessId, from, contact, note, messa
   await out.notify(`⚠️ ${whoOf(contact, from)} כתב/ה תיקונים לסקיצות, והם לא נרשמו בבוסטר (${r.error}):\n${note}`).catch(() => {});
   await reply(out, { businessId, from, contact, text: SKETCH_FAILED });
   return 'failed';
+}
+
+// x2-outbox.js, after the direction question went out (or was handed to Diva): the question joins the chat's history,
+// so handler.js reads the next message as the direction.
+export async function markDirectionAsked({ businessId, to, text, waMessageId = null }) {
+  const out = await io();
+  await out.saveOut({
+    business_id: businessId, session_id: to, direction: 'out', wa_message_id: waMessageId,
+    message_type: SKETCH_DIRECTION_TYPE, text, sent_text: text, client_refs: null, handled: 'client_mode',
+  });
+}
+
+// The client's message right after the direction question (handler.js) → Booster's 'direction', which opens the one
+// task "סקיצה 3". "רשמתי" only after Booster kept it; down → kept and retried (x2-confirm.js), the 22.12 wording.
+export async function recordSketchDirection({ businessId, from, contact, note, messageId }) {
+  const out = await io();
+  const phone = normalizeIlPhone(from);
+  const who = whoOf(contact, from);
+  let r;
+  try { r = await saveDirection({ businessId, phone, text: note, messageId }); } catch (e) {
+    r = { status: 'not_kept', error: e.message };
+  }
+  if (r.status === 'saved') {
+    if (!r.repeat) await reply(out, { businessId, from, contact, text: SKETCH_DIRECTION_DONE });
+    return 'direction';
+  }
+  if (r.status === 'final') {
+    await out.notify(`🎨 ${who} כתב/ה כיוון לסקיצה הנוספת, ובוסטר לא קיבל אותו (${r.error}). לבדוק בליד ולפתוח משימת סקיצה 3 בעצמך:\n${note}`).catch(() => {});
+    await reply(out, { businessId, from, contact, text: SKETCH_FAILED });
+    return 'direction_failed';
+  }
+  await reply(out, { businessId, from, contact, text: X2_CONFIRM_PENDING });
+  const line = r.status === 'kept'
+    ? `ליזי לא הצליחה לשמור בבוסטר את הכיוון לסקיצה הנוספת (${r.error}). ללקוח נאמר שליזי מוודאת שזה נרשם. ליזי מנסה שוב כל 2 דקות עד 6 שעות, ותענה ללקוח רק אחרי שבוסטר שמר.`
+    : `ליזי לא הצליחה לשמור בבוסטר את הכיוון לסקיצה הנוספת (${r.error}), ואין ניסיון חוזר. ללקוח נאמר שליזי מוודאת שזה נרשם. לרשום בליד ולפתוח משימת סקיצה 3:\n${note}`;
+  await out.notify(`🎨 ${who}: ${line}`).catch(() => {});
+  return r.status === 'kept' ? 'direction_kept' : 'direction_not_kept';
 }

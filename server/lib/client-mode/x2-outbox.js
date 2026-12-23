@@ -170,6 +170,9 @@ export const X2_MESSAGES = {
     need: ['addon'],
     valid: (p) => !p.pack || Boolean(ilDate(p.until)),
     buttons: [],
+    // A third sketch: the direction question (x2-sketch.js). No approved template asks it, so outside the
+    // window it waits for Diva, and the client's answer still goes to Booster as the direction.
+    asksDirection: (p) => extraSketch(p) && !p.pack,
     template: (p) => (p.pack
       ? { name: 'x2_addon_paid_pack', params: [ilDate(p.until)], buttons: [] }
       : { name: 'x2_addon_paid', params: [String(p.addon).trim()], buttons: [] }),
@@ -360,6 +363,14 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
     }
   };
 
+  // A third sketch paid: from here the client's next text or voice note is the direction (x2-sketch.js).
+  const markDirection = async (waMessageId = null) => {
+    if (!def.asksDirection?.(params)) return;
+    try { await (deps.markDirectionAsked ?? (await import('./x2-sketch.js')).markDirectionAsked)({ businessId, to, text, waMessageId }); } catch (e) {
+      console.error('[x2-outbox] direction question not saved:', e.message);
+    }
+  };
+
   let res;
   let channel;
   try {
@@ -370,12 +381,13 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
         : await out.sendText({ to, text, businessId });
     } else {
       const tpl = def.template(params, env);
-      if (!templateApproved(tpl.name, env)) {
+      if (def.asksDirection?.(params) || !templateApproved(tpl.name, env)) {
         const who = `${params.name ?? 'ליד'} (${phone})`;
         await out.notify(`📭 ליזי · הודעה ל${who} לא יצאה: הוא לא כתב ב-24 השעות האחרונות, והנוסח הקבוע הזה עוד לא אושר בוואטסאפ. אפשר לשלוח בעצמך:\n\n${text}`)
           .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
         await mark({ status: 'held', channel: 'diva', reason: 'template_not_approved' });
         await markWaiting(); // Diva sends it herself; the client's answer still reaches Booster
+        await markDirection();
         return done({ status: 'held', channel: 'diva', reason: 'template_not_approved', text });
       }
       channel = 'template';
@@ -392,5 +404,6 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   }
   await mark({ status: 'sent', channel, wa_message_id: id, sent_at: new Date(now).toISOString() });
   await markWaiting();
+  await markDirection(id);
   return done({ status: 'sent', channel, wa_message_id: id });
 }

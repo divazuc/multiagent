@@ -199,3 +199,80 @@ test('answerTurn: the message after the changes question (text or a transcribed 
   assert.equal(agent.length, 0);
   assert.deepEqual([got[0].note, got[0].messageId], ['להחליף את התמונה הראשית', 'wamid.IN7']);
 });
+
+// ── The extra sketch's direction (spec 2026-12-23 §6) ───────────────────────
+function directionSetup(result) {
+  const s = setup();
+  const asked = [];
+  S._setDepsForTest({ ...S._depsForTest(), saveDirection: async (a) => { asked.push(a); return typeof result === 'function' ? result(a) : result; } });
+  return { ...s, asked };
+}
+const say = (note) => S.recordSketchDirection({ businessId: BIZ, from: FROM, contact, note, messageId: 'wamid.D1' });
+
+test('"התשלום התקבל" of the extra sketch: the direction question with the voice line (proposed wording)', () => {
+  assert.equal(X2_FREE_TEXT.x2_addon_paid({ addon: 'סקיצה נוספת', addon_key: 'extra_sketch' }), [
+    'התשלום התקבל, תודה! כדי שהסקיצה הנוספת תפגע בול: מה לא התחבר לכם בשתי הסקיצות, ומה הייתם רוצים לראות אחרת? (סגנון, צבעים, אתר שאהבתם…)',
+    'אפשר גם לכתוב או להקליט הודעה קולית.',
+  ].join('\n'));
+});
+
+test('the direction kept in Booster → "רשמתי, עד 48 שעות בימי עסקים"; the words and the message id to Booster', async () => {
+  const s = directionSetup({ status: 'saved', repeat: false });
+  assert.equal(await say('יותר צבעוני ושמח'), 'direction');
+  assert.deepEqual(s.asked, [{ businessId: BIZ, phone: '0528250088', text: 'יותר צבעוני ושמח', messageId: 'wamid.D1' }]);
+  assert.deepEqual(s.sent.map((m) => m.text), ['תודה, רשמתי! הסקיצה הנוספת תגיע לכאן עד 48 שעות בימי עסקים.']);
+  assert.equal(s.saved[0].message_type, 'text', 'the next message is no longer a direction');
+  assert.equal(s.notes.length, 0);
+});
+
+test('a repeat (Meta retry): nothing said twice', async () => {
+  const s = directionSetup({ status: 'saved', repeat: true });
+  assert.equal(await say('x'), 'direction');
+  assert.equal(s.sent.length, 0);
+});
+
+test('Booster down → the 22.12 wording "אני רק מוודאת", Diva gets the reason; no retry → Diva gets the words', async () => {
+  const k = directionSetup({ status: 'kept', error: 'timeout' });
+  assert.equal(await say('כמו האתר של המתחרה'), 'direction_kept');
+  assert.deepEqual(k.sent.map((m) => m.text), ['קיבלתי, תודה! אני רק מוודאת שזה נרשם אצלנו, ואעדכן אתכם כאן ממש בקרוב.']);
+  assert.match(k.notes[0], /מנסה שוב כל 2 דקות/);
+  const n = directionSetup({ status: 'not_kept', error: 'network' });
+  assert.equal(await say('כמו האתר של המתחרה'), 'direction_not_kept');
+  assert.match(n.notes[0], /אין ניסיון חוזר[\s\S]*כמו האתר של המתחרה/);
+});
+
+test('Booster refuses (already_given) → the approved "העברתי לדיוה", Diva gets the words', async () => {
+  const s = directionSetup({ status: 'final', error: 'already_given' });
+  assert.equal(await say('עוד משהו'), 'direction_failed');
+  assert.deepEqual(s.sent.map((m) => m.text), [S.SKETCH_FAILED]);
+  assert.match(s.notes[0], /already_given[\s\S]*עוד משהו/);
+});
+
+test('markDirectionAsked: the question joins the chat history as sketch_direction_question', async () => {
+  const s = setup();
+  await S.markDirectionAsked({ businessId: BIZ, to: FROM, text: 'שאלה', waMessageId: 'wamid.Q' });
+  assert.deepEqual([s.saved[0].session_id, s.saved[0].message_type, s.saved[0].wa_message_id, s.saved[0].direction], [FROM, 'sketch_direction_question', 'wamid.Q', 'out']);
+});
+
+test('answerTurn: the message after the direction question is the direction, no agent', async () => {
+  const at = (ago) => new Date(Date.now() - ago).toISOString();
+  const agent = [];
+  const got = [];
+  h._setDbForTest({
+    async recentRows() {
+      return [
+        { direction: 'out', sent_text: 'שאלת הכיוון', message_type: S.SKETCH_DIRECTION_TYPE, created_at: at(60_000) },
+        { direction: 'in', text: 'משהו יותר מינימליסטי', handled: 'client_mode', wa_message_id: 'wamid.IN9', created_at: at(1_000) },
+      ];
+    },
+    async requestOfSent() { return null; },
+    async saveOut() {},
+  });
+  h._setDepsForTest({
+    standdown: async () => false, send: async () => ({}), agent: async (a) => { agent.push(a); return { reply: 'x' }; },
+    sketch: { SKETCH_NOTES_TYPE: S.SKETCH_NOTES_TYPE, SKETCH_DIRECTION_TYPE: S.SKETCH_DIRECTION_TYPE, recordSketchDirection: async (a) => { got.push(a); } },
+  });
+  assert.equal(await h.answerTurn({ businessId: BIZ, from: FROM, contact }), null);
+  assert.equal(agent.length, 0);
+  assert.deepEqual([got[0].note, got[0].messageId], ['משהו יותר מינימליסטי', 'wamid.IN9']);
+});

@@ -42,11 +42,13 @@ function world({ optedOut = false, extended = false, on = true, approved = '', l
   const rows = new Map();
   const sent = [];
   const notes = [];
+  const directions = [];
   let now = T0;
   let n = 0;
   const msg = () => (sendOk ? { messages: [{ id: `wamid.${++n}` }] } : { error: { code: 131047 } });
   ob._setDepsForTest({
     now: () => now,
+    markDirectionAsked: async (a) => { directions.push(a); },
     env: { LIZI_X2_REMINDERS: on ? 'on' : '', LIZI_X2_BUSINESS_ID: BIZ, LIZI_X2_TEMPLATES: approved },
     db: {
       async getEvent(id) { if (logDown) throw new Error('down'); return rows.get(id) ?? null; },
@@ -70,7 +72,7 @@ function world({ optedOut = false, extended = false, on = true, approved = '', l
   let ev = 0;
   const push = (key, { params = PARAMS[key], lead = {}, id = `ev-${++ev}` } = {}) =>
     ob.deliverX2Message({ eventId: id, payload: { key, params }, lead: { phone: PHONE, name: 'דיוה', status: 'x2_filling', ...lead } });
-  return { rows, sent, notes, push, setNow: (t) => { now = t; } };
+  return { rows, sent, notes, directions, push, setNow: (t) => { now = t; } };
 }
 
 test('off by default: 409 off, nothing sent — Booster keeps its ready message', async () => {
@@ -411,4 +413,25 @@ test('the change is on the site: "עלה לאתר" with the link (Diva 16.12)', 
   const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
   await w.push('x2_change_live');
   assert.match(w.sent.at(-1).text, /השינוי "החלפת תמונה" עלה לאתר: https:\/\/example\.com/);
+});
+
+test('the extra sketch paid (addon_key): the direction question, and the chat marks it so the answer goes to Booster', async () => {
+  const lead = { status: 'x2_sketches' };
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+  const r = await w.push('x2_addon_paid', { lead, params: { addon: 'סקיצה נוספת', addon_key: 'extra_sketch' } });
+  assert.deepEqual([r.body.status, r.body.channel], ['sent', 'text']);
+  assert.match(w.sent[0].text, /^התשלום התקבל, תודה! כדי שהסקיצה הנוספת תפגע בול/);
+  assert.equal(w.sent[0].buttons, undefined);
+  assert.deepEqual(w.directions, [{ businessId: BIZ, to: TO, text: w.sent[0].text, waMessageId: r.body.wa_message_id }]);
+  // Other add-ons: no question, no mark.
+  await w.push('x2_addon_paid', { lead, params: { addon: 'בלוג', addon_key: 'blog' } });
+  assert.equal(w.directions.length, 1);
+  // Outside the window no approved template asks for the direction: held for Diva with the question, still marked.
+  const t = world({ approved: 'x2_addon_paid' });
+  const held = await t.push('x2_addon_paid', { lead, params: { addon: 'סקיצה נוספת', addon_key: 'extra_sketch' } });
+  assert.deepEqual([held.body.status, held.body.reason], ['held', 'template_not_approved']);
+  assert.equal(t.sent.length, 0);
+  assert.match(t.notes[0], /כדי שהסקיצה הנוספת תפגע בול/);
+  assert.equal(t.directions.length, 1);
+  assert.equal(t.directions[0].waMessageId, null);
 });
