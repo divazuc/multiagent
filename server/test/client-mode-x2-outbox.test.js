@@ -509,4 +509,5 @@ test('statuses webhook: only failed entries with an id reach the log, with their
   assert.deepEqual(seen, [{ waMessageId: 'wamid.b', code: 131047 }]);
   await wh.handleFailedStatuses({ messages: [{ id: 'x', type: 'text' }] }, async () => { throw new Error('not called'); });
   await wh.handleFailedStatuses(value, async () => { throw new Error('db down'); }); // logged, never thrown
+  await wh.handleFailedStatuses({ statuses: 'bad' }, async () => { throw new Error('not called'); });
 });

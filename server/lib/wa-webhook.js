@@ -106,15 +106,15 @@ export async function sendUnsupportedFallback(value) {
 // message Lizi sent to an express lead that WhatsApp could not deliver is
 // marked failed and Diva gets one line. Anything else: nothing.
 export function failedStatuses(value) {
-  return (value?.statuses ?? [])
+  return (Array.isArray(value?.statuses) ? value.statuses : [])
     .filter((s) => s?.status === 'failed' && s.id)
     .map((s) => ({ waMessageId: s.id, code: s.errors?.[0]?.code ?? null }));
 }
 
 export async function handleFailedStatuses(value, note = null) {
-  const failed = failedStatuses(value);
-  if (!failed.length) return;
   try {
+    const failed = failedStatuses(value);
+    if (!failed.length) return;
     const fn = note ?? (await import('./client-mode/x2-outbox.js')).noteDeliveryFailed;
     for (const f of failed) await fn(f);
   } catch (e) {
