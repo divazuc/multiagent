@@ -7,15 +7,15 @@ export default [
     id: 'x2-83', row: 'deleted', name: 'חוזר אחרי 31 יום (הטיוטה נמחקה): כל הודעה פותחת התחלה חדשה עם קוד',
     world: W(), steps: [
       enter(),
-      { tick: 31 * DAY, say: 'היי, חזרתי', cell: 'hi', expect: { match: '^היי, נעים מאוד', codes: 2 } },
+      { tick: 31 * DAY, say: 'היי, חזרתי', cell: 'hi', expect: { match: '^היי, נעים מאוד', codes: 0 } },
     ],
   },
   {
     id: 'x2-84', row: 'deleted', name: 'אחרי מחיקה: טקסט, מחיר, הקלטה, תמונה, כפתור ישן, לחיצה כפולה ובקשה לדיוה',
     world: W(), steps: [
       enter(),
-      { tick: 31 * DAY, say: 'רציתי לחזור לתהליך', cell: 'free', expect: { match: '^היי, נעים מאוד', codes: 2 } },
-      { tick: 31 * DAY, say: 'כמה זה עולה עכשיו?', cell: 'price', expect: { match: '^היי, נעים מאוד', codes: 3 } },
+      { tick: 31 * DAY, say: 'רציתי לחזור לתהליך', cell: 'free', expect: { match: '^היי, נעים מאוד', codes: 0 } },
+      { tick: 31 * DAY, say: 'כמה זה עולה עכשיו?', cell: 'price', expect: { match: '^היי, נעים מאוד', codes: 0 } },
       { tick: 31 * DAY, voice: 'היי, אני חוזר בקשר לאתר, אפשר להתחיל מחדש?', cell: 'voice', expect: { match: '^היי, נעים מאוד' } },
       { tick: 31 * DAY, image: true, cell: 'image', expect: { match: '^היי, נעים מאוד' } },
       { tick: 31 * DAY, tap: ['x2:start', 'יאללה, מתחילים'], cell: 'old', expect: { back: 'link' } },
@@ -43,9 +43,9 @@ export default [
     id: 'x2-87', row: 'sketches', name: 'כל הדרך בשיחה אחת: מהאתר, שאלון, תשלום, אישור, סקיצות, בחירה, תיקון, שינוי מוכן ובאוויר',
     world: W({ xState: XSTATE }), steps: [
       enter(),
-      { tick: 11 * MIN, tap: ['x2:start', 'יאללה, מתחילים'], expect: { back: 'link', codes: 2 } },
+      { tick: 11 * MIN, tap: ['x2:start', 'יאללה, מתחילים'], expect: { back: 'link', codes: 1 } },
       { stage: 'pay', tick: HOUR, booster: EV.materials_done, expect: { buttons: ['x2:paylink', 'x2:fix', 'x2:question'] } },
-      { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], expect: { back: 'link', codes: 3 } },
+      { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], expect: { back: 'link', codes: 2 } },
       { stage: 'paid', tick: HOUR, booster: EV.paid_confirm, expect: { buttons: ['x2p:go', 'x2p:more'] } },
       { tap: ['x2p:go', 'מאושר, נצא לדרך'], expect: { key: 'X2_CONFIRM_STARTED' } },
       // The sketches in the works (tester 4b #3, fixed 23.12): the approved "already started", not "not sure".

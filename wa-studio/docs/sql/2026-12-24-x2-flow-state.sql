@@ -1,0 +1,23 @@
+-- The approved flowchart of 23.12 before the subscription (Diva approved the wordings 23.12 22:12).
+--
+-- server/lib/client-mode/x2-entry.js keeps, per express lead:
+--   talk_diva_at / talk_diva_sent_at — "לדבר עם דיוה" ([חדש 6]): the first message after it goes to Diva, then Lizi
+--                                      is quiet until "לחזור לתהליך" (or a day later)
+--   diva_question_at / diva_wait_at  — a specific question sent to Diva ([חדש 40]) and "לא, קודם תשובה מדיוה"
+--                                      ([חדש 41]: no reminders while waiting)
+--   unclear_count                    — unclear messages in a row ([חדש 25] from the second, a line to Diva from the third)
+--   ask_at                           — "יש לי שאלה": a voice or a photo in the next 30 minutes is the question
+-- Before this runs: the session save fails and is logged; the lead still gets the answers of each message.
+-- Run after 2026-12-01-x2-sessions.sql.
+--
+-- NOT yet applied to production.
+begin;
+
+alter table x2_sessions add column if not exists talk_diva_at timestamptz;
+alter table x2_sessions add column if not exists talk_diva_sent_at timestamptz;
+alter table x2_sessions add column if not exists diva_question_at timestamptz;
+alter table x2_sessions add column if not exists diva_wait_at timestamptz;
+alter table x2_sessions add column if not exists unclear_count integer not null default 0;
+alter table x2_sessions add column if not exists ask_at timestamptz;
+
+commit;

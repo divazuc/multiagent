@@ -2,7 +2,7 @@
 // and every kind of first message (row "לא התחיל" of the mapping §5).
 import { W, SITE, enter, FLOW, MIN, BACK_PRE } from '../x2-catalog.js';
 
-const welcome = { match: '^היי, נעים מאוד', buttons: ['x2:start', 'x2:question'], codes: 1 };
+const welcome = { match: '^היי, נעים מאוד', buttons: ['x2:start', 'x2:question'], codes: 0 };
 
 export default [
   {
@@ -21,15 +21,15 @@ export default [
     id: 'x2-04', row: 'new', name: '"יאללה, מתחילים" בתוך 10 דקות: הקישור שוב, הקוד בתוקף, בלי "הכל עובד"',
     world: W(), steps: [
       enter(),
-      { tick: 2 * MIN, tap: ['x2:start', 'יאללה, מתחילים'], expect: { match: 'בתוקף 10 דקות', codes: 1, back: 'link' } },
-      { tick: MIN, tap: ['x2:start', 'יאללה, מתחילים'], notBuilt: FLOW.noAllGood, expect: { buttons: ['x2:code', 'x2:question'] } },
+      { tick: 2 * MIN, tap: ['x2:start', 'יאללה, מתחילים'], expect: { match: 'קוד הכניסה מגיע אליכם בהודעה הבאה, והוא תקף ל-10 דקות', codes: 1, back: 'link' } },
+      { tick: MIN, tap: ['x2:start', 'יאללה, מתחילים'], expect: { match: 'הקוד נמצא בהודעה הקודמת', codes: 1, buttons: ['x2:code', 'x2:question'] } },
     ],
   },
   {
     id: 'x2-05', row: 'new', name: '"יאללה, מתחילים" אחרי שהקוד פג: קישור וקוד חדש',
     world: W(), steps: [
       enter(),
-      { tick: 11 * MIN, tap: ['x2:start', 'יאללה, מתחילים'], expect: { match: 'קוד כניסה חדש', codes: 2, back: 'link' } },
+      { tick: 11 * MIN, tap: ['x2:start', 'יאללה, מתחילים'], expect: { match: 'קוד הכניסה מגיע אליכם בהודעה הבאה', codes: 1, back: 'link' } },
     ],
   },
   {
@@ -46,13 +46,14 @@ export default [
     world: W(), steps: [
       enter(),
       { tap: ['x2:code', 'לשלוח קוד חדש'], expect: { codes: 1 } },
-      { tick: 2 * MIN, tap: ['x2:code', 'לשלוח קוד חדש'], expect: { match: 'קוד כניסה חדש', codes: 2 } },
+      { tick: 2 * MIN, tap: ['x2:code', 'לשלוח קוד חדש'], expect: { match: 'קוד הכניסה מגיע אליכם בהודעה הבאה', codes: 2 } },
     ],
   },
   {
     id: 'x2-08', row: 'new', name: 'הגבלת הקודים (3 בשעה): "כבר נשלחו כמה קודים", עם כפתור לשלוח שוב',
     world: W(), steps: [
       enter(),
+      { tick: 2 * MIN, tap: ['x2:code', 'לשלוח קוד חדש'], expect: { codes: 1 } },
       { tick: 2 * MIN, tap: ['x2:code', 'לשלוח קוד חדש'], expect: { codes: 2 } },
       { tick: 2 * MIN, tap: ['x2:code', 'לשלוח קוד חדש'], expect: { codes: 3 } },
       { tick: 2 * MIN, tap: ['x2:code', 'לשלוח קוד חדש'], expect: { key: 'X2_CODE_WAIT', codes: 3, answered: true } },
@@ -114,7 +115,8 @@ export default [
   {
     id: 'x2-19', row: 'new', name: 'שליחת הקוד נכשלה: "לא בטוחה", שורה לדיוה, ואפשר לבקש קוד שוב',
     world: W(), steps: [
-      { fail: { codes: 'error' }, say: SITE, cell: 'down', expect: { answered: true, diva: true } },
+      { say: SITE, expect: { answered: true, codes: 0 } },
+      { fail: { codes: 'error' }, tick: MIN, tap: ['x2:start', 'יאללה, מתחילים'], cell: 'down', expect: { answered: true, diva: true } },
       { fail: { codes: null }, tick: 2 * MIN, tap: ['x2:code', 'לשלוח קוד חדש'], expect: { codes: 1, back: 'link' } },
     ],
   },

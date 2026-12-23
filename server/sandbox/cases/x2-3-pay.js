@@ -10,7 +10,7 @@ export default [
     world: W(), steps: [
       enter(),
       { ...pay, tick: HOUR, booster: EV.materials_done, expect: { match: 'נשאר רק התשלום', titles: ['כן, לשלוח קישור', 'לתקן תשובה', 'יש לי שאלה'], noVoice: true }, notBuilt: FLOW.fixAnswer },
-      { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], expect: { back: 'link', codes: 2 } },
+      { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], expect: { back: 'link', codes: 1 } },
     ],
   },
   {
@@ -51,7 +51,7 @@ export default [
     world: W(), steps: [
       enter(),
       { ...pay, tick: HOUR, say: 'אני עוד מתלבט', cell: 'free', notBuilt: FLOW.midFlow, expect: { answered: true, back: BACK_PRE } },
-      { tick: HOUR, say: 'יש הנחה אם משלמים שנה מראש?', cell: 'price', notBuilt: FLOW.askDiva, expect: { answered: true, diva: true, back: BACK_PRE } },
+      { tick: HOUR, say: 'יש הנחה אם משלמים שנה מראש?', cell: 'price', expect: { answered: true, diva: true, back: BACK_PRE } },
       { tick: HOUR, voice: 'יש אפשרות לשלם בתשלומים?', cell: 'voice', expect: { answered: true, back: BACK_PRE } },
       { image: true, cell: 'image', expect: { answered: true, back: BACK_PRE } },
     ],
@@ -61,10 +61,10 @@ export default [
     world: W(), steps: [
       enter(),
       { ...pay, tick: HOUR, say: 'אפשר לדבר עם דיוה לפני שאני משלם?', cell: 'diva', expect: { diva: true, match: 'אני מעבירה את זה לדיוה' } },
-      { tick: HOUR, fail: { booster: 'down' }, say: SITE, cell: 'down', expect: { back: 'link', codes: 2 } },
+      { tick: HOUR, fail: { booster: 'down' }, say: SITE, cell: 'down', expect: { back: 'link', codes: 1 } },
       { fail: { booster: null }, tick: 2 * MIN, booster: EV.materials_done, expect: { answered: true } },
-      { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], expect: { codes: 3 } },
-      { tap: ['x2:paylink', 'כן, לשלוח קישור'], cell: 'double', expect: { codes: 3 } },
+      { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], expect: { codes: 2 } },
+      { tap: ['x2:paylink', 'כן, לשלוח קישור'], cell: 'double', expect: { codes: 2 } },
     ],
   },
   {
@@ -77,7 +77,7 @@ export default [
       { voice: true, cell: 'voice', expect: { answered: true } },
       { image: true, cell: 'image', expect: { answered: true } },
       { tick: 11 * MIN, tap: ['x2:start', 'יאללה, מתחילים'], cell: 'old', expect: { back: 'link' } },
-      { tap: ['x2:start', 'יאללה, מתחילים'], cell: 'double', expect: { codes: 3 } },
+      { tap: ['x2:start', 'יאללה, מתחילים'], cell: 'double', expect: { codes: 2 } },
       { say: 'אני רוצה שדיוה תחזור אליי', cell: 'diva', expect: { diva: true } },
       { fail: { booster: 'down' }, tick: HOUR, say: 'להמשיך', cell: 'down', expect: { back: 'link' } },
     ],

@@ -188,7 +188,9 @@ async function replySaved(out, { to, businessId, saved }) {
   if (!saved.length) return direction ? 'direction' : null;
   const confirm = saved.find((s) => s.item.action === 'confirm');
   if (confirm) {
-    await out.sendText({ to, text: confirm.data.already ? X2_CONFIRM_ALREADY : X2_CONFIRM_STARTED, businessId });
+    // [חדש 33]: the sketches started, with "שליחת חומרים" (x2-taps.js answers it).
+    if (confirm.data.already) await out.sendText({ to, text: X2_CONFIRM_ALREADY, businessId });
+    else await out.sendButtons({ to, text: X2_CONFIRM_STARTED, buttons: [B.addMaterials], businessId });
     return 'started';
   }
   if (saved.some((s) => !s.data.repeat)) {

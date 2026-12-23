@@ -28,7 +28,7 @@
 import { normalizeIlPhone } from '../booster-client.js';
 import { waPhone, inWindow } from './updates.js';
 import { X2_PREPAID_STATUSES } from './x2-entry.js';
-import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate, sketchLink, extraSketch } from './x2-texts.js';
+import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate, sketchLink, extraSketch, SKETCH_NO_NOTES } from './x2-texts.js';
 
 export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
 
@@ -177,6 +177,8 @@ export const X2_MESSAGES = {
     need: ['addon'],
     valid: (p) => !p.pack || Boolean(ilDate(p.until)),
     buttons: [],
+    // A third sketch: [חדש 35] with "להתחיל בלי הערות" — its title is the direction (handler.js → x2-sketch.js).
+    buttonsOf: (p) => (extraSketch(p) && !p.pack ? [SKETCH_NO_NOTES] : []),
     // A third sketch: the direction question (x2-sketch.js). No approved template asks it, so outside the
     // window it waits for Diva, and the client's answer still goes to Booster as the direction.
     asksDirection: (p) => extraSketch(p) && !p.pack,

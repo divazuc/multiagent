@@ -9,14 +9,14 @@ export default [
     id: 'x2-20', row: 'filling', name: 'חוזר אחרי 3 ימים עם ההודעה מהאתר: קישור וקוד חדש, ממשיכים מאיפה שעצרו',
     world: W(), steps: [
       enter(),
-      { ...filling, tick: 3 * DAY, say: SITE, expect: { codes: 2, back: 'link', noVoice: true } },
+      { ...filling, tick: 3 * DAY, say: SITE, expect: { codes: 1, back: 'link', noVoice: true } },
     ],
   },
   {
     id: 'x2-21', row: 'filling', name: '"להמשיך" באמצע השאלון: הקישור וקוד',
     world: W(), steps: [
       enter(),
-      { ...filling, tick: HOUR, say: 'אפשר להמשיך?', expect: { back: 'link', codes: 2 } },
+      { ...filling, tick: HOUR, say: 'אפשר להמשיך?', expect: { back: 'link', codes: 1 } },
     ],
   },
   {
@@ -27,20 +27,20 @@ export default [
     ],
   },
   {
-    id: 'x2-23', row: 'filling', name: 'שאלת מחיר באמצע השאלון: שורה לדיוה, והלקוח נשאל אם להמשיך בינתיים',
+    id: 'x2-23', row: 'filling', name: 'שאלה על כתובת באמצע השאלון: התשובה מהרשימה ואז איפה עצרנו, בלי שורה לדיוה (תרשים 23.12)',
     world: W(), steps: [
       enter(),
-      { ...filling, tick: HOUR, say: 'כמה עולה דומיין משלי?', cell: 'price', notBuilt: FLOW.askDiva, expect: { answered: true, diva: true, back: BACK_PRE, noVoice: true } },
+      { ...filling, tick: HOUR, say: 'כמה עולה דומיין משלי?', cell: 'price', expect: { match: 'כתובת חדשה ב-100 ₪', diva: false, back: BACK_PRE, noVoice: true } },
     ],
   },
   {
     id: 'x2-24', row: 'filling', name: '"היי" באמצע: התפריט; מצב האתר; להשלים; יש לי שאלה',
     world: W(), steps: [
       enter(),
-      { ...filling, tick: HOUR, say: 'היי', cell: 'hi', expect: { buttons: ['x2m:status', 'x2m:resume', 'x2m:question'] } },
+      { ...filling, tick: HOUR, say: 'היי', cell: 'hi', expect: { match: 'רק מזכירה שאנחנו עדיין באמצע התהליך', buttons: ['x2:start', 'x2:question', 'x2:optout'] } },
       { row: ['x2m:status', 'מה מצב האתר'], expect: { match: 'בשלב 1 מתוך 6', buttons: ['x2m:resume', 'x2m:question'] } },
-      { tick: 2 * MIN, tap: ['x2m:resume', 'להשלים עכשיו'], expect: { back: 'link', codes: 2 } },
-      { row: ['x2m:question', 'יש לי שאלה'], expect: { match: 'מה השאלה' } },
+      { tick: 2 * MIN, tap: ['x2m:resume', 'להשלים עכשיו'], expect: { back: 'link', codes: 1 } },
+      { row: ['x2m:question', 'יש לי שאלה'], expect: { match: 'על מה השאלה' } },
     ],
   },
   {
@@ -62,9 +62,10 @@ export default [
     id: 'x2-27', row: 'filling', name: 'לדבר עם דיוה באמצע: העברה ושורה; "כן, אכתוב" ואז הודעה: הלקוח מקבל אישור',
     world: W(), steps: [
       enter(),
-      { ...filling, tick: HOUR, say: 'אפשר שדיוה תתקשר אליי?', cell: 'diva', expect: { match: 'אני מעבירה את זה לדיוה', diva: true, buttons: ['x2h:write', 'x2h:no'] } },
-      { tap: ['x2h:write', 'כן, אכתוב'], notBuilt: FLOW.buttonsOnly, expect: { match: 'מה להעביר לדיוה', noVoice: true } },
-      { say: 'רציתי לשאול על חנות', notBuilt: FLOW.answered, expect: { answered: true, diva: true } },
+      { ...filling, tick: HOUR, say: 'אפשר שדיוה תתקשר אליי?', cell: 'diva', expect: { match: 'כתבו לי כאן על מה מדובר', diva: true, buttons: ['x2d:back'] } },
+      { say: 'רציתי לשאול על חנות', expect: { diva: true } },
+      { tap: ['x2d:back', 'לחזור לתהליך'], expect: { back: BACK_PRE } },
+      { tap: ['x2h:write', 'כן, אכתוב'], cell: 'old', expect: { match: 'מה להעביר לדיוה', noVoice: true } },
     ],
   },
   {
@@ -98,8 +99,8 @@ export default [
     id: 'x2-31', row: 'filling', name: 'בוסטר למטה באמצע השאלון: "להמשיך" עדיין נותן קישור וקוד',
     world: W(), steps: [
       enter(),
-      { ...filling, tick: HOUR, fail: { booster: 'down' }, say: 'להמשיך', cell: 'down', expect: { back: 'link', codes: 2 } },
-      { tap: ['x2:start', 'יאללה, מתחילים'], cell: 'double', expect: { codes: 2 } },
+      { ...filling, tick: HOUR, fail: { booster: 'down' }, say: 'להמשיך', cell: 'down', expect: { back: 'link', codes: 1 } },
+      { tap: ['x2:start', 'יאללה, מתחילים'], cell: 'double', expect: { codes: 1 } },
     ],
   },
   {
@@ -107,7 +108,7 @@ export default [
     world: W(), steps: [
       enter(),
       { ...filling, tick: HOUR, booster: EV.materials_daily, expect: { buttons: ['x2:start', 'x2:question', 'x2:optout'] } },
-      { tick: 11 * MIN, tap: ['x2:start', 'להשלים עכשיו'], expect: { back: 'link', codes: 2 } },
+      { tick: 11 * MIN, tap: ['x2:start', 'להשלים עכשיו'], expect: { back: 'link', codes: 1 } },
     ],
   },
   {
@@ -161,7 +162,7 @@ export default [
       { ...filling, tick: HOUR, say: 'הסר', expect: { key: 'X2_OPTED_OUT', booster: 'optOutLead' } },
       { tick: HOUR, say: 'היי', cell: 'hi', expect: { answered: true, back: BACK_PRE } },
       { say: 'הסר', cell: 'double', expect: { key: 'X2_OPTED_OUT' } },
-      { tick: HOUR, say: 'בעצם יש לי שאלה על המחיר', cell: 'price', notBuilt: FLOW.askDiva, expect: { answered: true, diva: true, back: BACK_PRE } },
+      { tick: HOUR, say: 'בעצם יש לי שאלה על המחיר', cell: 'price', expect: { answered: true, diva: false, back: BACK_PRE } },
       { say: 'סתם משהו', cell: 'free', notBuilt: FLOW.midFlow, expect: { answered: true, back: BACK_PRE } },
     ],
   },
@@ -182,7 +183,7 @@ export default [
       enter(),
       { ...filling, tick: HOUR, booster: EV.purge_d1, expect: { answered: true } },
       { tap: ['x2:later', 'להתחיל מחדש בהמשך'], expect: { key: 'X2_LATER' } },
-      { tick: DAY, say: 'קוד חדש', expect: { back: 'link', codes: 2 } },
+      { tick: DAY, say: 'קוד חדש', expect: { back: 'link', codes: 1 } },
     ],
   },
 ];

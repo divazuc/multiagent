@@ -38,8 +38,11 @@ import { normalizeIlPhone } from '../booster-client.js';
 import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
 import { SKETCH_FAILED } from './x2-sketch.js';
 import {
-  x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
-  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT,
+  x2Welcome, x2Resume, x2PayLink, X2_CODE_WAIT, X2_UNSURE,
+  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT,
+  X2_QUESTIONS_ASK, X2_QUESTIONS_BUTTON, X2_QUESTION_ROWS, X2_QUESTION_AFTER_BUTTONS, X2_QUESTION_ANSWERS, faqOn, faqTopic,
+  isQuestion, X2_TALK_DIVA, X2_TALK_DIVA_BUTTONS, TALK_DIVA_HOURS, X2_DIVA_QUESTION, X2_DIVA_QUESTION_BUTTONS, X2_DIVA_WAIT,
+  REMIND_OPENING, whereStopped, X2_STUCK, X2_STUCK_DIVA,
   WELCOME_BUTTONS, RESEND_BUTTONS, X2_PAY_READY_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER, X2_ALL_GOOD,
   X2_FREE_TEXT, MENU_BUTTONS, stageOf, paidStatusText, X2_PAY_CHECKING, claimsPaid,
 } from './x2-texts.js';
@@ -77,7 +80,7 @@ export const wantsStart = (text) => /להתחיל אתר|רוצ\S* להתחיל/
 // question about price, refund, cancelling or "when": those keep their own answers.
 const RESUME_RE = /שאלון|להמשיך|ממשיכ|נמשיך|להתחיל|מתחיל|לחזור|לשלם|משלמ|תשלום|קישור|לינק/;
 const EDIT_RE = /(?:לעדכן|לשנות|לתקן|לערוך)[\s\S]*(?:תשוב|שאלון|פרט)/;
-const NOT_RESUME_RE = /כמה|מחיר|עלות|החזר|לבטל|ביטול|מתי|מע"?מ/;
+const NOT_RESUME_RE = /כמה|מחיר|עלות|החזר|לבטל|ביטול|מתי|מע"?מ|הנחה/;
 export const wantsResume = (text) => {
   const t = String(text ?? '');
   return (RESUME_RE.test(t) || EDIT_RE.test(t)) && !NOT_RESUME_RE.test(t);
@@ -261,6 +264,14 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     last_inbound_at: iso,
     opted_out_at: session?.opted_out_at ?? null,
     extended_at: session?.extended_at ?? null,
+    // The flowchart of 23.12 (2026-12-24-x2-flow-state.sql): the free talk with Diva ([חדש 6]), a specific question
+    // with Diva ([חדש 40]–[חדש 43]), and the unclear messages in a row ([חדש 25]).
+    talk_diva_at: session?.talk_diva_at ?? null,
+    talk_diva_sent_at: session?.talk_diva_sent_at ?? null,
+    diva_question_at: session?.diva_question_at ?? null,
+    diva_wait_at: session?.diva_wait_at ?? null,
+    unclear_count: session?.unclear_count ?? 0,
+    ask_at: session?.ask_at ?? null, // "יש לי שאלה": a voice or a photo right after it is the question
   };
   const save = async () => { try { await store.saveSession(row); } catch (e) { console.error('[x2] session save failed:', e.message); } };
   const codeGapOk = !row.last_code_at || now - Date.parse(row.last_code_at) >= CODE_GAP_MS;
@@ -345,31 +356,90 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     return 'later';
   }
 
-  // 1. The first message: the welcome, then the code.
-  if (!row.welcome_sent_at) {
+  // 1. The first message: the welcome ([חדש 1]) with its two buttons — the link and the code come after
+  //    "יאללה, מתחילים" ([חדש 30]).
+  //    A tap of "יאללה, מתחילים" / "לשלוח קוד חדש" on an old welcome (a deleted draft) is the start itself: below.
+  if (!row.welcome_sent_at && tap !== 'x2:start' && tap !== 'x2:code') {
     row.welcome_sent_at = iso;
     await save();
-    await out.sendButtons({ to: from, text: x2Welcome({ name, link }), buttons: WELCOME_BUTTONS, businessId });
+    await out.sendButtons({ to: from, text: x2Welcome({ name }), buttons: WELCOME_BUTTONS, businessId });
     if (asksForDiva(text)) {
       await out.notify('contact', `${who} פנה לליזי וביקש לדבר איתך. ההודעה: "${text.slice(0, 300)}"`);
     }
-    await codeFlow();
     return 'welcome';
   }
+  row.welcome_sent_at ??= iso;
 
-  // 2. An explicit wish to talk to Diva.
-  if (asksForDiva(text)) {
+  // Where the lead stopped ([חדש 39]): Booster's lead, read once per message.
+  let leadRead = false;
+  let leadNow = claim.lead ?? null;
+  const readLead = async () => {
+    if (leadRead || leadNow) return leadNow;
+    leadRead = true;
+    try { leadNow = await (deps.lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from); } catch (e) {
+      console.error('[x2] lead lookup failed:', e.message);
+    }
+    return leadNow;
+  };
+  const stageNow = async () => {
+    const lead = await readLead();
+    const place = placeOf(lead) === 'pay' ? 'pay' : (row.last_code_at || lead?.status === 'x2_filling') ? 'form' : 'start';
+    return whereStopped({ place, business: lead?.business ?? null, missing: lead?.requiredMissing ?? null });
+  };
+  const backToStage = async (opening = false) => {
+    const s = await stageNow();
+    await out.sendButtons({ to: from, text: opening ? `${REMIND_OPENING}\n${s.text}` : s.text, buttons: s.buttons, businessId });
+  };
+  const clearTalk = () => { row.talk_diva_at = null; row.talk_diva_sent_at = null; };
+
+  // 1b. Back to the process: "לחזור לתהליך" ([חדש 6]), "להמשיך בתהליך" ([חדש 5]), "כן, להמשיך בתהליך" ([חדש 40]).
+  if (tap === 'x2d:back' || tap === 'x2q:back' || tap === 'x2k:go') {
+    clearTalk();
+    row.diva_wait_at = null;
+    row.unclear_count = 0;
     await save();
-    if (menusOn) await out.sendButtons({ to: from, text: X2_HUMAN_MSG, buttons: X2_HUMAN_BUTTONS, businessId });
-    else await out.sendText({ to: from, text: X2_HANDOFF_DIVA, businessId });
-    await out.notify('contact', `${who} מבקש שתיצרי איתו קשר. ההודעה: "${text.slice(0, 300)}"`);
-    return 'handoff';
+    await backToStage();
+    return 'back';
+  }
+  // 1c. "לא, קודם תשובה מדיוה" ([חדש 41]): no reminders while Diva's answer is waited for (x2-outbox.js reads diva_wait_at).
+  if (tap === 'x2k:wait') {
+    row.diva_wait_at = iso;
+    await save();
+    await out.sendText({ to: from, text: X2_DIVA_WAIT, businessId });
+    return 'diva_wait';
   }
 
-  // 3. "יש לי שאלה"
-  if (tap === 'x2:question' || menuId === 'x2m:question') {
+  // 2. An explicit wish to talk to Diva, or "לדבר עם דיוה" from the list ([חדש 6]): the first message after it goes to
+  //    her, then Lizi is quiet until "לחזור לתהליך" (or a day later).
+  if (asksForDiva(text) || tap === 'x2q:diva' || menuId === 'x2q:diva') {
+    row.talk_diva_at = iso;
+    row.talk_diva_sent_at = null;
+    row.unclear_count = 0;
     await save();
-    await out.sendText({ to: from, text: X2_ASK, businessId });
+    await out.sendButtons({ to: from, text: X2_TALK_DIVA, buttons: X2_TALK_DIVA_BUTTONS, businessId });
+    await out.notify('contact', `${who} מבקש/ת לדבר איתך${tap ? '' : `. ההודעה: "${text.slice(0, 300)}"`}`);
+    return 'handoff';
+  }
+  // The way back into the process ends the free talk too: the site's message, a code, "להמשיך", "שילמתי".
+  const backInWords = x2 || wantsStart(text) || wantsResume(text) || asksForCode(text) || claimsPaid(text);
+  const talking = row.talk_diva_at && now - Date.parse(row.talk_diva_at) < TALK_DIVA_HOURS * 3600 * 1000;
+  if (talking && backInWords) clearTalk();
+  if (talking && !tap && !backInWords) {
+    const first = !row.talk_diva_sent_at;
+    if (first) {
+      row.talk_diva_sent_at = iso;
+      await out.notify('contact', `${who} כתב/ה לך (אחרי "לדבר עם דיוה"): "${(text || `(${message?.type ?? 'הודעה'})`).slice(0, 300)}"`);
+    }
+    await save();
+    return first ? 'diva_talk' : 'quiet';
+  }
+
+  // 3. "יש לי שאלה" / "עוד שאלה": the list of the questions ([חדש 4]).
+  if (tap === 'x2:question' || menuId === 'x2m:question' || tap === 'x2q:more') {
+    row.unclear_count = 0;
+    row.ask_at = iso;
+    await save();
+    await out.sendList({ to: from, text: X2_QUESTIONS_ASK, button: X2_QUESTIONS_BUTTON, rows: X2_QUESTION_ROWS, businessId });
     return 'ask';
   }
 
@@ -450,21 +520,58 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   }
   if (wantsCode) {
     if (!codeGapOk) { await save(); return 'quiet'; } // a code is already on its way
-    await out.sendButtons({ to: from, text: x2Resume({ link, newCode: true }), buttons: RESEND_BUTTONS, businessId });
+    // "כן, לשלוח קישור" → [חדש 3] (the link opens the summary, and from there the payment); anything else → [חדש 30].
+    const t = tap === 'x2:paylink' ? x2PayLink({ link }) : x2Resume({ link, newCode: true });
+    row.unclear_count = 0;
+    await out.sendButtons({ to: from, text: t, buttons: RESEND_BUTTONS, businessId });
     const r = await codeFlow();
     return r === 'sent' ? 'code' : r;
+  }
+
+  // 3a. A question: a row of the list, or the client's own words. One the list answers (LIZI_X2_FAQ=on, the answers
+  //     are not approved yet) → the answer and [חדש 5]; anything else → Diva ([חדש 40]), and the client chooses.
+  const rowId = message?.interactive?.list_reply?.id ?? null;
+  const media = !tap && !rowId && !String(text ?? '').trim() && ['audio', 'image', 'document', 'video'].includes(message?.type);
+  const afterAsk = row.ask_at && now - Date.parse(row.ask_at) < UNSURE_GAP_MS;
+  const topic = rowId && X2_QUESTION_ANSWERS[rowId] ? rowId
+    : (!tap && !rowId && isQuestion(text) && !claimsPaid(text)) ? (faqTopic(text) ?? 'specific')
+      : (media && afterAsk) ? 'specific' : null;
+  if (topic) {
+    row.unclear_count = 0;
+    row.ask_at = null;
+    const answer = topic !== 'specific' && faqOn(deps.env ?? process.env) ? X2_QUESTION_ANSWERS[topic]({ price: (await readLead())?.price }) : null;
+    if (answer && rowId) { // a row of the list: the answer, then "להמשיך בתהליך" · "עוד שאלה" ([חדש 5])
+      await save();
+      await out.sendButtons({ to: from, text: answer, buttons: X2_QUESTION_AFTER_BUTTONS, businessId });
+      return 'answer';
+    }
+    if (answer) { // the client's own words: the answer, then where we stopped (flowchart rules)
+      await save();
+      const s = await stageNow();
+      await out.sendButtons({ to: from, text: `${answer}\n${s.text}`, buttons: s.buttons, businessId });
+      return 'answer';
+    }
+    row.diva_question_at = iso;
+    row.diva_wait_at = null;
+    await save();
+    await out.sendButtons({ to: from, text: X2_DIVA_QUESTION, buttons: X2_DIVA_QUESTION_BUTTONS, businessId });
+    const asked = rowId ? `"${message?.interactive?.list_reply?.title ?? ''}" (מרשימת השאלות)` : media ? `(${message.type === 'audio' ? 'הקלטה' : 'קובץ'} בוואטסאפ, אחרי "יש לי שאלה")` : `"${text.slice(0, 300)}"`;
+    await out.notify('question', `${who} שאל/ה את ליזי שאלה שמחכה לתשובה שלך: ${asked}. ליזי אמרה שהעברת לך, ושאלה אם להמשיך בינתיים.`);
+    return 'diva_question';
   }
 
   // 5. The menus (E2, LIZI_X2_MENUS=on): a menu tap, "תפריט", or a message
   //    with nothing in it → the menu or its fixed answer.
   if (menusOn && menus.isWriteTap(menuId)) {
-    // "כן, אוסיף" / "כן, אכתוב": the next message goes to Diva without the sentence again.
+    // "כן, אוסיף" / "כן, אכתוב" (old messages): the next message goes to Diva as it is (unclear_count -1 marks it).
     row.last_unsure_at = iso;
+    row.unclear_count = -1;
     await save();
     await out.sendText({ to: from, text: X2_WRITE_PROMPT, businessId });
     return 'write';
   }
-  if (menusOn) {
+  // A message with nothing in it is not a menu request any more (flowchart 23.12: "כל טקסט אחר: תזכורת").
+  if (menusOn && (menuId || menus.wantsMenu(text))) {
     const done = await menus.handlePrepaidMenu({
       businessId, from, text, tap: menuId, who, name, link,
       lookupLead: deps.lookupLead,
@@ -472,15 +579,29 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     if (done) { await save(); return done; }
   }
 
-  // 6. Anything else: Diva's "not sure" sentence (once in 30 minutes) and a line to her.
-  const said = row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS;
-  if (!said) row.last_unsure_at = iso;
+  // 6. Anything else ([חדש 39], [חדש 25]): where the lead stopped, with that stage's buttons — no line to Diva. The
+  //    second unclear message in 30 minutes: "כדי שלא ניתקע"; from the third, Diva gets a line too. The message after
+  //    an old "כן, אוסיף" / "כן, אכתוב" goes to Diva, with the approved short thanks (tester 4b #2).
+  const recent = row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS;
+  const what = (text || `(${message?.type ?? 'הודעה'})`).slice(0, 300);
+  if (recent && row.unclear_count === -1) {
+    row.unclear_count = 0;
+    await save();
+    await out.sendText({ to: from, text: SKETCH_FAILED, businessId });
+    await out.notify('question', `${who} כתב/ה לליזי בזמן מילוי השאלון, אחרי "כן, אוסיף": "${what}"`);
+    return 'unsure';
+  }
+  row.unclear_count = recent ? Math.max(0, row.unclear_count ?? 0) + 1 : 1;
+  row.last_unsure_at = iso;
   await save();
-  if (!said && menusOn) await out.sendButtons({ to: from, text: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS, businessId });
-  else if (!said) await out.sendText({ to: from, text: X2_UNSURE, businessId });
-  // A second message within the 30 minutes, or the message after "כן, אכתוב" / "כן, אוסיף" (tester 4b #2): the
-  // client is never left with nothing — the approved short thanks, and the line to Diva below.
-  else await out.sendText({ to: from, text: SKETCH_FAILED, businessId });
-  await out.notify('question', `${who} כתב לליזי בזמן מילוי השאלון, וליזי לא ידעה לענות: "${(text || `(${message?.type ?? 'הודעה'})`).slice(0, 300)}"`);
-  return 'unsure';
+  const s = await stageNow();
+  if (row.unclear_count === 1) {
+    await out.sendButtons({ to: from, text: `${REMIND_OPENING}\n${s.text}`, buttons: s.buttons, businessId });
+    return 'remind';
+  }
+  await out.sendButtons({ to: from, text: X2_STUCK, buttons: [s.buttons[0], X2_BUTTONS.question, X2_STUCK_DIVA], businessId });
+  if (row.unclear_count >= 3) {
+    await out.notify('question', `${who} כתב/ה לליזי ${row.unclear_count} הודעות ברצף שליזי לא הבינה, לפני המנוי. האחרונה: "${what}"`);
+  }
+  return 'stuck';
 }

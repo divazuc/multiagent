@@ -38,10 +38,10 @@ export default [
     world: W(), steps: [
       enter(),
       { tick: MIN, tap: ['x2:question', 'יש לי שאלה'], notBuilt: F('שאלות [חדש 4]', 'רשימת 7 השאלות'), expect: { match: 'בשמחה. על מה השאלה?', titles: QUESTIONS, noVoice: true } },
-      { row: ['fl:q:price', 'מחיר ומה כלול'], notBuilt: F('שאלות [חדש 5]', 'תשובה ואז "להמשיך בתהליך" · "עוד שאלה"'), expect: { answered: true, titles: ['להמשיך בתהליך', 'עוד שאלה'], diva: false } },
-      { tap: ['fl:q:more', 'עוד שאלה'], notBuilt: F('שאלות', '"עוד שאלה" מחזיר לרשימה'), expect: { titles: QUESTIONS } },
-      { row: ['fl:q:ready', 'מתי האתר מוכן'], notBuilt: F('שאלות', 'תשובה מהרשימה'), expect: { answered: true, titles: ['להמשיך בתהליך', 'עוד שאלה'] } },
-      { tap: ['fl:q:back', 'להמשיך בתהליך'], notBuilt: F('שאלות', '"להמשיך בתהליך" חוזר לשלב'), expect: { back: BACK_PRE } },
+      { row: ['x2q:price', 'מחיר ומה כלול'], notBuilt: F('שאלות [חדש 5]', 'תשובה ואז "להמשיך בתהליך" · "עוד שאלה"'), expect: { answered: true, titles: ['להמשיך בתהליך', 'עוד שאלה'], diva: false } },
+      { tap: ['x2q:more', 'עוד שאלה'], notBuilt: F('שאלות', '"עוד שאלה" מחזיר לרשימה'), expect: { titles: QUESTIONS } },
+      { row: ['x2q:ready', 'מתי האתר מוכן'], notBuilt: F('שאלות', 'תשובה מהרשימה'), expect: { answered: true, titles: ['להמשיך בתהליך', 'עוד שאלה'] } },
+      { tap: ['x2q:back', 'להמשיך בתהליך'], notBuilt: F('שאלות', '"להמשיך בתהליך" חוזר לשלב'), expect: { back: BACK_PRE } },
     ],
   },
   {
@@ -49,10 +49,10 @@ export default [
     world: W(), steps: [
       enter(),
       { tick: MIN, tap: ['x2:question', 'יש לי שאלה'], expect: { answered: true } },
-      { row: ['fl:q:diva', 'לדבר עם דיוה'], notBuilt: F('לדבר עם דיוה [חדש 6]', '"כתבו לי כאן על מה מדובר" · "לחזור לתהליך"'), expect: { match: 'כתבו לי כאן על מה מדובר, והיא תראה הכל', titles: ['לחזור לתהליך'], diva: true } },
+      { row: ['x2q:diva', 'לדבר עם דיוה'], notBuilt: F('לדבר עם דיוה [חדש 6]', '"כתבו לי כאן על מה מדובר" · "לחזור לתהליך"'), expect: { match: 'כתבו לי כאן על מה מדובר, והיא תראה הכל', titles: ['לחזור לתהליך'], diva: true } },
       { say: 'רציתי לשאול על אתר גם לעסק השני שלי', cell: 'free', notBuilt: F('לדבר עם דיוה', 'ההודעה הראשונה עוברת לדיוה כשאלה ספציפית'), expect: { diva: true } },
       { say: 'יש לו גם אינסטגרם', notBuilt: F('לדבר עם דיוה', 'אחרי ההודעה הראשונה ליזי שקטה'), expect: { silent: true } },
-      { tap: ['fl:back', 'לחזור לתהליך'], notBuilt: F('כללים', 'שיחה חופשית נסגרת ב"לחזור לתהליך"'), expect: { back: BACK_PRE } },
+      { tap: ['x2d:back', 'לחזור לתהליך'], notBuilt: F('כללים', 'שיחה חופשית נסגרת ב"לחזור לתהליך"'), expect: { back: BACK_PRE } },
     ],
   },
   {
@@ -60,7 +60,7 @@ export default [
     world: W(), steps: [
       enter(),
       { ...filling, tick: HOUR, say: 'אפשר לחבר את האתר לחנות שלי בשופיפיי?', cell: 'free', notBuilt: F('שאלה ספציפית [חדש 40]', 'העברה לדיוה ושאלה אם להמשיך'), expect: { match: 'העברתי את השאלה לדיוה, והיא תיצור איתכם קשר', titles: ['כן, להמשיך בתהליך', 'לא, קודם תשובה מדיוה'], diva: true } },
-      { tap: ['fl:ask:wait', 'לא, קודם תשובה מדיוה'], notBuilt: F('שאלה ספציפית [חדש 41]', 'מחכים לדיוה בלי תזכורות'), expect: { match: 'מחכים לתשובה של דיוה. כל מה שמילאתם שמור' } },
+      { tap: ['x2k:wait', 'לא, קודם תשובה מדיוה'], notBuilt: F('שאלה ספציפית [חדש 41]', 'מחכים לדיוה בלי תזכורות'), expect: { match: 'מחכים לתשובה של דיוה. כל מה שמילאתם שמור' } },
       { tick: DAY, sweep: true, notBuilt: F('שאלה ספציפית [חדש 43]', 'אחרי יום עסקים בלי תשובה'), expect: { match: 'השאלה שלכם עדיין אצל דיוה, ולא שכחתי אתכם' } },
     ],
   },
@@ -69,7 +69,7 @@ export default [
     world: W(), steps: [
       enter(),
       { ...filling, tick: HOUR, say: 'אתם עושים גם לוגו?', cell: 'free', notBuilt: F('שאלה ספציפית [חדש 40]', 'העברה לדיוה ושאלה אם להמשיך'), expect: { titles: ['כן, להמשיך בתהליך', 'לא, קודם תשובה מדיוה'], diva: true } },
-      { tap: ['fl:ask:go', 'כן, להמשיך בתהליך'], notBuilt: F('שאלה ספציפית', '"כן, להמשיך" חוזר לשלב'), expect: { back: BACK_PRE } },
+      { tap: ['x2k:go', 'כן, להמשיך בתהליך'], notBuilt: F('שאלה ספציפית', '"כן, להמשיך" חוזר לשלב'), expect: { back: BACK_PRE } },
     ],
   },
   {

@@ -210,18 +210,18 @@ function directionSetup(result) {
 }
 const say = (note) => S.recordSketchDirection({ businessId: BIZ, from: FROM, contact, note, messageId: 'wamid.D1' });
 
-test('"התשלום התקבל" of the extra sketch: the direction question with the voice line (proposed wording)', () => {
+test('"התשלום התקבל" of the extra sketch: the direction question [חדש 35] (the voice line leaves at the outbound point)', () => {
   assert.equal(X2_FREE_TEXT.x2_addon_paid({ addon: 'סקיצה נוספת', addon_key: 'extra_sketch' }), [
-    'התשלום התקבל, תודה! כדי שהסקיצה הנוספת תפגע בול: מה לא התחבר לכם בשתי הסקיצות, ומה הייתם רוצים לראות אחרת? (סגנון, צבעים, אתר שאהבתם…)',
+    'התשלום התקבל, תודה! מה תרצו לראות בסקיצה השלישית? כתבו לי כאן, למשל צבעים, סגנון או אתר שאהבתם.',
     'אפשר גם לכתוב או להקליט הודעה קולית.',
   ].join('\n'));
 });
 
-test('the direction kept in Booster → "רשמתי, עד 48 שעות בימי עסקים"; the words and the message id to Booster', async () => {
+test('the direction kept in Booster → [חדש 36]; the words and the message id to Booster', async () => {
   const s = directionSetup({ status: 'saved', repeat: false });
   assert.equal(await say('יותר צבעוני ושמח'), 'direction');
   assert.deepEqual(s.asked, [{ businessId: BIZ, phone: '0528250088', text: 'יותר צבעוני ושמח', messageId: 'wamid.D1' }]);
-  assert.deepEqual(s.sent.map((m) => m.text), ['תודה, רשמתי! הסקיצה הנוספת תגיע לכאן עד 48 שעות בימי עסקים.']);
+  assert.deepEqual(s.sent.map((m) => m.text), ['מעולה, מתחילים. הסקיצה השלישית תגיע לכאן עד 48 שעות, בימי עסקים.']);
   assert.equal(s.saved[0].message_type, 'text', 'the next message is no longer a direction');
   assert.equal(s.notes.length, 0);
 });

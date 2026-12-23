@@ -44,31 +44,111 @@ export const WELCOME_BUTTONS = [
   { id: 'x2:start', title: 'יאללה, מתחילים' },
   { id: 'x2:question', title: 'יש לי שאלה' },
 ];
+// Under the link (flowchart stage 2): a new code · a question ("הכל עובד" left, Diva 23.12).
 export const RESEND_BUTTONS = [
-  { id: 'x2:ok', title: 'הכל עובד' },
   { id: 'x2:code', title: 'לשלוח קוד חדש' },
   { id: 'x2:question', title: 'יש לי שאלה' },
 ];
 
-// x2_welcome — the answer to the first message, Diva's wording of 06.12
-// (plural, no "אנחנו"); its two buttons are the choice, no voice line.
-export function x2Welcome({ name, link }) {
-  return [
-    `${name ? `היי, נעים מאוד ${name}!` : 'היי, נעים מאוד!'} אני ליזי, מנהלת האתר הווירטואלית של דיוה, ואני כאן ללוות אתכם בתהליך.`,
-    `כדי להתחיל, לחצו על הקישור וענו על שאלון קצר של כ-5 דקות: ${link}`,
-    'כדאי להכין מראש: פרטי העסק (שם, ח"פ או מספר עוסק, טלפון, מייל ואיש קשר).',
-    'קוד הכניסה מגיע אליכם בהודעה הבאה.',
-  ].join('\n');
+// The approved flowchart of 23.12 14:35; Diva approved its [חדש N] wordings on 23.12 22:12 ("כן, לאשר הכל").
+// [חדש 1] the first message: who Lizi is and what to prepare — no link and no code yet; they come after
+// "יאללה, מתחילים" ([חדש 30]).
+export function x2Welcome({ name }) {
+  return `${name ? `היי, נעים מאוד ${name}!` : 'היי, נעים מאוד!'} אני ליזי, מנהלת האתר הווירטואלית של דיוה, ואני כאן ללוות אתכם בתהליך. מתחילים בשאלון קצר של כ-5 דקות. כדאי להכין מראש: פרטי העסק (שם, ח"פ או מספר עוסק, טלפון, מייל ואיש קשר), לוגו ותמונות אם יש. מתחילים?`;
 }
 
-// "יאללה, מתחילים" / a request for the code again.
+// [חדש 30] "יאללה, מתחילים" / a new code: the link, the code in the next message. A second "מתחילים" while the
+// code is still good: the same link, the code of the message before.
 export function x2Resume({ link, newCode }) {
-  return [
-    `הנה הקישור לשאלון: ${link}`,
-    newCode ? 'קוד כניסה חדש מגיע אליכם בהודעה הבאה.' : 'הקוד נמצא בהודעה הקודמת, והוא בתוקף 10 דקות.',
-    'הכל עובד, או לשלוח קוד חדש?',
-  ].join('\n');
+  return newCode
+    ? `הנה הקישור לשאלון: ${link}. קוד הכניסה מגיע אליכם בהודעה הבאה, והוא תקף ל-10 דקות.`
+    : `הנה הקישור לשאלון: ${link}. הקוד נמצא בהודעה הקודמת, והוא תקף ל-10 דקות.`;
 }
+// [חדש 3] "כן, לשלוח קישור" under "מוכן לתשלום": the link opens the questionnaire's summary and from there the payment.
+export function x2PayLink({ link }) {
+  return `הנה הקישור לתשלום: ${link}. קוד הכניסה מגיע אליכם בהודעה הבאה. בסיום לוחצים שם על "חזרה לשיחה בוואטסאפ", וממשיכים כאן.`;
+}
+
+// ── Questions, Diva and "where we stopped" before the subscription (flowchart 23.12) ──
+// [חדש 4] "יש לי שאלה": the list of the questions; "לדבר עם דיוה" last.
+export const X2_QUESTIONS_ASK = 'בשמחה. על מה השאלה?';
+export const X2_QUESTIONS_BUTTON = 'בחירה מהרשימה';
+export const X2_QUESTION_ROWS = [
+  { id: 'x2q:price', title: 'מחיר ומה כלול' },
+  { id: 'x2q:ready', title: 'מתי האתר מוכן' },
+  { id: 'x2q:cancel', title: 'ביטול והחזר' },
+  { id: 'x2q:domain', title: 'כתובת לאתר' },
+  { id: 'x2q:updates', title: 'עדכונים באתר' },
+  { id: 'x2q:prep', title: 'מה להכין לשאלון' },
+  { id: 'x2q:diva', title: 'לדבר עם דיוה' },
+];
+// [חדש 5] under an answer from the list.
+export const X2_QUESTION_AFTER_BUTTONS = [
+  { id: 'x2q:back', title: 'להמשיך בתהליך' },
+  { id: 'x2q:more', title: 'עוד שאלה' },
+];
+// The answers of the list. NOT approved yet (the flowchart names the questions, not the answers): they go out only
+// with LIZI_X2_FAQ=on (the sandbox); off, a row is a specific question for Diva ([חדש 40]). Built from approved
+// sentences only (the welcome, the pay-ready script, Diva's 16.12 confirm, [חדש 19], the domain script, the terms).
+// The list for her approval: vault אפיונים/2026-12-24-ליזי-נוסחים-ותבניות-להגשה.md.
+export const X2_QUESTION_ANSWERS = {
+  'x2q:price': (p) => `${Number.isFinite(p.price) && p.price > 0
+    ? `המנוי הוא ${priceText(p.price)} לחודש, בלי התחייבות.`
+    : 'המחיר תלוי בחבילה שבוחרים בשאלון, והוא מופיע שם לפני התשלום. המנוי חודשי, בלי התחייבות.'} הוא כולל שתי סקיצות לבחירה, עד 3 סבבי תיקונים, בניית האתר והעלאה שלו לאוויר, ועד 10 עדכונים בחודש.`,
+  'x2q:ready': () => 'שתי הסקיצות מוכנות תוך 48 שעות, בימי עסקים, מרגע שתאשרו את סיכום הפרטים אחרי התשלום. משם בוחרים סקיצה, מתקנים אותה יחד, והאתר עולה לאוויר.',
+  'x2q:cancel': () => 'אפשר לבטל בכל רגע, בלי התחייבות. ב-30 הימים הראשונים מהתשלום הראשון מקבלים החזר מלא.',
+  'x2q:domain': () => 'יש שלוש אפשרויות: כתובת שכבר יש לכם, כתובת חדשה ב-100 ₪ + מע"מ לשנה, או כתובת חינם על שם כללי של השירות. בוחרים אחרי שהסקיצה מאושרת.',
+  'x2q:updates': () => 'אחרי שהאתר באוויר יש לכם עד 10 עדכונים בחודש, ומבקשים אותם כאן. בקשה אחת כוללת עד 5 שינויים.',
+  'x2q:prep': () => 'כדאי להכין מראש: פרטי העסק (שם, ח"פ או מספר עוסק, טלפון, מייל ואיש קשר), לוגו ותמונות אם יש.',
+};
+export const faqOn = (env = process.env) => env.LIZI_X2_FAQ === 'on';
+// A question written in the client's own words that one of the list answers covers.
+const FAQ_TOPIC = [
+  ['x2q:domain', /כתובת|דומיין/],
+  ['x2q:price', /כמה (?:זה )?(?:עולה|עולים|יעלה|כסף)|מחיר|עלות|מה כלול|כלול/],
+  ['x2q:ready', /מתי (?:האתר|זה|הסקיצות|יהיה|יהיו)|כמה זמן|תוך כמה/],
+  ['x2q:cancel', /לבטל|ביטול|החזר/],
+  ['x2q:updates', /עדכונ|לעדכן את האתר|שינויים באתר/],
+  ['x2q:prep', /מה (?:צריך )?להכין|מה צריך (?:בשביל|לשאלון)/],
+];
+export const faqTopic = (text) => FAQ_TOPIC.find(([, re]) => re.test(String(text ?? '')))?.[0] ?? null;
+// A question in free words: a question mark, or a question word and one more word ("מה" alone is not one).
+const Q_WORD = /^(?:ו?(?:מה|איך|מתי|למה|כמה|איפה|האם|אפשר|יש|מי|איזה|איזו|אילו))(?=$|\s)/;
+export const isQuestion = (text) => {
+  const t = String(text ?? '').trim();
+  if (!/\p{L}/u.test(t)) return false;
+  return /\?\s*$/.test(t) || /(?:^|\s)שאלה(?:\s|$)/.test(t) || (Q_WORD.test(t) && t.split(/\s+/).length >= 2);
+};
+
+// [חדש 6] "לדבר עם דיוה" (the list's row, or the client's words): the first message after it goes to Diva, then Lizi
+// is quiet until "לחזור לתהליך".
+export const X2_TALK_DIVA = 'אין שום בעיה, אני מעבירה את זה לדיוה, והיא תיצור איתכם קשר בקרוב. כתבו לי כאן על מה מדובר, והיא תראה הכל.';
+export const X2_TALK_DIVA_BUTTONS = [{ id: 'x2d:back', title: 'לחזור לתהליך' }];
+export const TALK_DIVA_HOURS = 24; // the free talk ends by itself after a day
+
+// [חדש 40] a specific question goes to Diva; [חדש 41] "לא, קודם תשובה מדיוה"; [חדש 43] a business day with no answer.
+export const X2_DIVA_QUESTION = 'העברתי את השאלה לדיוה, והיא תיצור איתכם קשר. תרצו בינתיים להמשיך בתהליך מהמקום שבו עצרתם?';
+export const X2_DIVA_QUESTION_BUTTONS = [
+  { id: 'x2k:go', title: 'כן, להמשיך בתהליך' },
+  { id: 'x2k:wait', title: 'לא, קודם תשובה מדיוה' },
+];
+export const X2_DIVA_WAIT = 'בסדר גמור, מחכים לתשובה של דיוה. כל מה שמילאתם שמור, ולא אשלח תזכורות בינתיים.';
+export const X2_DIVA_STILL = 'השאלה שלכם עדיין אצל דיוה, ולא שכחתי אתכם. תרצו להמשיך בינתיים, או לחכות לתשובה?';
+
+// [חדש 39] "where we stopped": the opening line, then the stage's line with its buttons.
+export const REMIND_OPENING = 'רק מזכירה שאנחנו עדיין באמצע התהליך, ואפשר להמשיך אותו כאן.';
+// place: 'start' (no link yet) · 'form' (in the questionnaire) · 'pay' (all filled, not paid).
+export function whereStopped({ place, business, missing }) {
+  if (place === 'pay') return { text: 'השאלון מלא, ונשאר רק התשלום הראשון. לשלוח קישור לתשלום?', buttons: X2_PAY_READY_BUTTONS };
+  if (place === 'form') {
+    const left = missing?.length ? `, וחסרים עוד: ${missingLabels(missing).join(', ')}` : '';
+    return { text: `עצרנו בשאלון של ${biz(business)}${left}. להשלים עכשיו?`, buttons: [X2_BUTTONS.start, X2_BUTTONS.question, X2_BUTTONS.optOut] };
+  }
+  return { text: 'עצרנו לפני השאלון, שלוקח כ-5 דקות. מתחילים?', buttons: WELCOME_BUTTONS };
+}
+// [חדש 25] the second unclear message in a row (from the third, Diva gets a line too).
+export const X2_STUCK = 'כדי שלא ניתקע: אפשר להמשיך מכאן, או לדבר עם דיוה.';
+export const X2_STUCK_DIVA = { id: 'x2q:diva', title: 'לדבר עם דיוה' };
 // "הכל עובד" under the link.
 export const X2_ALL_GOOD = 'מעולה, בהצלחה בשאלון. אני כאן אם תצטרכו משהו.';
 
@@ -85,7 +165,8 @@ export const X2_OPTED_OUT = 'בסדר, הסרתי אתכם ולא אשלח לכ�
 // "להתחיל מחדש בהמשך" on the last purge warning: no script of Diva's for it —
 // a short confirmation and how to come back, no question and no buttons. "קוד
 // חדש" works before the purge (the link + a code) and after it (the welcome + a code).
-export const X2_LATER = 'בסדר גמור. מה שמילאתם יימחק במועד שכתבתי.\nכשתרצו להתחיל מחדש, כתבו לי כאן "קוד חדש", ואשלח לכם קישור לשאלון וקוד כניסה.';
+// [חדש 2] (flowchart stage 4).
+export const X2_LATER = 'בסדר גמור. מה שמילאתם יימחק במועד שכתבתי. כשתרצו לחזור, שלחו לי הודעה כאן ואתחיל אתכם מחדש.';
 
 // "להאריך ב-3 ימים" on the last purge warning (decisions 02.12: once per lead,
 // a daily reminder in the three days, then the warning without the button).
@@ -197,7 +278,8 @@ export const X2_CONFIRM_ADD_PROMPT = `בשמחה, מה להוסיף? ${VOICE_LIN
 export const X2_CONFIRM_ADDED = 'הוספתי, תודה. עוד משהו, או שמתחילים את הסקיצות?';
 // After the confirm (Diva 16.12: no day, no hour). A second confirm, after the
 // work already started: no script of hers — the same promise of an update.
-export const X2_CONFIRM_STARTED = 'מעולה, מתחילים את הסקיצות! שתי הסקיצות יגיעו לכאן תוך 48 שעות.';
+// [חדש 33] (flowchart stage 8, approved 23.12 22:12), with "שליחת חומרים" (X2_BUTTONS.addMaterials).
+export const X2_CONFIRM_STARTED = 'מעולה, מתחילים את הסקיצות! שתי הסקיצות יגיעו לכאן עד 48 שעות, בימי עסקים.';
 export const X2_CONFIRM_ALREADY = 'העבודה על הסקיצות כבר התחילה, ותקבלו כאן הודעת עדכון כשהן מוכנות.';
 // An addition or the confirm Booster did not save yet (Diva 22.12 19:13, word for word).
 export const X2_CONFIRM_PENDING = 'קיבלתי, תודה! אני רק מוודאת שזה נרשם אצלנו, ואעדכן אתכם כאן ממש בקרוב.';
@@ -328,10 +410,12 @@ export const X2_FREE_TEXT = {
 // Proposed wording, waiting for Diva's approval.
 export const extraSketch = (p) => p?.addon_key === 'extra_sketch';
 export const EXTRA_SKETCH_BACK = 'התחרטתם? אפשר עדיין לבחור באחת משתי הסקיצות.';
-// After its payment: the direction question, and the answer once Booster kept the direction (spec 2026-12-23 §6).
-// Proposed wording, waiting for Diva's approval.
-export const SKETCH_DIRECTION_ASK = 'התשלום התקבל, תודה! כדי שהסקיצה הנוספת תפגע בול: מה לא התחבר לכם בשתי הסקיצות, ומה הייתם רוצים לראות אחרת? (סגנון, צבעים, אתר שאהבתם…)';
-export const SKETCH_DIRECTION_DONE = 'תודה, רשמתי! הסקיצה הנוספת תגיע לכאן עד 48 שעות בימי עסקים.';
+// After its payment: the direction question [חדש 35] with "להתחיל בלי הערות", and [חדש 36] once Booster kept the
+// direction (flowchart stage 11, approved 23.12 22:12). The button's title is the direction itself (handler.js reads the
+// message after the question as the direction).
+export const SKETCH_DIRECTION_ASK = 'התשלום התקבל, תודה! מה תרצו לראות בסקיצה השלישית? כתבו לי כאן, למשל צבעים, סגנון או אתר שאהבתם.';
+export const SKETCH_DIRECTION_DONE = 'מעולה, מתחילים. הסקיצה השלישית תגיע לכאן עד 48 שעות, בימי עסקים.';
+export const SKETCH_NO_NOTES = { id: 'x2x:nonotes', title: 'להתחיל בלי הערות' };
 
 // "בקשה אחת" / "3 בקשות" — a request's size, and what is left of the month (also the template params).
 export const unitsText = (n) => (Number(n) === 1 ? 'בקשה אחת' : `${Number(n)} בקשות`);
@@ -550,6 +634,8 @@ export const X2_MATERIALS_PROMPT = {
   other: ['מה תרצו לשלוח?', VOICE_LINE].join('\n'),
 };
 export const X2_REQUEST_PROMPT = ['מה לשנות באתר?', VOICE_LINE].join('\n');
+// [חדש 20] "בקשת עדכון" (flowchart stage 15, approved 23.12 22:12). X2_REQUEST_PROMPT stays for "יש הערות" / "יש הערה".
+export const X2_UPDATE_ASK = 'מה לשנות באתר? כתבו לי כאן, עד 5 שינויים בבקשה.';
 
 // "חיוב וביטול", from the same state.
 export function nextChargeText({ next_charge_at, next_charge_ils }) {

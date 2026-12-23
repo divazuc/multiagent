@@ -38,7 +38,7 @@ export default [
       enter(),
       { ...live, say: 'תפריט', cell: 'hi', expect: { buttons: ['x2m:status', 'x2m:request', 'x2m:materials', 'x2m:billing', 'x2m:question'] } },
       { row: ['x2m:status', 'מה מצב האתר'], notBuilt: FLOW.noOk, expect: { match: 'בשלב 6 מתוך 6', buttons: ['x2m:request', 'x2m:materials'] } },
-      { tap: ['x2m:request', 'בקשת עדכון'], expect: { key: 'X2_REQUEST_PROMPT' } },
+      { tap: ['x2m:request', 'בקשת עדכון'], expect: { key: 'X2_UPDATE_ASK' } },
       { row: ['x2m:materials', 'שליחת חומרים'], expect: { buttons: ['x2m:mat:logo', 'x2m:mat:photos', 'x2m:mat:texts', 'x2m:mat:other'] } },
       { row: ['x2m:mat:logo', 'לוגו'], expect: { match: 'הלוגו' } },
       { row: ['x2m:mat:photos', 'תמונות'], expect: { match: 'התמונות' } },

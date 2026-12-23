@@ -116,7 +116,7 @@ export const ASK_AT = ['x2Welcome', 'x2Resume / X2_CODE_WAIT', 'x2Extended', 'x2
 // ── shared pieces of the cases ──
 // Every express switch on, the approved templates listed (as in Railway after 17.12).
 export const ON = {
-  LIZI_X2_MENUS: 'on', LIZI_X2_REMINDERS: 'on', LIZI_X2_CANCEL: 'on', LIZI_X2_ADDONS: 'on', LIZI_X2_REQUESTS: 'on',
+  LIZI_X2_MENUS: 'on', LIZI_X2_FAQ: 'on', LIZI_X2_REMINDERS: 'on', LIZI_X2_CANCEL: 'on', LIZI_X2_ADDONS: 'on', LIZI_X2_REQUESTS: 'on',
   LIZI_X2_TEMPLATES: 'x2_materials_reminder,x2_materials_reminder_2,x2_pay_reminder,x2_purge_d7,x2_purge_d5,x2_purge_d1,x2_purge_d1_final,x2_materials_done,x2_paid,x2_paid_confirm,x2_sketches_ready,x2_change_ready,x2_change_live',
 };
 export const W = (extra = {}) => ({ env: ON, ...extra });
@@ -126,10 +126,11 @@ export const SKETCH_URL = 'https://sandbox-biz.example.com';
 
 // The message the site opens in WhatsApp (the button "אשמח להתחיל את השאלון" on divazuc.com, 22.12).
 export const SITE = 'היי ליזי, אשמח להתחיל את השאלון של חבילות אקספרס';
-export const enter = (extra = {}) => ({ say: SITE, expect: { match: '^היי, נעים מאוד', buttons: ['x2:start', 'x2:question'], codes: 1, noVoice: true, ...extra } });
+export const enter = (extra = {}) => ({ say: SITE, expect: { match: '^היי, נעים מאוד', buttons: ['x2:start', 'x2:question'], codes: 0, noVoice: true, ...extra } });
 
 // A reply that leads back into the flow before payment: the link, or a button that continues.
-export const BACK_PRE = ['x2:start', 'x2m:resume', 'x2:paylink', 'x2:code'];
+// The flowchart of 23.12 adds "כן, להמשיך בתהליך" ([חדש 40]) and "להמשיך בתהליך" ([חדש 5]).
+export const BACK_PRE = ['x2:start', 'x2m:resume', 'x2:paylink', 'x2:code', 'x2k:go', 'x2q:back'];
 
 // Booster's event params by key (what x2-outbox.js needs).
 export const EV = {

@@ -20,7 +20,7 @@ import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
 import { normalizeIlPhone } from '../booster-client.js';
 import {
   menuText, MENU_BUTTON, MENU_PREPAID, MENU_PAID, MENU_MATERIALS, MENU_BILLING, MENU_BUTTONS,
-  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_ASK, X2_MATERIALS_PROMPT, X2_REQUEST_PROMPT,
+  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_ASK, X2_MATERIALS_PROMPT, X2_UPDATE_ASK,
   stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText, claimsPaid,
 } from './x2-texts.js';
 import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_USED_TEXT, paidThrough, cancelText, CANCEL_BUTTONS } from './x2-cancel.js';
@@ -188,7 +188,7 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
       await send(X2_MATERIALS_PROMPT[tap.split(':')[2]]);
       return { handled: true, done: 'materials' };
     case 'x2m:request':
-      await send(X2_REQUEST_PROMPT);
+      await send(X2_UPDATE_ASK); // [חדש 20]
       return { handled: true, done: 'request' };
     case 'x2m:question':
       await send(X2_ASK);

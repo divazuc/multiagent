@@ -147,13 +147,14 @@ test('not waiting: not handled, nothing sent', async () => {
   assert.equal(w.calls.length + w.sent.length, 0);
 });
 
-test('the confirm button: Booster confirm, the wait ends, "48 שעות" with no day', async () => {
+test('the confirm button: Booster confirm, the wait ends, [חדש 33] "48 שעות, בימי עסקים" with "שליחת חומרים"', async () => {
   const w = waiting({ start: () => ({ ok: true, data: { confirmed_at: '2026-12-16T08:00:00Z', sketch_due_at: '2026-12-17T08:00:00Z', queued: true } }) });
   assert.equal(await w.say(tap('x2p:go', 'מאושר, נצא לדרך')), true);
   assert.deepEqual(w.calls, [{ phone: PHONE, action: 'confirm', messageId: 'wamid.in1' }]);
   assert.equal(w.session.confirm_wait_at, null);
   assert.equal(w.session.confirmed_at, '2026-12-16T08:00:00Z');
-  assert.equal(w.sent[0].text, 'מעולה, מתחילים את הסקיצות! שתי הסקיצות יגיעו לכאן תוך 48 שעות.');
+  assert.equal(w.sent[0].text, 'מעולה, מתחילים את הסקיצות! שתי הסקיצות יגיעו לכאן עד 48 שעות, בימי עסקים.');
+  assert.deepEqual(w.sent[0].buttons?.map((b) => b.title), ['שליחת חומרים']);
 });
 
 test('a template quick reply (button payload) confirms too', async () => {

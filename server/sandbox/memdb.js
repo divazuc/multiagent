@@ -31,6 +31,8 @@ export function memDb({ now = () => Date.now(), uniques = {} } = {}) {
       neq: (c, v) => f((r) => (r[c] ?? null) !== v),
       in: (c, vs) => f((r) => vs.includes(r[c] ?? null)),
       is: (c, v) => f((r) => (r[c] ?? null) === v),
+      // .not(col, 'is', null) / .not(col, 'eq', v) — the ones the bot uses (x2-paycheck.js, x2-confirm.js).
+      not: (c, op, v) => f((r) => (op === 'is' ? (r[c] ?? null) !== v : op === 'eq' ? (r[c] ?? null) !== v : true)),
       gt: (c, v) => f((r) => r[c] != null && r[c] > v),
       gte: (c, v) => f((r) => r[c] != null && r[c] >= v),
       lt: (c, v) => f((r) => r[c] != null && r[c] < v),

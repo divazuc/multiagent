@@ -102,7 +102,8 @@ export default [
       { tap: ['x2s:1', 'סקיצה 1'], cell: 'old', expect: { answered: true, booster: 'sketchX2Lead' } },
       { tap: ['x2s:1', 'סקיצה 1'], cell: 'double', expect: { answered: true } },
       { say: 'אני רוצה לדבר עם דיוה', cell: 'diva', expect: { answered: true } },
-      { fail: { lookup: 'down' }, say: 'שלום?', cell: 'down', expect: { answered: true } },
+      // [חדש 6] (flowchart 23.12): after "לדבר עם דיוה" the first message goes to Diva and Lizi is quiet.
+      { fail: { lookup: 'down' }, say: 'שלום?', cell: 'down', expect: { diva: true } },
     ],
   },
   {

@@ -427,9 +427,9 @@ test('the extra sketch paid (addon_key): the direction question, and the chat ma
   const lead = { status: 'x2_sketches' };
   const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
   const r = await w.push('x2_addon_paid', { lead, params: { addon: 'סקיצה נוספת', addon_key: 'extra_sketch' } });
-  assert.deepEqual([r.body.status, r.body.channel], ['sent', 'text']);
-  assert.match(w.sent[0].text, /^התשלום התקבל, תודה! כדי שהסקיצה הנוספת תפגע בול/);
-  assert.equal(w.sent[0].buttons, undefined);
+  assert.equal(r.body.status, 'sent');
+  assert.match(w.sent[0].text, /^התשלום התקבל, תודה! מה תרצו לראות בסקיצה השלישית\?/); // [חדש 35]
+  assert.deepEqual(w.sent[0].buttons?.map((b) => b.title), ['להתחיל בלי הערות']);
   assert.deepEqual(w.directions, [{ businessId: BIZ, to: TO, text: w.sent[0].text, waMessageId: r.body.wa_message_id }]);
   // Other add-ons: no question, no mark.
   await w.push('x2_addon_paid', { lead, params: { addon: 'בלוג', addon_key: 'blog' } });
@@ -439,7 +439,7 @@ test('the extra sketch paid (addon_key): the direction question, and the chat ma
   const held = await t.push('x2_addon_paid', { lead, params: { addon: 'סקיצה נוספת', addon_key: 'extra_sketch' } });
   assert.deepEqual([held.body.status, held.body.reason], ['held', 'template_not_approved']);
   assert.equal(t.sent.length, 0);
-  assert.match(t.notes[0], /כדי שהסקיצה הנוספת תפגע בול/);
+  assert.match(t.notes[0], /מה תרצו לראות בסקיצה השלישית/);
   assert.equal(t.directions.length, 1);
   assert.equal(t.directions[0].waMessageId, null);
 });

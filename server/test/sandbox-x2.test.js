@@ -17,7 +17,11 @@ const SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIXED_4B = ['x2-04', 'x2-18', 'x2-27', 'x2-29', 'x2-30', 'x2-41', 'x2-42', 'x2-45', 'x2-49', 'x2-51', 'x2-66',
   'x2-67', 'x2-71', 'x2-72', 'x2-78', 'x2-81', 'x2-87', 'x2-103', 'x2-112', 'x2-116', 'x2-117', 'x2-118',
   // task a61e3f70 (23.12): "החיוב לא עבר", the cancel by the refund entitlement, the old button, a photo in an open question.
-  'x2-73', 'x2-82', 'x2-114', 'x2-123', 'x2-124', 'x2-125', 'x2-126'];
+  'x2-73', 'x2-82', 'x2-114', 'x2-123', 'x2-124', 'x2-125', 'x2-126',
+  // task 3b5fb4b1 (24.12): the [חדש N] wordings Diva approved 23.12 22:12 — before the subscription ([חדש 1–6, 25, 30,
+  // 39, 40, 41]) and [חדש 20, 33, 35, 36] after it.
+  'x2-10', 'x2-11', 'x2-22', 'x2-23', 'x2-24', 'x2-35', 'x2-38', 'x2-46', 'x2-88', 'x2-90', 'x2-91', 'x2-93',
+  'x2-94', 'x2-95', 'x2-96', 'x2-97', 'x2-98', 'x2-104', 'x2-109', 'x2-120'];
 
 test('x2 cases: every button id, table row and cell of the mapping has a case', async () => {
   const { coverage } = await import('../sandbox/coverage.mjs');
