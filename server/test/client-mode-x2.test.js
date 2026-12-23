@@ -668,3 +668,48 @@ test('come back: the Lizi session older than 30 days → the welcome and a code'
   assert.match(w.sent.at(-2).text, /^היי, נעים מאוד דיוה!/);
   assert.equal(w.sent.at(-1).kind, 'code');
 });
+
+// ── "השלמתי את התשלום" (Diva 22.12) ─────────────────────────────────────────
+test('paid claim: the wordings are recognized, questions about paying are not', () => {
+  for (const t of ['השלמתי את התשלום', 'שילמתי', 'שילמנו עכשיו', 'העברתי תשלום', 'ביצעתי את התשלום', 'התשלום בוצע', 'היי, סיימתי את התשלום 🙂', 'שולם']) {
+    assert.equal(texts.claimsPaid(t), true, t);
+  }
+  for (const t of ['איך משלמים?', 'כמה צריך לשלם?', 'שילמתי ורוצה לבטל', 'שילמתי, מגיע לי החזר?', 'לשלוח קישור לתשלום', 'תשלום']) {
+    assert.equal(texts.claimsPaid(t), false, t);
+  }
+});
+
+test('paid claim: Booster does not have the payment → Diva\'s "אני בודקת" sentence, the check is set, no code and no line to Diva', async () => {
+  const w = world({ lead: { status: 'x2_checkout', requiredMissing: [], price: 199 } });
+  await welcomedYesterday(w);
+  const codes = w.codeCalls.length;
+  await w.say(txt('השלמתי את התשלום'));
+  assert.equal(w.sent.at(-1).text, texts.X2_PAY_CHECKING);
+  assert.ok(w.session().pay_claim_at);
+  assert.equal(w.codeCalls.length, codes);
+  assert.equal(w.notes.length, 0);
+  // a second message keeps the first clock
+  const first = w.session().pay_claim_at;
+  w.tick(60 * 1000);
+  await w.say(txt('שילמתי'));
+  assert.equal(w.session().pay_claim_at, first);
+});
+
+test('paid claim: Booster has the payment → the site status, nothing pending', async () => {
+  const w = world({ lead: { status: 'x2_paid' } });
+  menusMod._setDepsForTest({ fetchXState: async () => ({ status: 'x2_paid', stage: 3, business_name: 'סטודיו בדיקה' }) });
+  try {
+    await welcomedYesterday(w);
+    await w.say(txt('השלמתי את התשלום'));
+    assert.equal(w.sent.at(-1).text, texts.paidStatusText({ status: 'x2_paid', stage: 3, business_name: 'סטודיו בדיקה' }));
+    assert.equal(w.session().pay_claim_at, undefined);
+  } finally { menusMod._setDepsForTest(null); }
+});
+
+test('paid claim: Booster cannot be read → still "אני בודקת" (the sweep checks again)', async () => {
+  const w = world({ leadLookupErr: new Error('booster down') });
+  await welcomedYesterday(w);
+  await w.say(txt('העברתי תשלום'));
+  assert.equal(w.sent.at(-1).text, texts.X2_PAY_CHECKING);
+  assert.ok(w.session().pay_claim_at);
+});
