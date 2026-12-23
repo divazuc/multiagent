@@ -11,19 +11,19 @@
 // Plain texts leave the open question as it is (an answer in between does not close it).
 
 export const KEEP_MS = 7 * 24 * 3600 * 1000;
-const last = new Map(); // digits of the phone → { waId, kind, args, ids, at, answered }
-const key = (to) => String(to ?? '').replace(/\D/g, '');
+const last = new Map(); // business|digits of the phone → { waId, kind, args, ids, at, answered }
+const key = (businessId, to) => `${businessId ?? ''}|${String(to ?? '').replace(/\D/g, '')}`;
 
 export function _clearForTest() { last.clear(); }
 
 export function rememberQuestion(to, waId, kind, args, ids, now = Date.now()) {
   if (!waId || !ids?.length) return;
-  last.set(key(to), { waId, kind, args, ids: new Set(ids), at: now, answered: false });
+  last.set(key(args?.businessId, to), { waId, kind, args, ids: new Set(ids), at: now, answered: false });
   if (last.size > 5000) last.delete(last.keys().next().value);
 }
 
-export function lastQuestionOf(to, now = Date.now()) {
-  const q = last.get(key(to));
+export function lastQuestionOf(businessId, to, now = Date.now()) {
+  const q = last.get(key(businessId, to));
   return q && now - q.at < KEEP_MS ? q : null;
 }
 
@@ -37,11 +37,11 @@ const tapOf = (message) => ({
 });
 
 // What to do with a tap: 'resend' (the open question again), 'stage' (no open question), or null (as before).
-export function oldTap(from, message, now = Date.now()) {
+export function oldTap(businessId, from, message, now = Date.now()) {
   const { id, context } = tapOf(message);
   if (!id || !context) return null;
-  const q = lastQuestionOf(from, now);
-  if (!q) return null;
+  const q = lastQuestionOf(businessId, from, now);
+  if (!q || q.args?.businessId !== businessId) return null;
   if (context === q.waId) { q.answered = true; return null; }
   if (!OLD_RULE.test(String(id))) return null;
   return q.answered ? { act: 'stage' } : { act: 'resend', question: q };

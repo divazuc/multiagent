@@ -64,10 +64,11 @@ export default [
     id: 'x2-73', row: 'cancel', name: 'ביטול בתוך 30 יום: שאלת ההחזר, "להמשיך עם האתר", ושוב ביטול ו"כן, לבטל"',
     world: client(), steps: [
       enter(),
-      { ...live, row: ['x2m:bill:cancel', 'לבטל את המנוי'], expect: { key: 'x2-cancel.REFUND_TEXT', buttons: ['x2x:yes', 'x2x:no'] } },
+      { ...live, row: ['x2m:bill:cancel', 'לבטל את המנוי'], expect: { key: 'x2-cancel.REFUND_TEXT', buttons: ['x2x:yes', 'x2x:no'], titles: ['כן, לבטל ולקבל החזר', 'להמשיך עם האתר'] } },
       { tap: ['x2x:no', 'להמשיך עם האתר'], viaAgent: true, expect: { key: 'x2-cancel.KEEP_TEXT' } },
       { row: ['x2m:bill:cancel', 'לבטל את המנוי'], expect: { buttons: ['x2x:yes', 'x2x:no'] } },
-      { tap: ['x2x:yes', 'כן, לבטל ולקבל החזר'], viaAgent: true, expect: { key: 'x2-cancel.REFUND_YES_TEXT' } },
+      // Diva 23.12 22:10: the refund in 14 days, the site down with the cancel.
+      { tap: ['x2x:yes', 'כן, לבטל ולקבל החזר'], viaAgent: true, expect: { key: 'x2-cancel.REFUND_YES_TEXT', match: 'החזר מלא על דמי המנוי יבוצע בתוך 14 יום', diva: true } },
     ],
   },
   {
@@ -161,7 +162,7 @@ export default [
     id: 'x2-82', row: 'charge_failed', name: 'חיוב נכשל: טקסט, מחיר, "היי", הקלטה, תמונה ובקשה לדיוה מקבלים מענה',
     world: client({ xState: { ...XSTATE, charge_failed: true } }), steps: [
       enter(),
-      { ...live, say: 'קיבלתי הודעה שהחיוב נכשל', cell: 'free', expect: { answered: true } },
+      { ...live, say: 'קיבלתי הודעה שהחיוב נכשל', cell: 'free', expect: { answered: true, match: 'העברתי לדיוה', diva: true, notMatch: 'במה אוכל לעזור' } }, // tester 4b #10
       { tick: MIN, say: 'כמה אני חייב?', cell: 'price', expect: { answered: true } },
       { tick: MIN, say: 'היי', cell: 'hi', expect: { answered: true } },
       { tick: MIN, voice: 'קיבלתי הודעה שהחיוב לא עבר, מה עושים?', cell: 'voice', expect: { answered: true } },

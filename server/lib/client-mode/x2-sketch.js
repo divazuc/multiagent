@@ -72,6 +72,14 @@ async function io() {
       const { error } = await supabase.from('client_messages').insert(row);
       if (error) throw error;
     },
+    // A sketch was already chosen in this chat: Lizi's "מעולה, סקיצה N נבחרה" is in its history.
+    async choseSketch(businessId, from) {
+      const { count, error } = await supabase.from('client_messages').select('id', { count: 'exact', head: true })
+        .eq('business_id', businessId).eq('session_id', from).eq('direction', 'out').eq('message_type', SKETCH_NOTES_TYPE)
+        .like('text', 'מעולה, סקיצה %');
+      if (error) throw error;
+      return (count ?? 0) > 0;
+    },
     // A third sketch was already ordered in this chat: Lizi's "הקישור בדרך" is in its history.
     async orderedExtra(businessId, from) {
       const { count, error } = await supabase.from('client_messages').select('id', { count: 'exact', head: true })
@@ -104,6 +112,9 @@ const whoOf = (contact, from) => `${contact?.clients?.[0]?.contact_name ?? conta
 export async function handleSketchTap({ businessId, from, contact, tap, messageId }) {
   const out = await io();
   const phone = normalizeIlPhone(from);
+  // The old "רוצים תיקונים" (the template of before 22.12) before a sketch was chosen (tester 4b #15, Diva 22.12
+  // 16:42): back to the current stage — the "הסקיצות מוכנות" question again, the same message. Unknown → as before.
+  if (tap === 'x2s:notes' && await backToChoice(out, { businessId, from, contact })) return 'pick';
   if (tap === 'x2s:notes' || tap === 'x2s:fix') {
     await reply(out, { businessId, from, contact, text: SKETCH_NOTES_ASK, type: SKETCH_NOTES_TYPE });
     return 'asked';
@@ -119,6 +130,26 @@ export async function handleSketchTap({ businessId, from, contact, tap, messageI
   }
   await reply(out, { businessId, from, contact, text: sketchChosenText(n), buttons: SKETCH_CHOSEN_BUTTONS, type: SKETCH_NOTES_TYPE });
   return 'chosen';
+}
+
+async function backToChoice(out, { businessId, from, contact }) {
+  try {
+    if (await out.choseSketch(businessId, from)) return false;
+    const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
+    const q = lq.lastQuestionOf(businessId, from);
+    if (!q || !q.ids.has('x2s:1')) return false;
+    const sent = await (deps.resend ?? (async (x) => lq.resendQuestion(x, await import('../wa-send.js'))))(q);
+    if (q.args?.text) {
+      await out.saveOut({
+        business_id: businessId, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
+        message_type: 'text', text: q.args.text, sent_text: q.args.text, client_refs: contact?.clients ?? null, handled: 'client_mode',
+      }).catch(() => {});
+    }
+    return true;
+  } catch (e) {
+    console.error('[x2-sketch] back to the choice failed — as before:', e.message);
+    return false;
+  }
 }
 
 // "סקיצה נוספת ב-99 ₪": the order goes to the portal at the price of its list (never a sum in code); Booster

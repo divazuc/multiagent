@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import { memDb } from './memdb.js';
 import { ONLY_PHONE } from './guard.js';
 import { x2Outbound } from '../lib/client-mode/x2-texts.js';
+import * as lastQ from '../lib/client-mode/x2-last-question.js';
 
 export const BIZ = '86efa161-sandbox';
 export const PNID = 'sandbox-pnid';
@@ -106,6 +107,14 @@ export async function createWorld({
       if (kind === 'buttons' && !o.buttons?.length) kind = 'text';
     }
     sent.push({ kind, source, ...structuredClone(args), wa_id, at: now });
+    // …and what it remembers there: the chat's last question with buttons (x2-last-question.js).
+    if (kind === 'buttons') lastQ.rememberQuestion(args.to, wa_id, 'buttons', { ...args, businessId: args.businessId ?? BIZ }, (args.buttons ?? []).map((b) => b.id), now);
+    if (kind === 'list') lastQ.rememberQuestion(args.to, wa_id, 'list', { ...args, businessId: args.businessId ?? BIZ }, (args.rows ?? []).map((r) => r.id), now);
+    if (kind === 'template') {
+      const ids = Array.isArray(args.buttonParams) ? args.buttonParams.filter((b) => b?.sub_type === 'quick_reply').map((b) => String(b.value))
+        : Array.isArray(args.buttonPayloads) ? args.buttonPayloads.map(String) : [];
+      lastQ.rememberQuestion(args.to, wa_id, 'template', { ...args, businessId: args.businessId ?? BIZ }, ids, now);
+    }
     return { messages: [{ id: wa_id }] };
   };
   const note = (source) => async (a, b) => {
@@ -176,6 +185,9 @@ export async function createWorld({
   g._setChoiceForTest(null);
   g._setX2HandlerForTest(null);
   g._setConfirmWaitForTest(null);
+  lastQ._clearForTest();
+  const resend = (q) => rec(q.kind, 'resend')(q.args);
+  g._setResendForTest(resend);
 
   m.coex._setDbForTest(m.coex._realDbWith(db));
   m.x2._setDbForTest(m.x2._realDbWith(db));
@@ -201,7 +213,15 @@ export async function createWorld({
     now: () => now, env, db: m.paycheck._realDbWith(db),
     io: io('x2-paycheck', { standdown: (...a) => m.coex.standdownActive(...a), lookupLead }),
   });
-  m.sketch._setDepsForTest({ io: io('x2-sketch'), sketch: sketchCall });
+  m.sketch._setDepsForTest({
+    io: io('x2-sketch', {
+      async choseSketch(b, f) {
+        return (db.tables.client_messages ?? []).some((r) => r.business_id === b && r.session_id === f && r.direction === 'out'
+          && r.message_type === m.sketch.SKETCH_NOTES_TYPE && String(r.text ?? '').startsWith('מעולה, סקיצה '));
+      },
+    }),
+    sketch: sketchCall, resend,
+  });
   m.choice._setDepsForTest({
     io: io('x2-request-choice', {
       sendChoice,

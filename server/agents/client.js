@@ -377,6 +377,10 @@ async function cancelTurn({ message, history, askDiva, call, who, refund, now })
   if (!askedRefund(last)) return null;
   if (keepsSite(message)) return { reply: KEEP_TEXT, buttons: KEEP_BUTTONS };
   if (!confirmsRefund(message)) return null;
+  if (refund?.used === true) { // never the refund line once it was used: a regular cancel to Diva
+    await askDiva({ reason: 'cancel', summary: `${who}: מבקש/ת לבטל את המנוי. ההחזר המלא כבר נוצל בהצטרפות קודמת, ולכן זה ביטול רגיל בלי החזר.` });
+    return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+  }
   const until = refund?.until ?? null;
   if (inRefundWindow(until, now) === true) {
     try {

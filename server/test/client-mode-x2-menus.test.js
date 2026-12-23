@@ -418,8 +418,8 @@ test('old button with an open question: the same question again, its buttons, no
   assert.deepEqual(resent[0].args, Q);
   assert.equal(w.agentTurns.length, 0);
   // A tap on the question itself: not old — it goes on as before, and the question is answered.
-  assert.equal(lq.oldTap(FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0), null);
-  assert.equal(lq.lastQuestionOf(FROM, T0).answered, true);
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0), null);
+  assert.equal(lq.lastQuestionOf(BIZ, FROM, T0).answered, true);
   gate._setResendForTest(null);
 });
 
@@ -428,7 +428,7 @@ test('old button, no open question: a live client gets the main menu, one not li
     lq._clearForTest();
     const w = world({ contact: CONTACT, state });
     lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, Q.buttons.map((b) => b.id), T0);
-    lq.oldTap(FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0); // answered
+    lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0); // answered
     assert.equal(await w.say(tapOn('x2a:no', 'לא עכשיו', 'wamid.OLD')), true);
     assert.equal(w.sent.at(-1).kind, kind);
     if (kind === 'list') assert.deepEqual(w.sent.at(-1).rows.map((r) => r.id), texts.MENU_PAID.map((r) => r.id));
@@ -439,10 +439,11 @@ test('old button, no open question: a live client gets the main menu, one not li
 
 test('old button rule: Booster\'s own decisions, no context, or nothing known → as before', () => {
   lq._clearForTest();
-  assert.equal(lq.oldTap(FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0), null); // nothing known (a restart)
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0), null); // nothing known (a restart)
   lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, ['x2r:yes'], T0);
-  for (const id of ['x2s:1', 'x2r:part', 'x2c:publish', 'x2p:go', 'x2m:menu']) assert.equal(lq.oldTap(FROM, tapOn(id, 't', 'wamid.OLD'), T0), null, id);
-  assert.equal(lq.oldTap(FROM, btn('x2b:yes', 'כן'), T0), null);
-  assert.equal(lq.oldTap(FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0 + lq.KEEP_MS + 1), null);
-  assert.equal(lq.oldTap(FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0).act, 'resend');
+  for (const id of ['x2s:1', 'x2r:part', 'x2c:publish', 'x2p:go', 'x2m:menu']) assert.equal(lq.oldTap(BIZ, FROM, tapOn(id, 't', 'wamid.OLD'), T0), null, id);
+  assert.equal(lq.oldTap(BIZ, FROM, btn('x2b:yes', 'כן'), T0), null);
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0 + lq.KEEP_MS + 1), null);
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0).act, 'resend');
+  assert.equal(lq.oldTap('another-business', FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0), null); // per business
 });

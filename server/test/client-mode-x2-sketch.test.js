@@ -296,3 +296,26 @@ test('"הסקיצה הנוספת מוכנה": three links; "סקיצה 3" → Bo
   assert.deepEqual(s.sent[0].buttons.map((b) => b.title), ['הכל מושלם אוהבים ככה', 'יש לי תיקונים']);
   assert.equal(s.saved[0].message_type, S.SKETCH_NOTES_TYPE);
 });
+
+test('old "רוצים תיקונים" before a choice: the "הסקיצות מוכנות" question again, not the changes question (tester 4b #15)', async () => {
+  const lq = await import('../lib/client-mode/x2-last-question.js');
+  lq._clearForTest();
+  const ready = { to: FROM, templateName: 'x2_sketches_ready', bodyParams: ['נועה', 'סטודיו ליה', 'https://s.example.com/'], buttonPayloads: ['x2s:1', 'x2s:2', 'x2s:notes'], businessId: BIZ };
+  lq.rememberQuestion(FROM, 'wamid.R', 'template', ready, ready.buttonPayloads);
+  const run = async (chose) => {
+    const w = setup();
+    const resent = [];
+    S._setDepsForTest({ ...S._depsForTest(), resend: async (q) => { resent.push(q); return { messages: [{ id: 'wamid.R2' }] }; },
+      io: { ...S._depsForTest().io, choseSketch: async () => chose } });
+    const r = await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:notes', messageId: 'wamid.N' });
+    return { r, resent, w };
+  };
+  const a = await run(false);
+  assert.equal(a.r, 'pick');
+  assert.deepEqual(a.resent[0].args, ready);
+  assert.equal(a.w.calls.length, 0); // nothing to Booster
+  const b = await run(true); // a sketch was chosen: the changes question, as before
+  assert.equal(b.r, 'asked');
+  assert.equal(b.resent.length, 0);
+  lq._clearForTest();
+});

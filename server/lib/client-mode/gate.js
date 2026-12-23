@@ -311,7 +311,7 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   if (x2 && (message?.type === 'interactive' || message?.type === 'button')) {
     try {
       const lq = await import('./x2-last-question.js');
-      const old = lq.oldTap(from, message, now);
+      const old = lq.oldTap(biz.id, from, message, now);
       if (old?.act === 'resend') {
         const sent = await (resendFn ?? (async (q) => lq.resendQuestion(q, await import('../wa-send.js'))))(old.question);
         const t = old.question.args?.text ?? null;

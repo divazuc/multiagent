@@ -147,7 +147,7 @@ export default [
   },
   {
     id: 'x2-37', row: 'filling', name: 'אחרי ההארכה: ההתראה האחרונה יוצאת בלי הכפתור "להאריך"',
-    world: W(), steps: [
+    world: W({ start: Date.parse('2026-12-23T09:00:00+02:00') }) /* a fixed morning: the second reminder is the next Israel day, whatever the clock */, steps: [
       enter(),
       { ...filling, tick: HOUR, booster: EV.purge_d1, expect: { answered: true } },
       { tap: ['x2:extend', 'להאריך ב-3 ימים'], expect: { booster: 'extendLead' } },

@@ -3,7 +3,7 @@
 // A wording marked [חדש N] there is checked by a fragment of it (match), a button by its title (titles) — the ids of
 // buttons that are not built yet are not known, so a tap on one goes with a placeholder id "fl:…".
 // Everything here is a gap against the flowchart until the fix task (0fed8f6c) builds it: notBuilt carries the item.
-import { W, SITE, enter, FLOW, MIN, HOUR, DAY, EV, BACK_PRE, SKETCH_URL } from '../x2-catalog.js';
+import { W, SITE, enter, FLOW, MIN, HOUR, DAY, EV, BACK_PRE, SKETCH_URL, XSTATE } from '../x2-catalog.js';
 
 const F = (n, what) => `תרשים 23.12 14:35, ${n}: ${what}`;
 const REMIND = 'רק מזכירה שאנחנו עדיין באמצע התהליך';
@@ -236,11 +236,12 @@ export default [
     ],
   },
   {
-    id: 'x2-114', row: 'cancel', name: 'ביטול: אחרי "כן, לבטל" [חדש 22] "בקשת הביטול הועברה לדיוה. האתר נשאר באוויר עד"',
+    id: 'x2-114', row: 'cancel', name: 'ביטול אחרי 30 יום (דיוה 23.12 22:08–22:10): "כן, לבטל" · "להמשיך עם האתר", ואחרי "כן, לבטל" הנוסח עם סוף התקופה ששולמה',
     world: W({ xState: { status: 'x2_live', next_charge_at: '2027-01-10', next_charge_ils: 390, refund_until: '2026-12-01', paid_at: '2026-10-06' } }), steps: [
       enter(),
-      { ...live, tick: HOUR, say: 'אני רוצה לבטל את המנוי', viaAgent: true, expect: { answered: true } },
-      { tap: ['x2x:yes', 'כן, לבטל'], viaAgent: true, notBuilt: F('שלב 19 [חדש 22]', 'נוסח אחרי ביטול'), expect: { match: 'בקשת הביטול הועברה לדיוה. האתר נשאר באוויר עד', diva: true } },
+      { ...live, tick: HOUR, row: ['x2m:bill:cancel', 'לבטל את המנוי'], expect: { match: 'אפשר לבטל בכל רגע. האתר יישאר באוויר עד \\d', titles: ['כן, לבטל', 'להמשיך עם האתר'] } },
+      { tap: ['x2x:yes', 'כן, לבטל'], viaAgent: true, expect: { match: 'בקשת הביטול התקבלה, ולא יהיו חיובים נוספים בהוראת הקבע. המנוי שלכם פעיל עד \\d', diva: true } },
+      { tick: MIN, say: 'אני רוצה לבטל את המנוי', viaAgent: true, expect: { answered: true } },
     ],
   },
   {
@@ -287,6 +288,41 @@ export default [
       enter(), ready,
       { booster: ['x2_addon_paid', { name: 'דיוה', addon: 'סקיצה נוספת', addon_key: 'extra_sketch' }], notBuilt: F('שלב 11 [חדש 35]', 'שאלת הכיוון עם "להתחיל בלי הערות"'), expect: { match: 'מה תרצו לראות בסקיצה השלישית\\?', titles: ['להתחיל בלי הערות'] } },
       { tap: ['fl:extra:go', 'להתחיל בלי הערות'], notBuilt: F('שלב 11 [חדש 36]', '"מתחילים. הסקיצה השלישית תגיע"'), expect: { match: 'הסקיצה השלישית תגיע לכאן עד 48 שעות, בימי עסקים' } },
+    ],
+  },
+  // ── task a61e3f70 (23.12): Diva's answers to the questions of branch B ──
+  {
+    id: 'x2-123', row: 'live', name: 'כפתור ישן כשיש שאלה פתוחה: ליזי חוזרת על השאלה עם הכפתורים שלה (דיוה 23.12 22:10)',
+    world: W({ xState: XSTATE }), steps: [
+      enter(),
+      { ...live, tick: HOUR, row: ['x2m:bill:cancel', 'לבטל את המנוי'], expect: { key: 'x2-cancel.REFUND_TEXT', buttons: ['x2x:yes', 'x2x:no'] } },
+      { tick: MIN, tap: ['x2:start', 'יאללה, מתחילים'], context: 'old', cell: 'old', expect: { key: 'x2-cancel.REFUND_TEXT', buttons: ['x2x:yes', 'x2x:no'] } },
+    ],
+  },
+  {
+    id: 'x2-124', row: 'live', name: 'כפתור ישן בלי שאלה פתוחה: לקוח באוויר מקבל את התפריט הראשי (דיוה 23.12 22:07, 22:10)',
+    world: W(), steps: [
+      enter(),
+      { ...live, tick: HOUR, row: ['x2m:status', 'מה מצב האתר'], expect: { answered: true } },
+      { tick: MIN, row: ['x2m:request', 'בקשת עדכון'], expect: { answered: true } },
+      { tick: MIN, tap: ['x2b:yes', 'כן'], context: 'old', cell: 'old', expect: { back: ['x2m:status', 'x2m:billing'] } },
+    ],
+  },
+  {
+    id: 'x2-125', row: 'sketches', name: 'כפתור ישן בלי שאלה פתוחה, לקוח שעוד לא באוויר: השלב הנוכחי (מצב האתר)',
+    world: W({ xState: { status: 'x2_sketches_sent', paid_at: '2026-12-06' } }), steps: [
+      enter(),
+      { stage: 'sketches', tick: HOUR, row: ['x2m:status', 'מה מצב האתר'], expect: { answered: true } },
+      { tick: MIN, row: ['x2m:request', 'בקשת עדכון'], expect: { answered: true } },
+      { tick: MIN, tap: ['x2a:no', 'לא עכשיו'], context: 'old', cell: 'old', expect: { match: 'מתוך 6' } },
+    ],
+  },
+  {
+    id: 'x2-126', row: 'cancel', name: 'תמונה בלי טקסט באמצע אישור ביטול: עוברת לדיוה, וליזי חוזרת על השאלה (דיוה 23.12 22:06)',
+    world: W({ xState: XSTATE }), steps: [
+      enter(),
+      { ...live, tick: HOUR, row: ['x2m:bill:cancel', 'לבטל את המנוי'], expect: { key: 'x2-cancel.REFUND_TEXT' } },
+      { tick: MIN, image: true, cell: 'image', expect: { key: 'x2-cancel.REFUND_TEXT', buttons: ['x2x:yes', 'x2x:no'], diva: true, notMatch: 'מה תרצו לעשות' } },
     ],
   },
 ];

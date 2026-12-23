@@ -44,7 +44,7 @@ export default [
     id: 'x2-60', row: 'sketches', name: 'כפתור ישן "רוצים תיקונים" ותיקון לפני בחירה: שוב הבחירה בין הסקיצות',
     world: W(), steps: [
       enter(), ready,
-      { tap: ['x2s:notes', 'רוצים תיקונים'], cell: 'old', notBuilt: FLOW.pickFirst, expect: { back: ['x2s:1', 'x2s:2'] } },
+      { tap: ['x2s:notes', 'רוצים תיקונים'], cell: 'old', expect: { back: ['x2s:1', 'x2s:2'], noBooster: 'sketchX2Lead' } }, // tester 4b #15
       { say: 'אפשר רקע בהיר יותר?', notBuilt: FLOW.pickFirst, expect: { back: ['x2s:1', 'x2s:2'] } },
     ],
   },

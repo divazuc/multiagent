@@ -32,6 +32,19 @@ const pending = new Map(); // `${businessId}:${from}` → { timer, running, agai
 // ── seams ────────────────────────────────────────────────────────────────────
 let db = null;
 export function _setDbForTest(fake) { db = fake; }
+// A photo / file with no text, and the open question it may not leave (x2-last-question.js): the last message with
+// buttons Lizi sent in this chat, if it is also the chat's last message from her.
+const MEDIA_ONLY = new Set(['image', 'document', 'video']);
+const ASKS_TO_DO = /לבצע\?|לפתוח\?/;
+async function openQuestion(businessId, from, lastOut) {
+  try {
+    const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
+    const q = lq.lastQuestionOf(businessId, from);
+    const said = String(lastOut?.sent_text ?? lastOut?.text ?? '').trim();
+    return q && !q.answered && q.kind === 'buttons' && said && String(q.args?.text ?? '').trim() === said ? q : null;
+  } catch { return null; }
+}
+
 let deps = {};
 export function _setDepsForTest(d) { deps = d ?? {}; }
 export function _pendingForTest() { return pending; }
@@ -224,6 +237,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   //   only stickers → "בסדר גמור. אני כאן אם תצטרכו משהו." with the menu.
   const x2Biz = process.env.LIZI_X2 === 'on' && businessId === process.env.LIZI_X2_BUSINESS_ID;
   let status = null;
+  let openQ = null;
   const x2Texts = x2Biz ? await import('./x2-texts.js') : null;
   const { asksForDiva } = x2Biz ? await import('./x2-entry.js') : {};
   if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
@@ -243,6 +257,17 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   } else if (x2Biz && burst.every((r) => r.message_type === 'sticker')) {
     reply = x2Texts.X2_WAIT_OK;
     buttons = [x2Texts.MENU_BUTTONS.menu];
+  } else if (x2Biz && burst.every((r) => MEDIA_ONLY.has(r.message_type) && !r.text && !r.media?.[0]?.caption)
+    && (openQ = await openQuestion(businessId, from, lastOut))) {
+    // A photo or a file with no text while a question waits (Diva 23.12 22:06, x2-74 / 81 / 82): never "what to do
+    // with it?". In a change request ("לבצע?") it stays with the request (attached when it opens); in a cancel
+    // confirmation (or any other) it goes to Diva. Either way Lizi asks the open question again, its buttons too.
+    reply = openQ.args.text;
+    buttons = openQ.args.buttons;
+    if (!ASKS_TO_DO.test(openQ.args.text)) {
+      const { notifyDiva, KIND } = await import('./notify.js');
+      await notifyDiva({ kind: KIND.question, client: who, text: `📎 ${who} (…${String(from).slice(-4)}) שלח/ה ${burst.map((r) => mediaLabel(r.media?.[0] ?? { type: r.message_type })).join(' ')} בלי טקסט, באמצע השאלה "${openQ.args.text.split('\n').at(-1).slice(0, 120)}". הקובץ בשיחה; ליזי חזרה על השאלה.` }, { sendTelegram }).catch(() => {});
+    }
   } else if (clients.length !== 1) {
     // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).
     const { notifyDiva, KIND } = await import('./notify.js');
