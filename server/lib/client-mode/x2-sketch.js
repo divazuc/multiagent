@@ -81,7 +81,7 @@ async function io() {
 async function portalOf(contact, phone) {
   if (deps.portal) return deps.portal;
   const { makePortalTools } = await import('./portal-tools.js');
-  const c = contact?.clients?.[0] ?? {};
+  const c = contact.clients[0];
   return makePortalTools({ phone, clientRef: c.client_ref, who: c.client_name ?? c.contact_name ?? 'לקוח' });
 }
 const toBooster = async (args) => (deps.sketch ?? (await import('../booster-client.js')).sketchX2Lead)(args);
@@ -120,19 +120,23 @@ export async function handleSketchTap({ businessId, from, contact, tap, messageI
 // pulls it (awaiting payment) and sends the payment link as x2_addon_pay with addon_key extra_sketch.
 async function orderExtra(out, { businessId, from, contact, phone }) {
   const who = whoOf(contact, from);
-  let before = false;
-  try { before = await out.orderedExtra(businessId, from); } catch (e) {
-    console.error('[x2-sketch] reading an earlier order failed — ordering:', e.message);
-  }
-  if (before) {
-    await reply(out, { businessId, from, contact, text: SKETCH_EXTRA_AGAIN });
-    return 'extra_again';
-  }
   const toDiva = async (why) => {
     await out.notify(`🎨 ${who} ביקש/ה סקיצה נוספת, וההזמנה לא נרשמה בפורטל (${why}). כדאי לשלוח קישור לתשלום ולעדכן בליד.`).catch(() => {});
     await reply(out, { businessId, from, contact, text: SKETCH_FAILED });
     return 'extra_failed';
   };
+  // The order is for the ONE client of this chat (like handler.js); more than one, or none → Diva.
+  const clients = contact?.clients ?? [];
+  if (clients.length !== 1 || !clients[0]?.client_ref) return toDiva(clients.length > 1 ? 'multiple_clients' : 'no_client');
+  // No second order: an unreadable history goes to Diva rather than risk one.
+  let before;
+  try { before = await out.orderedExtra(businessId, from); } catch (e) {
+    return toDiva(`history_unavailable: ${e.message}`);
+  }
+  if (before) {
+    await reply(out, { businessId, from, contact, text: SKETCH_EXTRA_AGAIN });
+    return 'extra_again';
+  }
   let row = null;
   let res;
   try {

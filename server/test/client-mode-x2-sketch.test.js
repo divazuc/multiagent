@@ -114,7 +114,7 @@ function withPortal({ list = { ok: true, addons: LIST }, order = { ok: true, ord
   const s = setup();
   const portal = [];
   const d = { ...S._depsForTest() };
-  d.io = { ...d.io, orderedExtra: async () => before };
+  d.io = { ...d.io, orderedExtra: async () => { if (before === 'down') throw new Error('down'); return before; } };
   d.portal = {
     async get_addons() { portal.push(['get_addons']); if (throws) throw new Error('timeout'); return list; },
     async order_addon(a) { portal.push(['order_addon', a]); return order; },
@@ -150,11 +150,14 @@ test('the list or the portal fails → no order guessed: a line to Diva, the cli
     [{ list: { ok: true, addons: [{ ...LIST[1], status: 'draft' }] } }, /not_in_list/, 0],
     [{ order: { ok: false, error: 'http_404' } }, /http_404/, 1],
     [{ throws: true }, /timeout/, 0],
+    [{ before: 'down' }, /history_unavailable/, 0],
+    [{ who: { clients: [...contact.clients, { client_ref: 'c-2', client_name: 'עוד עסק' }] } }, /multiple_clients/, 0],
   ]) {
     const s = withPortal(opts);
-    assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:extra', messageId: 'wamid.X' }), 'extra_failed');
+    const c = opts.who ?? contact;
+    assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact: c, tap: 'x2s:extra', messageId: 'wamid.X' }), 'extra_failed');
     assert.equal(s.portal.filter((c) => c[0] === 'order_addon').length, orders);
-    assert.match(s.notes[0], /נועה.*סקיצה נוספת/);
+    assert.match(s.notes[0], /סקיצה נוספת/);
     assert.match(s.notes[0], why);
     assert.equal(s.sent[0].text, 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.');
     assert.notEqual(s.saved[0].message_type, S.SKETCH_EXTRA_TYPE); // a later tap may order again
