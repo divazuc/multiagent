@@ -175,6 +175,36 @@ export async function sendX2RequestChoice({ phone, requestId = null, choice }) {
   }
 }
 
+// "השינוי מוכן" answered (spec row 6, 23.12): "כן, לפרסם" / the text after "יש הערות" go to Booster, which records them on the
+// request (notes → one fix task). Lizi only carries the client's answer.
+//   POST /api/bot/x2/change
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm: '05XXXXXXXX', request_id: uuid | null, action: 'publish' | 'notes', text?, message_id? }
+//   → 200 { ok: true, action, repeat?, task_id?, queued? }
+//   → 409 { error: 'already_answered' | 'not_ready' | 'ambiguous' } · 404 { error: 'not_found' } · 400 / 401 { error } · 500 { error: 'retry' }
+// NEVER throws — resolves { ok:true } | { ok:false, error } ('already_answered' is the caller's to treat as taken).
+export const CHANGE_TIMEOUT_MS = 8000;
+
+export async function sendX2Change({ phone, requestId = null, action, text = null, messageId = null }) {
+  if (!process.env.BOOSTER_BOT_LOOKUP_SECRET) return { ok: false, error: 'not_configured' };
+  const phoneNorm = normalizeIlPhone(phone);
+  if (!phoneNorm) return { ok: false, error: 'bad_phone' };
+  try {
+    const res = await fetch(`${BASE()}/api/bot/x2/change`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({ phone_norm: phoneNorm, request_id: requestId, action, ...(text ? { text } : {}), ...(messageId ? { message_id: messageId } : {}) }),
+      signal: AbortSignal.timeout(CHANGE_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok === true) return { ok: true };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
 // "תבדוק עכשיו אם שולם" (spec rows 1-3, 23.12): Booster runs its 10-minute Morning round now, for this phone's lead only,
 // and marks the payment itself. Lizi only asks; it never marks a lead paid.
 //   POST /api/bot/x2/pay-check

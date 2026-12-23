@@ -82,11 +82,12 @@ test('gate: on the X2 business the tap is answered before the portal, client mod
   gate._setConfirmWaitForTest(async () => false);
   gate._setPortalLookupForTest(async () => { portal++; return null; });
   gate._setX2TapForTest(async (a) => { taps.push(a); return a.tap; });
+  gate._setChangeNotesForTest(async () => false);
   gate._setBoosterLookupForTest(async () => null);
   gate._setX2HandlerForTest(async () => {});
   try {
     assert.equal(await gate.routeClientMessage({ phoneNumberId: 'pnid', from: FROM, message: tapOf('x2c:publish', 'כן, לפרסם'), profileName: 'נועה' }), true);
-    assert.deepEqual(taps, [{ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2c:publish', name: 'נועה' }]);
+    assert.deepEqual(taps, [{ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2c:publish', name: 'נועה', contextId: null, messageId: 'wamid.tap' }]);
     assert.equal(portal, 0);
     // Diva in the chat (null): on to the portal as before.
     gate._setX2TapForTest(async () => null);
@@ -94,6 +95,7 @@ test('gate: on the X2 business the tap is answered before the portal, client mod
     assert.equal(portal, 1);
   } finally {
     gate._setX2TapForTest(null);
+    gate._setChangeNotesForTest(null);
     gate._setX2HandlerForTest(null);
     gate._setBoosterLookupForTest(null);
     gate._setConfirmWaitForTest(null);
@@ -101,4 +103,83 @@ test('gate: on the X2 business the tap is answered before the portal, client mod
     gate._setDbForTest(null);
     for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
+});
+
+// ── spec row 6: "כן, לפרסם" and the notes go to Booster (23.12) ─────────────────────────────
+function setupChange({ change, last = null, ready = 'req-1' } = {}) {
+  const w = setup();
+  w.changes = [];
+  Object.assign(w, {});
+  const io = {
+    standdown: async () => false,
+    sendText: async (m) => { w.sent.push(m); return { messages: [{ id: 'wamid.out' }] }; },
+    saveOut: async (r) => { w.saved.push(r); },
+    notify: async (t) => { w.notes.push(t); },
+    skipUnsure: async (...a) => { w.skipped.push(a); },
+    readyRequest: async () => ready,
+    sendChange: async (b) => { w.changes.push(b); return change(b); },
+    lastRow: async () => last,
+  };
+  T._setDepsForTest({ now: () => Date.parse('2026-12-22T12:00:00Z'), io });
+  return w;
+}
+const NOW_ISO = '2026-12-22T11:00:00Z';
+const textMsg = (body) => ({ id: 'wamid.in', type: 'text', text: { body } });
+
+test('publish: Booster took it → the approved answer, no line to Diva', async () => {
+  const w = setupChange({ change: () => ({ ok: true }) });
+  await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2c:publish', contextId: 'wamid.ready', messageId: 'wamid.tap' });
+  assert.deepEqual(w.changes, [{ phone: PHONE, requestId: 'req-1', action: 'publish', messageId: 'wamid.tap' }]);
+  assert.equal(w.sent[0].text, SKETCH_FAILED);
+  assert.equal(w.notes.length, 0);
+});
+
+test('publish: a second tap (already_answered) → the same answer, no line', async () => {
+  const w = setupChange({ change: () => ({ ok: false, error: 'already_answered' }) });
+  await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2c:publish' });
+  assert.equal(w.sent[0].text, SKETCH_FAILED);
+  assert.equal(w.notes.length, 0);
+});
+
+test('publish: Booster down → today\'s answer and a line to Diva', async () => {
+  const w = setupChange({ change: () => ({ ok: false, error: 'timeout' }) });
+  await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2c:publish', name: 'נועה' });
+  assert.equal(w.sent[0].text, SKETCH_FAILED);
+  assert.equal(w.notes.length, 1);
+});
+
+test('notes tap: the prompt as before, the row marked with the request, the next message left to Diva as a fallback', async () => {
+  const w = setupChange({ change: () => ({ ok: true }) });
+  await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2c:notes', contextId: 'wamid.ready' });
+  assert.equal(w.sent[0].text, X2_REQUEST_PROMPT);
+  assert.equal(w.saved[0].handled, 'x2_change_notes:req-1');
+  assert.equal(w.skipped.length, 1);
+  assert.equal(w.changes.length, 0); // nothing goes to Booster before the text
+});
+
+test('notes text: right after the prompt → Booster notes, the approved answer; on as before when not', async () => {
+  const w = setupChange({ change: () => ({ ok: true }), last: { direction: 'out', handled: 'x2_change_notes:req-1', created_at: NOW_ISO } });
+  assert.equal(await T.handleChangeNotes({ businessId: BIZ, from: FROM, phone: PHONE, message: textMsg('להחליף את התמונה') }), true);
+  assert.deepEqual(w.changes, [{ phone: PHONE, requestId: 'req-1', action: 'notes', text: 'להחליף את התמונה', messageId: 'wamid.in' }]);
+  assert.equal(w.sent[0].text, SKETCH_FAILED);
+  assert.deepEqual(w.saved.map((r) => r.direction), ['in', 'out']);
+
+  const down = setupChange({ change: () => ({ ok: false, error: 'network' }), last: { direction: 'out', handled: 'x2_change_notes:', created_at: NOW_ISO } });
+  assert.equal(await T.handleChangeNotes({ businessId: BIZ, from: FROM, phone: PHONE, message: textMsg('שלום') }), false);
+  assert.equal(down.sent.length, 0);
+  assert.equal(down.changes[0].requestId, null);
+
+  for (const last of [null, { direction: 'out', handled: 'client_mode', created_at: NOW_ISO }, { direction: 'in', handled: 'x2_change_notes:', created_at: NOW_ISO },
+    { direction: 'out', handled: 'x2_change_notes:', created_at: '2026-12-20T11:00:00Z' }]) {
+    const n = setupChange({ change: () => ({ ok: true }), last });
+    assert.equal(await T.handleChangeNotes({ businessId: BIZ, from: FROM, phone: PHONE, message: textMsg('הערה') }), false);
+    assert.equal(n.changes.length, 0);
+  }
+  const voice = setupChange({ change: () => ({ ok: true }), last: { direction: 'out', handled: 'x2_change_notes:', created_at: NOW_ISO } });
+  assert.equal(await T.handleChangeNotes({ businessId: BIZ, from: FROM, phone: PHONE, message: { type: 'audio', id: 'a' } }), false);
+});
+
+test('requestOfReadyEvent: only x2_change_ready events', () => {
+  assert.equal(T.requestOfReadyEvent('x2:lead1:x2_change_ready:req9'), 'req9');
+  assert.equal(T.requestOfReadyEvent('x2:lead1:x2_request_received:req9'), null);
 });

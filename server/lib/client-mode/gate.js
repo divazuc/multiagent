@@ -59,6 +59,8 @@ let x2HandlerFn = null;
 export function _setX2HandlerForTest(fn) { x2HandlerFn = fn; }
 let confirmFn = null;
 export function _setConfirmWaitForTest(fn) { confirmFn = fn; }
+let notesFn = null;
+export function _setChangeNotesForTest(fn) { notesFn = fn; }
 let x2TapFn = null;
 export function _setX2TapForTest(fn) { x2TapFn = fn; }
 
@@ -235,7 +237,11 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
       const taps = await import('./x2-taps.js');
       const tap = taps.x2Tap(message);
       if (tap) {
-        if (await (x2TapFn ?? taps.handleX2Tap)({ businessId: biz.id, from, phone, tap, name: profileName })) return true;
+        if (await (x2TapFn ?? taps.handleX2Tap)({
+          businessId: biz.id, from, phone, tap, name: profileName, contextId: message?.context?.id ?? null, messageId: message?.id ?? null,
+        })) return true;
+      } else if (await (notesFn ?? taps.handleChangeNotes)({ businessId: biz.id, from, phone, message, name: profileName })) {
+        return true; // the text after "יש הערות": Booster took it as the change's notes
       }
     } catch (e) {
       console.error('[client-gate] express tap failed — on as before:', e.message);

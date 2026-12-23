@@ -4,8 +4,10 @@
 //     "לא, מחכים לסקיצות" (x2p:no)   → X2_WAIT_OK
 //     "שליחת חומרים"     (x2p:add)  → "בשמחה, מה להוסיף?" (the wait for the confirm answers it itself, x2-confirm.js)
 //   under "השינוי מוכן" (x2_change_ready):
-//     "כן, לפרסם"   (x2c:publish)   → "העברתי לדיוה" and a line to Diva (Booster takes no publish answer)
-//     "יש הערות"    (x2c:notes)     → "מה לשנות באתר?"
+//     "כן, לפרסם"   (x2c:publish)   → to Booster (/api/bot/x2/change) → "העברתי לדיוה"; Booster down → the same
+//                                      answer and a line to Diva, as before (spec row 6, 23.12)
+//     "יש הערות"    (x2c:notes)     → "מה לשנות באתר?"; the next text goes to Booster as the notes (handleChangeNotes),
+//                                      Booster down → the message goes on as any message, as before
 //   under "השינוי עלה לאתר" (x2_change_live):
 //     "מאושר"       (x2c:ok)        → X2_WAIT_OK
 //     "יש הערה"     (x2c:note)      → "מה לשנות באתר?"
@@ -21,7 +23,7 @@ const ANSWERS = {
   [B.noThanks.id]: { text: X2_WAIT_OK },
   [B.addMaterials.id]: { text: X2_CONFIRM_ADD_PROMPT, next: true },
   [B.publish.id]: { text: SKETCH_FAILED, tell: 'אישר/ה לפרסם באתר את השינוי שמוכן ("כן, לפרסם")' },
-  [B.changeNotes.id]: { text: X2_REQUEST_PROMPT, next: true },
+  [B.changeNotes.id]: { text: X2_REQUEST_PROMPT, next: true, notes: true },
   [B.liveOk.id]: { text: X2_WAIT_OK },
   [B.liveNote.id]: { text: X2_REQUEST_PROMPT, next: true },
 };
@@ -32,6 +34,16 @@ const CLIENT_ANSWERS = {
   [B.confirmStart.id]: { text: X2_CONFIRM_ALREADY },
   [B.payLater.id]: { text: X2_WAIT_OK }, // "לא עכשיו" under an add-on's payment link (stage 17)
 };
+
+// The mark on the "מה לשנות באתר?" row: the next text of this chat is the notes of that "השינוי מוכן" (x2_change_ready).
+const NOTES_MARK = 'x2_change_notes:';
+const NOTES_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// x2:<lead>:x2_change_ready:<request> → the request id (Booster's requestEventId).
+export function requestOfReadyEvent(eventId) {
+  const m = /^x2:[^:]+:x2_change_ready:([^:]+)$/.exec(String(eventId ?? ''));
+  return m ? m[1] : null;
+}
 
 export function x2Tap(message, { client = false } = {}) {
   const id = String(message?.interactive?.button_reply?.id ?? message?.button?.payload ?? '');
@@ -49,7 +61,22 @@ async function io() {
   const { notifyDiva, KIND } = await import('./notify.js');
   const { supabase } = await import('../supabase.js');
   const { standdownActive } = await import('../coexistence.js');
+  const { sendX2Change } = await import('../booster-client.js');
   return {
+    sendChange: sendX2Change,
+    // The request of the "השינוי מוכן" the button was on (x2_outbox_log); null → Booster takes the lead's one ready request.
+    async readyRequest(businessId, phone, waMessageId) {
+      const { data, error } = await supabase.from('x2_outbox_log').select('event_id, key')
+        .eq('business_id', businessId).eq('phone', phone).eq('wa_message_id', waMessageId).maybeSingle();
+      if (error) throw error;
+      return data?.key === 'x2_change_ready' ? requestOfReadyEvent(data.event_id) : null;
+    },
+    async lastRow(businessId, from) {
+      const { data, error } = await supabase.from('client_messages').select('direction, handled, created_at')
+        .eq('business_id', businessId).eq('session_id', from).order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
     standdown: standdownActive,
     sendText: wa.sendWhatsAppMessage,
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
@@ -66,18 +93,56 @@ async function io() {
 }
 
 // → the tap when answered here, null when Diva is in the chat.
-export async function handleX2Tap({ businessId, from, phone, tap, name = null }, now = deps.now?.() ?? Date.now()) {
+export async function handleX2Tap({ businessId, from, phone, tap, name = null, contextId = null, messageId = null }, now = deps.now?.() ?? Date.now()) {
   const a = ANSWERS[tap] ?? CLIENT_ANSWERS[tap];
   const out = await io();
   try {
     if (await out.standdown(from, { businessId })) return null; // Diva is in this chat: on as before
   } catch { /* fails soft: go on */ }
+  let tell = a.tell;
+  let requestId = null;
+  if ((tap === B.publish.id || a.notes) && out.readyRequest && contextId) {
+    requestId = await out.readyRequest(businessId, phone, contextId).catch(() => null);
+  }
+  if (tap === B.publish.id && out.sendChange) {
+    // "כן, לפרסם" goes to Booster; taken (or taken before) → no line to Diva. Anything else → today's line.
+    const r = await out.sendChange({ phone, requestId, action: 'publish', messageId }).catch(() => ({ ok: false }));
+    if (r?.ok || r?.error === 'already_answered') tell = null;
+  }
   const sent = await out.sendText({ to: from, text: a.text, businessId });
   await out.saveOut({
     business_id: businessId, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
-    message_type: 'text', text: a.text, sent_text: a.text, client_refs: null, handled: 'client_mode',
+    message_type: 'text', text: a.text, sent_text: a.text, client_refs: null,
+    handled: a.notes && out.sendChange ? `${NOTES_MARK}${requestId ?? ''}` : 'client_mode',
   }).catch((e) => console.error('[x2-taps] saving the answer failed:', e.message));
   if (a.next) await out.skipUnsure(businessId, phone, new Date(now).toISOString()).catch((e) => console.error('[x2-taps] session not marked:', e.message));
-  if (a.tell) await out.notify(`${name ?? 'לקוח/ה'} (…${String(from).slice(-4)}) ${a.tell}. ללקוח נאמר שהעברתי אלייך.`).catch(() => {});
+  if (tell) await out.notify(`${name ?? 'לקוח/ה'} (…${String(from).slice(-4)}) ${tell}. ללקוח נאמר שהעברתי אלייך.`).catch(() => {});
   return tap;
+}
+
+// The text right after "יש הערות" → Booster, as the notes of that change (one fix task there). Taken → the approved
+// "העברתי לדיוה"; Booster did not take it (or anything else) → false: the message goes on as any message, as before.
+// Called from the client gate on the X2 business. Never throws.
+export async function handleChangeNotes({ businessId, from, phone, message, name = null }, now = deps.now?.() ?? Date.now()) {
+  try {
+    const text = String(message?.text?.body ?? '').trim();
+    if (message?.type !== 'text' || !text) return false;
+    const out = await io();
+    if (!out.sendChange || !out.lastRow) return false;
+    const last = await out.lastRow(businessId, from);
+    if (last?.direction !== 'out' || !String(last.handled ?? '').startsWith(NOTES_MARK)) return false;
+    if (now - Date.parse(last.created_at) > NOTES_WINDOW_MS) return false;
+    if (await out.standdown(from, { businessId }).catch(() => false)) return false;
+    const requestId = last.handled.slice(NOTES_MARK.length) || null;
+    const r = await out.sendChange({ phone, requestId, action: 'notes', text, messageId: message.id ?? null });
+    if (!r?.ok) return false;
+    const row = { business_id: businessId, session_id: from, message_type: 'text', client_refs: null, handled: 'client_mode' };
+    await out.saveOut({ ...row, direction: 'in', wa_message_id: message.id ?? null, text }).catch(() => {});
+    const sent = await out.sendText({ to: from, text: SKETCH_FAILED, businessId });
+    await out.saveOut({ ...row, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null, text: SKETCH_FAILED, sent_text: SKETCH_FAILED }).catch(() => {});
+    return true;
+  } catch (e) {
+    console.error('[x2-taps] change notes failed — on as before:', e.message);
+    return false;
+  }
 }
