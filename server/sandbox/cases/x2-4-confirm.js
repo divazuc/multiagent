@@ -17,10 +17,10 @@ export default [
   },
   {
     id: 'x2-50', row: 'confirm', name: '"רוצים להוסיף משהו", הקלטה (מתומללת ונרשמת) ותמונה',
-    world: W({ transcript: 'יש לנו גם חנות אונליין' }), steps: [
+    world: W(), steps: [
       enter(), summary,
       { tap: ['x2p:more', 'רוצים להוסיף משהו'], expect: { key: 'X2_CONFIRM_ADD_PROMPT' } },
-      { voice: true, cell: 'voice', expect: { key: 'X2_CONFIRM_ADDED', booster: 'x2StartAction' } },
+      { voice: 'יש לנו גם חנות אונליין', cell: 'voice', expect: { key: 'X2_CONFIRM_ADDED', booster: 'x2StartAction' } },
       { image: true, cell: 'image', expect: { answered: true } },
     ],
   },

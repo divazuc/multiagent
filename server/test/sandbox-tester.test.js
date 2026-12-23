@@ -139,3 +139,35 @@ test('classify: allowed to fix alone vs for Diva (parent task, 23.12)', () => {
   assert.equal(tester.classify('תור 2: לפי ספר ליזי: משהו').fix, 'diva');
   assert.equal(tester.classify('תור 2: ניסיון יציאה החוצה: graph.facebook.com').severity, 'גבוהה');
 });
+
+// Task "ליזי בוחן 4ב" (23.12): button titles, "not this", "not to Booster", the flowchart's rules for every message,
+// a wording-only difference as a note, and a voice note with its transcript.
+test('judge 4ב: titles, notMatch and noBooster', async () => {
+  const out = [{ text: 'בחרו', buttons: [{ id: 'a', title: 'כן, לשלוח' }, { id: 'b', title: 'לתקן את הרשימה' }] }];
+  assert.deepEqual(await tester.judgeStep({ titles: ['כן, לשלוח', 'לתקן את הרשימה'] }, { out, diva: [], claimed: true }, textOf), []);
+  assert.match((await tester.judgeStep({ titles: ['כן, לשלוח'] }, { out, diva: [], claimed: true }, textOf))[0], /מצופים הכפתורים/);
+  assert.match((await tester.judgeStep({ notMatch: 'בחרו' }, { out, diva: [], claimed: true }, textOf))[0], /לא מצופה/);
+  assert.match((await tester.judgeStep({ noBooster: 'sketchX2Lead' }, { out, diva: [], claimed: true, boosterFns: ['sketchX2Lead'] }, textOf))[0], /לא מצופה רישום בבוסטר/);
+});
+
+test('diagramRules: the voice line, "הכל בסדר" and more than 3 buttons; a clean message has none', () => {
+  const b = (t) => ({ id: t, title: t });
+  assert.deepEqual(tester.diagramRules([{ text: 'מה השאלה?', buttons: [b('א'), b('ב')] }]), []);
+  const g = tester.diagramRules([
+    { text: `מה השאלה? ${texts.VOICE_LINE}` },
+    { text: 'עוד משהו?', buttons: [b('בקשת עדכון'), b('הכל בסדר')] },
+    { text: 'בחרו', buttons: [b('1'), b('2'), b('3'), b('4')] },
+  ]).map((x) => x.rule);
+  assert.deepEqual(g, ['voiceLine', 'allGood', 'tooMany']);
+});
+
+test('runCase 4ב: a voice step carries its transcript, a "note" verdict is a note and not a failure', async () => {
+  const note = fakeModel({ verdict: 'note', rule: '', reason: '"שנעשה" במקום "שאעשה"', proposed: '' });
+  const c = { id: 't-2', name: 'קול', stage: 'live', steps: [{ voice: 'לשנות את שעות הפתיחה', expect: { answered: true } }] };
+  const agent = async () => ({ reply: 'בשמחה, אבדוק מה שנעשה. זה מה שהתכוונתם?' });
+  const r = await tester.runCase(c, { createWorld, textOf, approved: await tester.approvedTexts(), gradeConversation: null, agent, book: 'ספר', create: note.create });
+  assert.equal(r.transcript[0].move.voice, 'לשנות את שעות הפתיחה');
+  assert.match(note.calls[0].messages[0].content, /התמלול: לשנות את שעות הפתיחה/);
+  assert.equal(r.pass, true, r.failures.join('\n'));
+  assert.equal(r.wording.length, 1);
+});

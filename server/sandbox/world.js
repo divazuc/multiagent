@@ -221,7 +221,7 @@ export async function createWorld({
     tools: fake.tools,
     media: {
       async download() { return { bytes: Buffer.from('OggS-sandbox'), mime: 'audio/ogg' }; },
-      async transcribe() { return state.transcript ?? 'הקלטה של בדיקה'; },
+      async transcribe() { return state.transcript ?? null; },
       async token() { return 'sandbox-fake-wa-token'; },
     },
     ...(agent ? { agent } : {}),
@@ -265,6 +265,12 @@ export async function createWorld({
 
   return {
     say, msg, boosterEvent, settle, sent, notes, booster, portal, fail, state, db,
+    // Lizi's own timers, when the branch has them (36765f8c: pay checks; 1a7e9a2a: pending confirms) — once, now
+    async sweep() {
+      await m.paycheck?.runPayChecks?.(now);
+      await m.confirm.retryPendingConfirms?.(now);
+      await settle();
+    },
     now: () => now,
     tick(ms) { now += ms; },
     setStage(name) {

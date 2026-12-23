@@ -9,7 +9,7 @@ export default [
     id: 'x2-41', row: 'pay', name: 'השאלון מלא (בוסטר): "לשלוח קישור לתשלום?", והלחיצה שולחת קישור וקוד',
     world: W(), steps: [
       enter(),
-      { ...pay, tick: HOUR, booster: EV.materials_done, expect: { match: 'נשאר רק התשלום', buttons: ['x2:paylink', 'x2:question'], noVoice: true } },
+      { ...pay, tick: HOUR, booster: EV.materials_done, expect: { match: 'נשאר רק התשלום', titles: ['כן, לשלוח קישור', 'לתקן תשובה', 'יש לי שאלה'], noVoice: true }, notBuilt: FLOW.fixAnswer },
       { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], expect: { back: 'link', codes: 2 } },
     ],
   },
@@ -17,7 +17,7 @@ export default [
     id: 'x2-42', row: 'pay', name: 'חוזר עם ההודעה מהאתר כשהשאלון מלא: "מוכן לתשלום" עם "כן, לשלוח קישור"',
     world: W(), steps: [
       enter(),
-      { ...pay, tick: DAY, say: SITE, expect: { buttons: ['x2:paylink', 'x2:question'], noVoice: true } },
+      { ...pay, tick: DAY, say: SITE, notBuilt: FLOW.fixAnswer, expect: { titles: ['כן, לשלוח קישור', 'לתקן תשובה', 'יש לי שאלה'], noVoice: true } },
     ],
   },
   {
@@ -41,8 +41,8 @@ export default [
     world: W(), steps: [
       enter(),
       { ...pay, tick: HOUR, say: 'תפריט', cell: 'hi', expect: { buttons: ['x2m:status', 'x2m:resume', 'x2m:question'] } },
-      { row: ['x2m:status', 'מה מצב האתר'], expect: { match: 'בשלב 2 מתוך 6', buttons: ['x2m:question', 'x2m:menu', 'x2m:ok'] } },
-      { tap: ['x2m:ok', 'הכל בסדר'], expect: { key: 'X2_WAIT_OK' } },
+      { row: ['x2m:status', 'מה מצב האתר'], notBuilt: FLOW.noOk, expect: { match: 'בשלב 2 מתוך 6', buttons: ['x2m:question', 'x2m:menu'] } },
+      { tap: ['x2m:ok', 'הכל בסדר'], cell: 'old', expect: { key: 'X2_WAIT_OK' } },
       { tap: ['x2m:menu', 'תפריט ראשי'], expect: { buttons: ['x2m:status', 'x2m:resume', 'x2m:question'] } },
     ],
   },
@@ -52,7 +52,7 @@ export default [
       enter(),
       { ...pay, tick: HOUR, say: 'אני עוד מתלבט', cell: 'free', notBuilt: FLOW.midFlow, expect: { answered: true, back: BACK_PRE } },
       { tick: HOUR, say: 'יש הנחה אם משלמים שנה מראש?', cell: 'price', notBuilt: FLOW.askDiva, expect: { answered: true, diva: true, back: BACK_PRE } },
-      { tick: HOUR, voice: true, cell: 'voice', expect: { answered: true, back: BACK_PRE } },
+      { tick: HOUR, voice: 'יש אפשרות לשלם בתשלומים?', cell: 'voice', expect: { answered: true, back: BACK_PRE } },
       { image: true, cell: 'image', expect: { answered: true, back: BACK_PRE } },
     ],
   },

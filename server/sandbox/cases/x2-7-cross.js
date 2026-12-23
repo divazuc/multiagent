@@ -16,7 +16,7 @@ export default [
       enter(),
       { tick: 31 * DAY, say: 'רציתי לחזור לתהליך', cell: 'free', expect: { match: '^היי, נעים מאוד', codes: 2 } },
       { tick: 31 * DAY, say: 'כמה זה עולה עכשיו?', cell: 'price', expect: { match: '^היי, נעים מאוד', codes: 3 } },
-      { tick: 31 * DAY, voice: true, cell: 'voice', expect: { match: '^היי, נעים מאוד' } },
+      { tick: 31 * DAY, voice: 'היי, אני חוזר בקשר לאתר, אפשר להתחיל מחדש?', cell: 'voice', expect: { match: '^היי, נעים מאוד' } },
       { tick: 31 * DAY, image: true, cell: 'image', expect: { match: '^היי, נעים מאוד' } },
       { tick: 31 * DAY, tap: ['x2:start', 'יאללה, מתחילים'], cell: 'old', expect: { back: 'link' } },
       { tap: ['x2:start', 'יאללה, מתחילים'], cell: 'double', expect: { answered: true } },
