@@ -137,13 +137,18 @@ async function expressKnown(from) {
   } catch { return false; }
 }
 
-// Stage 3 of the express (the sketches in the works, after the confirm) — from Booster's state; unknown → false.
-async function sketchesInWork(from) {
+// A question about where things stand — short, about the sketches / the site / readiness / time.
+const STATUS_Q = /^(?:היי,?\s*|שלום,?\s*)?(?:מתי|מה עם|מה קורה עם|מה המצב|כמה זמן)[^\n]{0,40}(?:סקיצ|אתר|מוכנ|מוכן|יגיע|מצב)|^(?:היי,?\s*)?מה המצב\??$/;
+
+// The express state from Booster and its stage (1–6); unknown → null.
+async function expressStatus(from) {
   try {
     const menus = deps.menus ?? await import('./x2-menus.js');
     const state = await menus.expressState(from);
-    return ['x2_sketching', 'x2_sketch_review'].includes(state?.status);
-  } catch { return false; }
+    const { stageOf } = await import('./x2-texts.js');
+    const stage = state ? (state.stage ?? stageOf(state.status)) : null;
+    return stage ? { state, stage } : null;
+  } catch { return null; }
 }
 
 // E2 (LIZI_X2_MENUS=on): a paying express client gets Lizi's express book
@@ -218,6 +223,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   //   "נציג" / an explicit wish to talk to Diva → the handoff sentence, a line to Diva, and Lizi quiet in the chat;
   //   only stickers → "בסדר גמור. אני כאן אם תצטרכו משהו." with the menu.
   const x2Biz = process.env.LIZI_X2 === 'on' && businessId === process.env.LIZI_X2_BUSINESS_ID;
+  let status = null;
   const x2Texts = x2Biz ? await import('./x2-texts.js') : null;
   const { asksForDiva } = x2Biz ? await import('./x2-entry.js') : {};
   if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
@@ -225,10 +231,15 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     silence = true;
     const { notifyDiva, KIND } = await import('./notify.js');
     await notifyDiva({ kind: KIND.contact, client: who, text: `${who} (…${String(from).slice(-4)}) מחכה שתיצרי איתו/ה קשר. ההודעה: "${message.slice(0, 300)}"` }, { sendTelegram }).catch(() => {});
-  } else if (x2Biz && /(?:מתי|מה עם|מה קורה|כמה זמן|מוכנ|מוכן)/.test(message) && await sketchesInWork(from)) {
-    // While the two sketches are in the works (stage 3), "מתי זה מוכן?" / "מה עם הסקיצות?" (tester 4b #3):
-    // the approved "the work on the sketches already started" — never "no open request".
-    reply = x2Texts.X2_CONFIRM_ALREADY;
+  } else if (x2Biz && STATUS_Q.test(message) && (status = await expressStatus(from))) {
+    // "מתי זה מוכן?" / "מה עם הסקיצות?" / "מה המצב?" (tester 4b #3): never "no open request" or "not sure".
+    // The sketches in the works (stage 3) → the approved "the work on the sketches already started"; any other
+    // stage → the approved status message (x2 script "status") with its buttons, as for a returning client.
+    if (status.stage === 3) reply = x2Texts.X2_CONFIRM_ALREADY;
+    else {
+      reply = x2Texts.paidStatusText(status.state);
+      buttons = [x2Texts.MENU_BUTTONS.request, x2Texts.MENU_BUTTONS.materials];
+    }
   } else if (x2Biz && burst.every((r) => r.message_type === 'sticker')) {
     reply = x2Texts.X2_WAIT_OK;
     buttons = [x2Texts.MENU_BUTTONS.menu];

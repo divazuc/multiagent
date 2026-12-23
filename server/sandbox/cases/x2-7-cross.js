@@ -48,7 +48,9 @@ export default [
       { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], expect: { back: 'link', codes: 3 } },
       { stage: 'paid', tick: HOUR, booster: EV.paid_confirm, expect: { buttons: ['x2p:go', 'x2p:more'] } },
       { tap: ['x2p:go', 'מאושר, נצא לדרך'], expect: { key: 'X2_CONFIRM_STARTED' } },
-      { stage: 'sketches', tick: 2 * DAY, say: 'היי, מה עם הסקיצות?', expect: { answered: true } },
+      // The sketches in the works (tester 4b #3, fixed 23.12): the approved "already started", not "not sure".
+      { stage: 'sketching', tick: 2 * DAY, say: 'היי, מה עם הסקיצות?', expect: { key: 'X2_CONFIRM_ALREADY' } },
+      { stage: 'sketches' },
       { booster: EV.sketches_ready, expect: { match: 'סקיצה 1: https' } },
       { tap: ['x2s:2', 'סקיצה 2'], expect: { match: '^מעולה, סקיצה 2 נבחרה' } },
       { tap: ['x2s:fix', 'יש לי תיקונים'], expect: { key: 'x2-sketch.SKETCH_NOTES_ASK' } },

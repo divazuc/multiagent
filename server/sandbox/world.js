@@ -33,6 +33,8 @@ export const STAGES = {
   questionnaire: { lead: { status: 'x2_filling', requiredMissing: ['logo'], price: null }, contact: false },
   pay: { lead: { status: 'x2_checkout', requiredMissing: [], price: 1490, business: 'עסק בדיקה' }, contact: false },
   paid: { lead: { status: 'x2_paid' }, contact: true },
+  // After the confirm, before "הסקיצות מוכנות" (Booster x2_sketching, stage 3).
+  sketching: { lead: { status: 'x2_sketching' }, contact: true },
   sketches: { lead: { status: 'x2_sketches_sent' }, contact: true },
   revisions: { lead: { status: 'x2_revisions' }, contact: true },
   building: { lead: { status: 'x2_building' }, contact: true },
@@ -155,7 +157,9 @@ export async function createWorld({
     return { code: String(100000 + ++codes) };
   };
   const fetchXState = async (phone) => { portal.push({ fn: 'xState', args: { phone } }); failIf('portal'); return state.xState; };
-  const fake = portalTools ?? m.evalMod.fakePortal({ client: { name: 'עסק בדיקה', sites: ['sandbox.example.com'] } }, now);
+  // The portal's price list as Booster sends it (approved rows only): the 5-update pack of 17.12, 49 ₪ + VAT, 60 days.
+  const ADDONS = [{ key: 'updates_5', name: 'חבילת 5 עדכונים', price_ils: 49, recurring: 'none', status: 'approved', packages: ['x2_landing', 'x2_site'], builds: ['5 בקשות עדכון נוספות', 'לניצול תוך 60 יום מרגע התשלום'] }];
+  const fake = portalTools ?? m.evalMod.fakePortal({ client: { name: 'עסק בדיקה', sites: ['sandbox.example.com'] }, addons: ADDONS }, now);
   const portalRest = async (method, path, body) => { portal.push({ fn: 'rest', args: { method, path, body } }); failIf('portal'); return { ok: true, updates: [] }; };
 
   // ── wire every seam ──

@@ -152,8 +152,9 @@ export default [
       { tick: MIN, tap: ['x2:question', 'יש לי שאלה'], cell: 'old', expect: { answered: true } },
       { tick: MIN, row: ['x2m:status', 'מה מצב האתר'], expect: { answered: true } },
       { row: ['x2m:status', 'מה מצב האתר'], cell: 'double', expect: { answered: true } },
-      { tick: MIN, say: 'אני רוצה לדבר עם דיוה', cell: 'diva', expect: { answered: true } },
-      { fail: { lookup: 'down' }, tick: MIN, say: 'שלום?', cell: 'down', notBuilt: FLOW.oldBot, expect: { answered: true } },
+      // The portal down before the wish for Diva: after it Lizi stays quiet in the chat (the 06.11 book), by design.
+      { fail: { lookup: 'down' }, tick: MIN, say: 'שלום?', cell: 'down', expect: { answered: true } },
+      { fail: { lookup: null }, tick: MIN, say: 'אני רוצה לדבר עם דיוה', cell: 'diva', expect: { answered: true } },
     ],
   },
   {

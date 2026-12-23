@@ -10,6 +10,13 @@ import path from 'node:path';
 
 const SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// Tester 4b list → the case that shows it: #1 old bot (x2-18, 66, 67, 81) · #2 silence after "כן, אכתוב" (x2-27, 29,
+// 30) · #3 "מה עם הסקיצות?" (x2-87) · #4 Diva / a question in the confirm wait (x2-51, 103) · #7 a second confirm
+// (x2-49) · #9 the 5-update pack (x2-72) · #12 "נציג" (x2-116) · #11 a sticker (x2-118) · #31 a heart (x2-117) ·
+// #21 "לתקן תשובה" (x2-41, 42) · #27 "לא עכשיו" (x2-112) · #32/#33 no voice line, no "הכל עובד/בסדר" (x2-04, 45, 71, 78).
+const FIXED_4B = ['x2-04', 'x2-18', 'x2-27', 'x2-29', 'x2-30', 'x2-41', 'x2-42', 'x2-45', 'x2-49', 'x2-51', 'x2-66',
+  'x2-67', 'x2-71', 'x2-72', 'x2-78', 'x2-81', 'x2-87', 'x2-103', 'x2-112', 'x2-116', 'x2-117', 'x2-118'];
+
 test('x2 cases: every button id, table row and cell of the mapping has a case', async () => {
   const { coverage } = await import('../sandbox/coverage.mjs');
   const r = await coverage();
@@ -30,4 +37,8 @@ test('x2 cases: a round without the model — every case passes or is a marked g
   const unexpected = out.split('\n').filter((l) => l.startsWith('FAIL'));
   assert.deepEqual(unexpected, [], out.split('\n').filter((l) => l.startsWith('FAIL') || l.startsWith('      -')).join('\n').slice(0, 4000));
   assert.match(out, /עברו/);
+  // The cases fixed in branch B (task 0fed8f6c, tester 4b list, 23.12): each passes in full — never a gap again.
+  const passed = new Set(out.split('\n').filter((l) => l.startsWith('PASS')).map((l) => l.split(/\s+/)[1]));
+  const notPassing = FIXED_4B.filter((id) => !passed.has(id));
+  assert.deepEqual(notPassing, [], `fixed in 4b and no longer passing: ${notPassing.join(' ')}`);
 });
