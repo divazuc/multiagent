@@ -168,6 +168,11 @@ function messageRow({ businessId, from, message, contact, handled }) {
 // Express leads (x2-entry.js, LIZI_X2=on): a sender who is not a portal
 // contact. A failure before the claim → leads; after it the message is ours.
 async function routeX2({ businessId, from, message, profileName }) {
+  // Diva is answering this chat herself (the stand-down): silence on the express path too.
+  try {
+    const isStoodDown = standdownFn ?? (await import('../coexistence.js')).standdownActive;
+    if (await isStoodDown(from, { businessId })) return true;
+  } catch { /* standdownActive fails soft itself */ }
   let mod, claim;
   try {
     mod = await import('./x2-entry.js');
@@ -206,6 +211,8 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   const x2 = process.env.LIZI_X2 === 'on' && Boolean(process.env.LIZI_X2_BUSINESS_ID)
     && biz.id === process.env.LIZI_X2_BUSINESS_ID;
   if (!clientModeOn && !x2) return false;
+  // A reaction (a heart on one of Lizi's messages) is never answered (tester 4b #31).
+  if (x2 && message?.type === 'reaction') return true;
 
   // After payment, before the sketches (16.12): a lead Booster holds for the
   // confirm — the confirm, or what the client adds, goes to Booster
@@ -240,6 +247,19 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   }
   if (!contact) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
   // A client, but client mode is off: leads, as before — on the express business, Lizi of the express.
+  if (!clientModeOn && x2 && (message?.type === 'interactive' || message?.type === 'button')) {
+    // …and a tap under "הסקיצות מוכנות" still reaches Booster (x2-sketch.js), as with client mode on.
+    try {
+      const sketch = await import('./x2-sketch.js');
+      const tap = sketch.sketchTap(message);
+      if (tap) {
+        await (sketchTapFn ?? sketch.handleSketchTap)({ businessId: biz.id, from, contact, tap, messageId: message.id ?? `${from}:${now}` });
+        return true;
+      }
+    } catch (e) {
+      console.error('[client-gate] sketch tap failed (client mode off):', e.message);
+    }
+  }
   if (!clientModeOn) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
 
   try {
@@ -294,6 +314,16 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     }
   } catch (e) {
     console.error('[client-gate] express menu failed — the agent answers:', e.message);
+  }
+  // "מאושר, נצא לדרך" again after the confirm wait (tester 4b #7): "the sketches already started", not the agent.
+  if (x2) {
+    try {
+      const taps = await import('./x2-taps.js');
+      const tap = taps.x2Tap(message, { client: true });
+      if (tap && await (x2TapFn ?? taps.handleX2Tap)({ businessId: biz.id, from, phone, tap, name: profileName })) return true;
+    } catch (e) {
+      console.error('[client-gate] express client tap failed — on as before:', e.message);
+    }
   }
   // Stage 6: a tap on the closing question ("כן, מאושר" / "עוד לא, צריך תיקונים")
   // gets a fixed answer, not an agent turn.

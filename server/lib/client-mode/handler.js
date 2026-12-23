@@ -198,7 +198,21 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   let requestId = null;
   let silence = false;
   let buttons = null;
-  if (clients.length !== 1) {
+  // Express clients (tester 4b #12, #11, 23.12), fixed answers before the agent, only Diva's approved wording:
+  //   "נציג" / an explicit wish to talk to Diva → the handoff sentence, a line to Diva, and Lizi quiet in the chat;
+  //   only stickers → "בסדר גמור. אני כאן אם תצטרכו משהו." with the menu.
+  const x2Biz = process.env.LIZI_X2 === 'on' && businessId === process.env.LIZI_X2_BUSINESS_ID;
+  const x2Texts = x2Biz ? await import('./x2-texts.js') : null;
+  const { asksForDiva } = x2Biz ? await import('./x2-entry.js') : {};
+  if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
+    reply = x2Texts.X2_HANDOFF_DIVA;
+    silence = true;
+    const { notifyDiva, KIND } = await import('./notify.js');
+    await notifyDiva({ kind: KIND.contact, client: who, text: `${who} (…${String(from).slice(-4)}) מחכה שתיצרי איתו/ה קשר. ההודעה: "${message.slice(0, 300)}"` }, { sendTelegram }).catch(() => {});
+  } else if (x2Biz && burst.every((r) => r.message_type === 'sticker')) {
+    reply = x2Texts.X2_WAIT_OK;
+    buttons = [x2Texts.MENU_BUTTONS.menu];
+  } else if (clients.length !== 1) {
     // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).
     const { notifyDiva, KIND } = await import('./notify.js');
     await notifyDiva({

@@ -21,9 +21,16 @@ export const withoutVoiceLine = (text) => String(text ?? '').replace(/\s*אפש�
 // (lib/wa-send.js; the sandbox's recorder the same way). The approved templates are not touched — their wording is
 // Meta's until re-submitted. One button left out of zero → the message goes as text.
 export const DROPPED_BUTTON_IDS = new Set(['x2:ok', 'x2m:ok']);
+const VOICE_VARIANTS = ['אפשר גם לכתוב או להקליט הודעה קולית.', 'אפשר לכתוב או להקליט הודעה קולית.'];
 export function x2Outbound({ text, buttons } = {}) {
-  const clean = String(text ?? '').replace(/[ \t]*\n?[ \t]*אפשר גם לכתוב או להקליט הודעה קולית\.[ \t]*\n?/g, (m) => (m.includes('\n') ? '\n' : ' '))
-    .replace(/[ \t]+\n/g, '\n').trim();
+  const raw = String(text ?? '');
+  const has = (line) => VOICE_VARIANTS.some((v) => line.includes(v));
+  const clean = !has(raw) ? raw : raw.split('\n')
+    .flatMap((line) => {
+      if (!has(line)) return [line];
+      const rest = VOICE_VARIANTS.reduce((l, v) => l.split(v).join(' '), line).replace(/ {2,}/g, ' ').trim();
+      return rest ? [rest] : []; // a line that was only the voice line goes away
+    }).join('\n').trim();
   const kept = Array.isArray(buttons) ? buttons.filter((b) => !DROPPED_BUTTON_IDS.has(b?.id)) : buttons;
   return { text: clean, buttons: kept };
 }

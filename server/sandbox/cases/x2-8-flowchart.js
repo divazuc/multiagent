@@ -270,7 +270,7 @@ export default [
     id: 'x2-118', row: 'live', name: 'מדבקה אחרי המנוי: "בסדר גמור, אני כאן" עם כפתורי השלב',
     world: W(), steps: [
       enter(),
-      { ...live, tick: HOUR, raw: { type: 'sticker', sticker: { id: 'sticker-sandbox', mime_type: 'image/webp' } }, notBuilt: F('עוד מקרים', 'מדבקה אחרי המנוי'), expect: { match: 'בסדר גמור, אני כאן' } },
+      { ...live, tick: HOUR, raw: { type: 'sticker', sticker: { id: 'sticker-sandbox', mime_type: 'image/webp' } }, notBuilt: F('עוד מקרים', 'מדבקה אחרי המנוי'), expect: { match: 'בסדר גמור[.,] אני כאן' } },
     ],
   },
   {

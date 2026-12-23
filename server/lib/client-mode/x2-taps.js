@@ -14,7 +14,7 @@
 // goes on as any message: the client agent for a client, and for an express lead without client mode the "not sure"
 // sentence is skipped once (last_unsure_at) so the words reach Diva as a line, like "כן, אוסיף".
 // Called from the client gate (gate.js) on the X2 business, after the confirm wait. Fixed wording: sent at once.
-import { X2_BUTTONS as B, X2_WAIT_OK, X2_CONFIRM_ADD_PROMPT, X2_REQUEST_PROMPT } from './x2-texts.js';
+import { X2_BUTTONS as B, X2_WAIT_OK, X2_CONFIRM_ADD_PROMPT, X2_REQUEST_PROMPT, X2_CONFIRM_ALREADY } from './x2-texts.js';
 import { SKETCH_FAILED } from './x2-sketch.js';
 
 const ANSWERS = {
@@ -26,9 +26,16 @@ const ANSWERS = {
   [B.liveNote.id]: { text: X2_REQUEST_PROMPT, next: true },
 };
 
-export function x2Tap(message) {
+// A paid client only (tester 4b #7, 23.12): "מאושר, נצא לדרך" again, after the confirm wait is over — the sketches
+// already started. Asked by the gate in the client path, after the confirm wait had its turn.
+const CLIENT_ANSWERS = {
+  [B.confirmStart.id]: { text: X2_CONFIRM_ALREADY },
+};
+
+export function x2Tap(message, { client = false } = {}) {
   const id = String(message?.interactive?.button_reply?.id ?? message?.button?.payload ?? '');
-  return Object.hasOwn(ANSWERS, id) ? id : null;
+  if (Object.hasOwn(ANSWERS, id)) return id;
+  return client && Object.hasOwn(CLIENT_ANSWERS, id) ? id : null;
 }
 
 // ── test seams ──────────────────────────────────────────────────────────────
@@ -59,7 +66,7 @@ async function io() {
 
 // → the tap when answered here, null when Diva is in the chat.
 export async function handleX2Tap({ businessId, from, phone, tap, name = null }, now = deps.now?.() ?? Date.now()) {
-  const a = ANSWERS[tap];
+  const a = ANSWERS[tap] ?? CLIENT_ANSWERS[tap];
   const out = await io();
   try {
     if (await out.standdown(from, { businessId })) return null; // Diva is in this chat: on as before

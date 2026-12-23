@@ -18,6 +18,8 @@
 
 import { X2_UNSURE, X2_BUTTONS as B, X2_CONFIRM_ADD_PROMPT, X2_CONFIRM_ADDED, X2_CONFIRM_STARTED, X2_CONFIRM_ALREADY, X2_CONFIRM_PENDING, X2_PAID_CONFIRM_AGAIN, claimsPaid, SKETCH_DIRECTION_DONE } from './x2-texts.js';
 import { waPhone } from './updates.js';
+import { SKETCH_FAILED } from './x2-sketch.js';
+import { X2_HANDOFF_DIVA } from './x2-texts.js';
 
 const BUTTONS = [B.confirmStart, B.addMore];
 const END_WAIT = new Set(['already_started', 'not_waiting', 'wrong_status']);
@@ -201,6 +203,12 @@ export function handleConfirmWait(args, now = deps.now?.() ?? Date.now()) {
   return withLock(`${args.businessId}:${args.phone}`, () => handleLocked(args, now));
 }
 
+// "דיוה" with a wish to talk (x2-entry.js asksForDiva), or "נציג".
+const wantsDivaNow = (t) => /^\s*(?:נציג|נציגה)[\s.!?]*$/.test(t)
+  || (/דיוה/.test(t) && /(לדבר|לשוחח|שיחה|תתקשר|שתתקשר|להתקשר|תחזור|שתחזור|תיצור קשר|שתיצור)/.test(t));
+// A question, not an addition: a question mark, or a question word first.
+const asksAQuestion = (t) => /\?\s*$/.test(t) || /^\s*(?:מתי|איך|למה|כמה|האם|איפה|מה קורה|מה עם)(?=\s|$)/.test(t);
+
 async function handleLocked({ businessId, from, phone, message, name = null }, now) {
   let db, session;
   try {
@@ -241,6 +249,22 @@ async function handleLocked({ businessId, from, phone, message, name = null }, n
     // 2b. "השלמתי את התשלום" (Diva 22.12): Booster already has the payment — not an addition; the closing lines of
     //     the approved "התשלום התקבל" again, with its two buttons.
     await out.sendButtons({ to, text: X2_PAID_CONFIRM_AGAIN, buttons: BUTTONS, businessId });
+    return true;
+  } else if (message?.type === 'text' && wantsDivaNow(text)) {
+    // 2c. "אני רוצה לדבר עם דיוה" (tester 4b #4): a wish to talk to her, never an addition. The wait stays.
+    await out.sendText({ to, text: X2_HANDOFF_DIVA, businessId });
+    await out.notify(`${who} מבקש/ת שתיצרי איתו/ה קשר (בזמן ההמתנה לאישור הסיכום). ההודעה: "${text.slice(0, 300)}"`);
+    return true;
+  } else if (message?.type === 'text' && asksAQuestion(text)) {
+    // 2d. A question (tester 4b #4) is answered, never recorded as an addition: about the sketches' time → the
+    //     approved closing lines (48 hours from the confirm) with the two buttons; anything else → Diva, and the
+    //     approved short thanks.
+    if (/סקיצ|מתי|כמה זמן|מוכן|מוכנות/.test(text)) {
+      await out.sendButtons({ to, text: X2_PAID_CONFIRM_AGAIN, buttons: BUTTONS, businessId });
+    } else {
+      await out.sendText({ to, text: SKETCH_FAILED, businessId });
+      await out.notify(`${who} שאל/ה בזמן ההמתנה לאישור הסיכום (לא נרשם כתוספת): "${text.slice(0, 300)}"`);
+    }
     return true;
   } else {
     // 3. An addition: free text, or a voice note with its transcript.
