@@ -102,6 +102,17 @@ export function placeOf(lead) {
   if (complete && Number.isFinite(lead.price) && lead.price > 0) return 'pay';
   return 'form';
 }
+// "Did this phone pay?" (spec rows 1-3): Booster's own check first (POST /api/bot/x2/pay-check — it looks at Morning now and
+// marks the payment itself); the route missing, down or rate-limited → the by-ref status, as before. Paid only when
+// Booster says so — never by the client's words. → { paid, lead } (lead = what Booster showed, maybe null); throws only
+// when neither answered (the caller treats that as "could not read Booster").
+export async function checkPaidNow(phone, { payCheck, lookupLead }) {
+  let r = { ok: false };
+  try { if (payCheck) r = await payCheck({ phone }); } catch (e) { console.error('[x2] pay-check failed:', e.message); }
+  if (r?.ok) return { paid: r.paid === true || placeOf({ status: r.status }) === 'paid', lead: { status: r.status } };
+  const lead = await lookupLead(phone);
+  return { paid: placeOf(lead) === 'paid', lead };
+}
 // "הסר" / "לא מעוניינים" as the whole message (spec §9 rule 8) — never a word
 // inside a longer question ("מה קורה אם לא מעוניינים בדומיין?").
 const OPT_OUT_RE = /^(?:הסר|הסירו|תסירו|להסיר|הסר אותי|הסירו אותי|תסירו אותי|לא מעוניין|לא מעוניינת|לא מעוניינים|לא מעונינים|לא מעונין|stop)$/i;
@@ -373,11 +384,14 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   //     site's status, as for a returning paid lead. Not yet → Diva's "אני בודקת" sentence, and x2-paycheck.js checks
   //     again every 2 minutes (pay_claim_at): paid → Booster's "התשלום התקבל"; still not after 10 minutes → the link again.
   if (!tap && claimsPaid(text)) {
-    let lead = claim.lead ?? null;
-    try { lead = await (deps.lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from); } catch (e) {
+    let paid = placeOf(claim.lead ?? null) === 'paid';
+    try {
+      const bc = await import('../booster-client.js');
+      paid = (await checkPaidNow(from, { payCheck: deps.payCheck ?? bc.payCheckX2Lead, lookupLead: deps.lookupLead ?? bc.lookupBoosterLeadByPhone })).paid;
+    } catch (e) {
       console.error('[x2] lead lookup failed:', e.message);
     }
-    if (placeOf(lead) === 'paid') {
+    if (paid) {
       await save();
       let state = null;
       try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }

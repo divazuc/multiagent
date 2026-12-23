@@ -175,6 +175,37 @@ export async function sendX2RequestChoice({ phone, requestId = null, choice }) {
   }
 }
 
+// "תבדוק עכשיו אם שולם" (spec rows 1-3, 23.12): Booster runs its 10-minute Morning round now, for this phone's lead only,
+// and marks the payment itself. Lizi only asks; it never marks a lead paid.
+//   POST /api/bot/x2/pay-check
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm: '05XXXXXXXX' }
+//   → 200 { paid: boolean, status } · 429 { error: 'too_soon', paid: false, status, retry_after } (once a minute per lead)
+//   → 404 { error: 'not_found' } · 400 / 401 { error } · 500 { error: 'retry' }
+// NEVER throws — resolves { ok:true, paid, status } | { ok:false, error } (error 'not_configured' without the secret;
+// 404 / 5xx / timeout = the route is missing or down: the caller falls back to the by-ref status).
+export const PAY_CHECK_TIMEOUT_MS = 8000;
+
+export async function payCheckX2Lead({ phone }) {
+  if (!process.env.BOOSTER_BOT_LOOKUP_SECRET) return { ok: false, error: 'not_configured' };
+  const phoneNorm = normalizeIlPhone(phone);
+  if (!phoneNorm) return { ok: false, error: 'bad_phone' };
+  try {
+    const res = await fetch(`${BASE()}/api/bot/x2/pay-check`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({ phone_norm: phoneNorm }),
+      signal: AbortSignal.timeout(PAY_CHECK_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && typeof data.paid === 'boolean') return { ok: true, paid: data.paid, status: typeof data.status === 'string' ? data.status : null };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
 // A lead's "לא מעוניינים" / "הסר" (decisions 02.12, Diva 03.12): Lizi marks it
 // in Booster herself, so Diva does not tap "להסיר מההודעות" by hand. Booster
 // stops its own reminders and purge warnings for the lead; the purge date stays.

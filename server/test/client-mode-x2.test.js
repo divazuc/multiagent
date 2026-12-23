@@ -26,7 +26,7 @@ const txt = (body, id = crypto.randomUUID()) => ({ id, type: 'text', text: { bod
 const tap = (id, title) => ({ id: crypto.randomUUID(), type: 'interactive', interactive: { type: 'button_reply', button_reply: { id, title } } });
 
 // One world: the switches, the portal, Booster, the bot's store and WhatsApp.
-function world({ x2On = true, clientMode = true, contact = null, lead = null, leadLookupErr = null, leadsBot = false,
+function world({ payCheck, x2On = true, clientMode = true, contact = null, lead = null, leadLookupErr = null, leadsBot = false,
   portal = 'ok', sessionErr = null, extend = { ok: true, keepUntil: '2026-12-07' }, optOut = { ok: true } } = {}) {
   process.env.LIZI_X2 = x2On ? 'on' : '';
   process.env.LIZI_X2_BUSINESS_ID = BIZ;
@@ -61,6 +61,7 @@ function world({ x2On = true, clientMode = true, contact = null, lead = null, le
     env: { X2_QUESTIONNAIRE_URL: 'https://divazuc.com/express/questionnaire' },
     async extendLead(args) { extendCalls.push(args); return extend; },
     async optOutLead(args) { optOutCalls.push(args); return optOut; },
+    ...(payCheck ? { payCheck } : {}),
     async lookupLead() { if (leadLookupErr) throw leadLookupErr; return typeof lead === 'function' ? lead() : lead; },
     async requestCode(args) {
       codeCalls.push(args);
@@ -704,6 +705,23 @@ test('paid claim: Booster has the payment → the site status, nothing pending',
     await w.say(txt('השלמתי את התשלום'));
     assert.equal(w.sent.at(-1).text, texts.paidStatusText({ status: 'x2_paid', stage: 3, business_name: 'סטודיו בדיקה' }));
     assert.equal(w.session().pay_claim_at, undefined);
+  } finally { menusMod._setDepsForTest(null); }
+});
+
+test('paid claim: Booster pay-check says paid (by-ref still behind) → the site status; not paid → "אני בודקת"', async () => {
+  menusMod._setDepsForTest({ fetchXState: async () => ({ status: 'x2_paid', stage: 3, business_name: 'סטודיו בדיקה' }) });
+  try {
+    const calls = [];
+    const w = world({ lead: { status: 'x2_checkout' }, payCheck: async (a) => { calls.push(a.phone); return { ok: true, paid: true, status: 'x2_paid' }; } });
+    await welcomedYesterday(w);
+    await w.say(txt('שילמתי'));
+    assert.equal(calls.length, 1);
+    assert.equal(w.session().pay_claim_at, undefined);
+    const w2 = world({ lead: { status: 'x2_checkout' }, payCheck: async () => ({ ok: true, paid: false, status: 'x2_checkout' }) });
+    await welcomedYesterday(w2);
+    await w2.say(txt('שילמתי'));
+    assert.equal(w2.sent.at(-1).text, texts.X2_PAY_CHECKING);
+    assert.ok(w2.session().pay_claim_at);
   } finally { menusMod._setDepsForTest(null); }
 });
 

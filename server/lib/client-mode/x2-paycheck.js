@@ -2,7 +2,7 @@
 // there yet → Diva's approved "אני בודקת" sentence, and x2_sessions.pay_claim_at is set. This sweep checks again
 // every 2 minutes:
 //
-//   Booster shows the lead paid                    → the check ends; Booster's own "התשלום התקבל" goes out as always
+//   Booster's own check (POST /api/bot/x2/pay-check, fallback: the by-ref status) shows the lead paid                    → the check ends; Booster's own "התשלום התקבל" goes out as always
 //   still not paid PAY_GIVE_UP_MS after the claim   → one message to the client (the link again) + one line to Diva
 //   Booster cannot be read for LOOKUP_GIVE_UP_MS    → one line to Diva, nothing to the client
 //   Diva is in the chat                             → no message to the client, only her line
@@ -11,7 +11,7 @@
 // wa-studio/docs/sql/2026-12-22-x2-pay-claim.sql runs, nothing is pending and the sweep reads nothing.
 
 import { waPhone } from './updates.js';
-import { placeOf } from './x2-entry.js';
+import { checkPaidNow } from './x2-entry.js';
 import { X2_PAY_NOT_FOUND, X2_PAY_NOT_FOUND_BUTTONS } from './x2-texts.js';
 
 export const PAY_CHECK_MS = 2 * 60 * 1000;
@@ -50,12 +50,13 @@ async function io() {
   const wa = await import('../wa-send.js');
   const { notifyDiva, KIND } = await import('./notify.js');
   const { standdownActive } = await import('../coexistence.js');
-  const { lookupBoosterLeadByPhone } = await import('../booster-client.js');
+  const { lookupBoosterLeadByPhone, payCheckX2Lead } = await import('../booster-client.js');
   return {
     sendButtons: wa.sendWhatsAppButtons,
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
     standdown: standdownActive,
     lookupLead: lookupBoosterLeadByPhone,
+    payCheck: payCheckX2Lead,
   };
 }
 
@@ -77,15 +78,15 @@ export async function runPayChecks(now = deps.now?.() ?? Date.now()) {
     const to = waPhone(row.phone);
     const who = `${row.name ?? 'ליד'} (${row.phone})`;
     try {
-      let lead;
-      try { lead = await out.lookupLead(to); } catch (e) {
+      let lead, paid;
+      try { ({ lead, paid } = await checkPaidNow(to, { payCheck: out.payCheck, lookupLead: out.lookupLead })); } catch (e) {
         console.error('[x2-paycheck] lead lookup failed:', e.message);
         if (age >= LOOKUP_GIVE_UP_MS && await db.clear(row)) {
           await out.notify(`${who} כתב/ה לליזי שהשלים/ה את התשלום, וליזי לא הצליחה לבדוק בבוסטר אם הוא נקלט (${e.message}). ללקוח נאמר שהיא בודקת. כדאי לבדוק בליד ולענות לו/ה.`);
         }
         continue;
       }
-      if (placeOf(lead) === 'paid') {
+      if (paid) {
         if (await db.clear(row)) res.paid += 1;
         continue;
       }

@@ -15,7 +15,7 @@ const PHONE = '0528250088'; // Diva's own number — the only phone tests may us
 const T0 = Date.parse('2026-12-22T14:30:00+02:00');
 const MIN = 60 * 1000;
 
-function world({ lead = { status: 'x2_checkout' }, lookupErr = null, standdown = false } = {}) {
+function world({ lead = { status: 'x2_checkout' }, lookupErr = null, standdown = false, payCheck } = {}) {
   const rows = new Map([[PHONE, { business_id: BIZ, phone: PHONE, name: 'דיוה', pay_claim_at: new Date(T0).toISOString() }]]);
   const sent = [];
   const notes = [];
@@ -35,6 +35,7 @@ function world({ lead = { status: 'x2_checkout' }, lookupErr = null, standdown =
       async sendButtons(m) { sent.push(m); return { messages: [{}] }; },
       async notify(t) { notes.push(t); },
       async standdown() { return standdown; },
+      ...(payCheck ? { payCheck } : {}),
       async lookupLead() { if (lookupErr) throw lookupErr; return typeof lead === 'function' ? lead() : lead; },
     },
   });
@@ -92,4 +93,43 @@ test('paycheck: Booster cannot be read → keeps checking; after 30 minutes one 
 
 test('paycheck: off unless LIZI_X2=on', () => {
   assert.equal(pc.startPayChecks({ LIZI_X2: '' }), null);
+});
+
+// ── Booster's own check: POST /api/bot/x2/pay-check (spec rows 1-3) ──────────────────────────────────────────
+test('paycheck: Booster pay-check says paid → the check ends, even when the by-ref status is still behind', async () => {
+  const calls = [];
+  const w = world({ lead: { status: 'x2_checkout' }, payCheck: async (a) => { calls.push(a.phone); return { ok: true, paid: true, status: 'x2_paid' }; } });
+  w.tick(2 * MIN);
+  const r = await w.run();
+  assert.equal(r.paid, 1);
+  assert.deepEqual(calls, [PHONE.replace(/^0/, '972')]);
+  assert.equal(w.rows.get(PHONE).pay_claim_at, null);
+  assert.equal(w.sent.length, 0);
+});
+
+test('paycheck: Booster pay-check says not paid → keeps waiting, and after 10 minutes the usual message', async () => {
+  const w = world({ payCheck: async () => ({ ok: true, paid: false, status: 'x2_checkout' }) });
+  w.tick(4 * MIN); await w.run();
+  assert.ok(w.rows.get(PHONE).pay_claim_at);
+  w.tick(7 * MIN); const r = await w.run();
+  assert.equal(r.told, 1);
+  assert.equal(w.sent.length, 1);
+});
+
+test('paycheck: route missing / down / too soon → falls back to the by-ref status', async () => {
+  for (const error of ['not_found', 'http_502', 'too_soon', 'timeout', 'not_configured']) {
+    const w = world({ lead: { status: 'x2_paid' }, payCheck: async () => ({ ok: false, error }) });
+    w.tick(2 * MIN);
+    const r = await w.run();
+    assert.equal(r.paid, 1, error);
+  }
+  const w = world({ lead: { status: 'x2_checkout' }, payCheck: async () => { throw new Error('boom'); } });
+  w.tick(2 * MIN); assert.equal((await w.run()).paid, 0);
+});
+
+test('paycheck: never paid by words — pay-check not paid and by-ref not paid keeps the claim pending', async () => {
+  const w = world({ lead: { status: 'x2_checkout' }, payCheck: async () => ({ ok: false, error: 'not_found' }) });
+  w.tick(2 * MIN); const r = await w.run();
+  assert.equal(r.paid, 0);
+  assert.ok(w.rows.get(PHONE).pay_claim_at);
 });
