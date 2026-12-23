@@ -30,6 +30,7 @@ const PARAMS = {
   x2_materials_done: { business: 'סטודיו בדיקה', package_name: 'דף נחיתה', price: 199, pay_url: 'https://divazuc.com/express/start?t=tok1', pay_token: 'tok1', later: ['לוגו'] },
   x2_paid: { business: 'סטודיו בדיקה', due: 'יום רביעי 17.12, 14:00' },
   x2_sketches_ready: { business: 'סטודיו בדיקה', url: 'https://portal.divdev.co/x/abc' },
+  x2_sketch3_ready: { business: 'סטודיו בדיקה', url: 'https://s-a7k2q9.divdev.co/' },
   x2_change_ready: { title: 'החלפת תמונה', url: 'https://portal.divdev.co/x/abc' },
   x2_change_live: { title: 'החלפת תמונה', url: 'https://example.com' },
   x2_request_received: { business: 'סטודיו בדיקה', state: 'queued', units: 1, left: 9 },
@@ -42,11 +43,13 @@ function world({ optedOut = false, extended = false, on = true, approved = '', l
   const rows = new Map();
   const sent = [];
   const notes = [];
+  const directions = [];
   let now = T0;
   let n = 0;
   const msg = () => (sendOk ? { messages: [{ id: `wamid.${++n}` }] } : { error: { code: 131047 } });
   ob._setDepsForTest({
     now: () => now,
+    markDirectionAsked: async (a) => { directions.push(a); },
     env: { LIZI_X2_REMINDERS: on ? 'on' : '', LIZI_X2_BUSINESS_ID: BIZ, LIZI_X2_TEMPLATES: approved },
     db: {
       async getEvent(id) { if (logDown) throw new Error('down'); return rows.get(id) ?? null; },
@@ -70,7 +73,7 @@ function world({ optedOut = false, extended = false, on = true, approved = '', l
   let ev = 0;
   const push = (key, { params = PARAMS[key], lead = {}, id = `ev-${++ev}` } = {}) =>
     ob.deliverX2Message({ eventId: id, payload: { key, params }, lead: { phone: PHONE, name: 'דיוה', status: 'x2_filling', ...lead } });
-  return { rows, sent, notes, push, setNow: (t) => { now = t; } };
+  return { rows, sent, notes, directions, push, setNow: (t) => { now = t; } };
 }
 
 test('off by default: 409 off, nothing sent — Booster keeps its ready message', async () => {
@@ -212,7 +215,8 @@ test('every wording: plural voice rules, ends with a question, buttons fit Whats
     assert.ok(text.length <= 1024, `${key} fits an interactive body`);
     // No buttons (the add-on's link and "paid", Diva 17.12): no question, the voice line closes it.
     if (!def.buttons.length) { assert.ok(text.endsWith(texts.VOICE_LINE), `${key} ends with the voice line`); continue; }
-    assert.match(text, /\?/, `${key} asks a question`);
+    // "הסקיצות מוכנות" in Diva's wording of 22.12 asks with "בחרו…", not with a question mark.
+    assert.match(text, ['x2_sketches_ready', 'x2_sketch3_ready'].includes(key) ? /בחרו את הסקיצה/ : /\?/, `${key} asks a question`);
     assert.ok(def.buttons.length <= 3, key);
     for (const b of def.buttons) assert.ok(b.title.length <= 20, `${key}: ${b.title}`);
     assert.doesNotMatch(def.buttons.map((b) => b.title).join(' '), /דיוה/, `${key}: never "talk to Diva"`);
@@ -360,6 +364,18 @@ test('add-on pay and paid: Diva\'s approved wording (17.12), no buttons, the voi
   assert.match(w.sent.at(-1).text, /הסכום: 99 ₪ \+ מע"מ, תשלום חד-פעמי\.\nמיד אחרי התשלום מתחילים לעבוד על זה\.\nאפשר גם/);
   await w.push('x2_addon_pay', { lead, params: { addon: 'כתובת לאתר (דומיין)', price: 100, link: 'https://p/y', yearly: true } });
   assert.match(w.sent.at(-1).text, /הסכום: 100 ₪ \+ מע"מ לשנה\.\nמיד אחרי/);
+  // A third sketch (addon_key from Booster): "סקיצה 1" · "סקיצה 2" back, the way back instead of "מיד אחרי התשלום".
+  await w.push('x2_addon_pay', { lead, params: { addon: 'סקיצה נוספת', addon_key: 'extra_sketch', price: 99, link: 'https://p/z' } });
+  assert.equal(w.sent.at(-1).text, [
+    'שלום דיוה, הנה הקישור לתשלום על סקיצה נוספת:',
+    'https://p/z',
+    'הסכום: 99 ₪ + מע"מ, תשלום חד-פעמי.',
+    'התחרטתם? אפשר עדיין לבחור באחת משתי הסקיצות.',
+  ].join('\n'));
+  assert.deepEqual(w.sent.at(-1).buttons.map((b) => [b.id, b.title]), [['x2s:1', 'סקיצה 1'], ['x2s:2', 'סקיצה 2']]);
+  await w.push('x2_addon_pay', { lead, params: { addon: 'בלוג', addon_key: 'blog', price: 290, link: 'https://p/b' } });
+  assert.equal(w.sent.at(-1).buttons, undefined);
+  assert.match(w.sent.at(-1).text, /מיד אחרי התשלום מתחילים לעבוד על זה\.\nאפשר גם/);
 
   await w.push('x2_addon_paid', { lead });
   assert.equal(w.sent.at(-1).text, [
@@ -386,10 +402,57 @@ test('add-on pay and paid: Diva\'s approved wording (17.12), no buttons, the voi
   // The one-time add-on template is not approved yet: Diva gets the ready text.
   const held = await t.push('x2_addon_paid', { lead, params: { addon: 'סקיצה נוספת' } });
   assert.equal(held.body.status, 'held');
+  // Outside the window a third sketch's link is the approved x2_addon_pay, without buttons.
+  const u = world({ approved: 'x2_addon_pay' });
+  await u.push('x2_addon_pay', { lead, params: { addon: 'סקיצה נוספת', addon_key: 'extra_sketch', price: 99, link: 'https://p/z' } });
+  assert.equal(u.sent.at(-1).templateName, 'x2_addon_pay');
+  assert.deepEqual(u.sent.at(-1).bodyParams, ['דיוה', 'סקיצה נוספת', 'https://p/z', '99']);
+  assert.deepEqual(u.sent.at(-1).buttonParams, []);
 });
 
 test('the change is on the site: "עלה לאתר" with the link (Diva 16.12)', async () => {
   const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
   await w.push('x2_change_live');
   assert.match(w.sent.at(-1).text, /השינוי "החלפת תמונה" עלה לאתר: https:\/\/example\.com/);
+});
+
+test('the extra sketch paid (addon_key): the direction question, and the chat marks it so the answer goes to Booster', async () => {
+  const lead = { status: 'x2_sketches' };
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+  const r = await w.push('x2_addon_paid', { lead, params: { addon: 'סקיצה נוספת', addon_key: 'extra_sketch' } });
+  assert.deepEqual([r.body.status, r.body.channel], ['sent', 'text']);
+  assert.match(w.sent[0].text, /^התשלום התקבל, תודה! כדי שהסקיצה הנוספת תפגע בול/);
+  assert.equal(w.sent[0].buttons, undefined);
+  assert.deepEqual(w.directions, [{ businessId: BIZ, to: TO, text: w.sent[0].text, waMessageId: r.body.wa_message_id }]);
+  // Other add-ons: no question, no mark.
+  await w.push('x2_addon_paid', { lead, params: { addon: 'בלוג', addon_key: 'blog' } });
+  assert.equal(w.directions.length, 1);
+  // Outside the window no approved template asks for the direction: held for Diva with the question, still marked.
+  const t = world({ approved: 'x2_addon_paid' });
+  const held = await t.push('x2_addon_paid', { lead, params: { addon: 'סקיצה נוספת', addon_key: 'extra_sketch' } });
+  assert.deepEqual([held.body.status, held.body.reason], ['held', 'template_not_approved']);
+  assert.equal(t.sent.length, 0);
+  assert.match(t.notes[0], /כדי שהסקיצה הנוספת תפגע בול/);
+  assert.equal(t.directions.length, 1);
+  assert.equal(t.directions[0].waMessageId, null);
+});
+
+test('the third sketch is ready: three links and "סקיצה 1" · "סקיצה 2" · "סקיצה 3"; outside the window held for Diva until approved', async () => {
+  const w = world({ lastInbound: new Date(T0 - 2 * HOUR).toISOString() });
+  const r = await w.push('x2_sketch3_ready');
+  assert.deepEqual([r.body.status, r.body.channel], ['sent', 'text']);
+  assert.match(w.sent[0].text, /\nסקיצה 1: https:\/\/s-a7k2q9\.divdev\.co\/variation-1\nסקיצה 2: https:\/\/s-a7k2q9\.divdev\.co\/variation-2\nסקיצה 3: https:\/\/s-a7k2q9\.divdev\.co\/variation-3\n/);
+  assert.deepEqual(w.sent[0].buttons.map((b) => [b.id, b.title]), [['x2s:1', 'סקיצה 1'], ['x2s:2', 'סקיצה 2'], ['x2s:3', 'סקיצה 3']]);
+  assert.equal((await w.push('x2_sketch3_ready', { params: { business: 'סטודיו בדיקה' } })).body.status !== 'sent', true, 'no url, nothing sent');
+
+  const held = world({ lastInbound: new Date(T0 - 30 * HOUR).toISOString() });
+  const h = await held.push('x2_sketch3_ready');
+  assert.deepEqual([h.body.status, h.body.reason], ['held', 'template_not_approved']);
+  assert.equal(held.sent.length, 0);
+  assert.match(held.notes[0], /variation-3/);
+
+  const ok = world({ lastInbound: new Date(T0 - 30 * HOUR).toISOString(), approved: 'x2_sketch3_ready' });
+  await ok.push('x2_sketch3_ready');
+  assert.equal(ok.sent[0].templateName, 'x2_sketch3_ready');
+  assert.equal(ok.sent[0].bodyParams.length, 4);
 });

@@ -393,3 +393,76 @@ test('"השלמתי את התשלום" while waiting: not an addition — "הת�
   assert.deepEqual(w.sent[0].buttons.map((b) => b.id), ['x2p:go', 'x2p:more']);
   assert.ok(w.session.confirm_wait_at);
 });
+
+// ── The extra sketch's direction (spec 2026-12-23): Booster's /x2/sketch 'direction', the same queue ───────────
+function direction({ sketch = () => ({ ok: true, data: { task_id: 't-3' } }), pendingCol = true, session: hasSession = true } = {}) {
+  const w = waiting({ wait: false, pendingCol });
+  const dirCalls = [];
+  cf._setDepsForTest({
+    now: () => T0,
+    sleep: async () => {},
+    env: { LIZI_X2_BUSINESS_ID: BIZ },
+    db: {
+      async listPending() { return w.session.confirm_pending ? [w.session] : []; },
+      async getSession() { return hasSession ? w.session : null; },
+      async update(b, p, patch) { Object.assign(w.session, patch); return 1; },
+    },
+    io: {
+      async sendText(a) { w.sent.push({ via: 'text', ...a }); return {}; },
+      async notify(text) { w.notes.push(text); },
+      async standdown() { return false; },
+      async start() { throw new Error('no /x2/start for a direction'); },
+      async sketch(a) { dirCalls.push(a); return sketch(a); },
+    },
+  });
+  const save = () => cf.saveDirection({ businessId: BIZ, phone: PHONE, text: 'יותר צבעוני, כמו האתר של X', messageId: 'wamid.dir1' });
+  return { ...w, dirCalls, save };
+}
+
+test('direction: Booster keeps it → saved, one call with the words and the message id', async () => {
+  const w = direction();
+  assert.deepEqual(await w.save(), { status: 'saved', repeat: false });
+  assert.deepEqual(w.dirCalls, [{ phone: PHONE, action: 'direction', text: 'יותר צבעוני, כמו האתר של X', messageId: 'wamid.dir1' }]);
+  assert.equal(w.sent.length, 0, 'the reply is x2-sketch\'s');
+});
+
+test('direction: Booster down 3 times → kept on the session for the retry; the retry saves it → "רשמתי", a line to Diva', async () => {
+  let up = false;
+  const w = direction({ sketch: () => (up ? { ok: true, data: { task_id: 't-3' } } : { ok: false, error: 'timeout' }) });
+  assert.deepEqual(await w.save(), { status: 'kept', error: 'timeout' });
+  assert.equal(w.dirCalls.length, 3);
+  assert.equal(w.session.confirm_pending.length, 1);
+  assert.equal(w.session.confirm_pending[0].action, 'direction');
+  up = true;
+  assert.equal(await cf.retryPendingConfirms(T0 + 2 * 60000), 1);
+  assert.deepEqual(w.sent.map((m) => m.text), [texts.SKETCH_DIRECTION_DONE]);
+  assert.equal(w.session.confirm_pending, null);
+  assert.match(w.notes.at(-1), /נשמר עכשיו בבוסטר \(כיוון לסקיצה הנוספת: "יותר צבעוני/);
+});
+
+test('direction: a refusal (already_given / no_extra_sketch) is final — no retry, nothing kept', async () => {
+  for (const error of ['already_given', 'no_extra_sketch', 'not_found']) {
+    const w = direction({ sketch: () => ({ ok: false, error }) });
+    assert.deepEqual(await w.save(), { status: 'final', error });
+    assert.equal(w.dirCalls.length, 1);
+    assert.equal(w.session.confirm_pending ?? null, null);
+  }
+});
+
+test('direction: no queue column (or no session) → not kept, so Diva gets the words', async () => {
+  assert.equal((await direction({ pendingCol: false, sketch: () => ({ ok: false, error: 'http_502' }) }).save()).status, 'not_kept');
+  assert.equal((await direction({ session: false, sketch: () => ({ ok: false, error: 'network' }) }).save()).status, 'not_kept');
+});
+
+test('direction in the retry: Booster now refuses it → dropped, Diva hears it with the words; the confirm wait is untouched', async () => {
+  let refuse = false;
+  const w = direction({ sketch: () => (refuse ? { ok: false, error: 'already_given' } : { ok: false, error: 'http_500' }) });
+  await w.save();
+  w.session.confirm_wait_at = 'keep';
+  refuse = true;
+  assert.equal(await cf.retryPendingConfirms(T0 + 2 * 60000), 0);
+  assert.equal(w.session.confirm_pending, null);
+  assert.equal(w.session.confirm_wait_at, 'keep');
+  assert.match(w.notes.at(-1), /בוסטר לא קיבל את הכיוון לסקיצה הנוספת \(already_given\).*יותר צבעוני/);
+  assert.equal(w.sent.length, 0);
+});

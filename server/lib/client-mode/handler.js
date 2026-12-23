@@ -187,6 +187,12 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     await sketch.recordSketchNotes({ businessId, from, contact, note: message.slice(0, 2000), messageId: last.wa_message_id ?? `${from}:${last.created_at}` });
     return null;
   }
+  // The answer to the extra sketch's direction question (after its payment) is the direction — to Booster.
+  if (lastOut?.message_type === sketch.SKETCH_DIRECTION_TYPE && message) {
+    const last = burst.at(-1);
+    await sketch.recordSketchDirection({ businessId, from, contact, note: message.slice(0, 2000), messageId: last.wa_message_id ?? `${from}:${last.created_at}` });
+    return null;
+  }
 
   let reply;
   let requestId = null;

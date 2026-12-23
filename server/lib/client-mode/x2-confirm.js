@@ -16,7 +16,7 @@
 // and the X2 flow. Never throws: any failure here → normal flow (false).
 // No reminder and no start without the confirm: Booster starts nothing by itself.
 
-import { X2_UNSURE, X2_BUTTONS as B, X2_CONFIRM_ADD_PROMPT, X2_CONFIRM_ADDED, X2_CONFIRM_STARTED, X2_CONFIRM_ALREADY, X2_CONFIRM_PENDING, X2_PAID_CONFIRM_AGAIN, claimsPaid } from './x2-texts.js';
+import { X2_UNSURE, X2_BUTTONS as B, X2_CONFIRM_ADD_PROMPT, X2_CONFIRM_ADDED, X2_CONFIRM_STARTED, X2_CONFIRM_ALREADY, X2_CONFIRM_PENDING, X2_PAID_CONFIRM_AGAIN, claimsPaid, SKETCH_DIRECTION_DONE } from './x2-texts.js';
 import { waPhone } from './updates.js';
 
 const BUTTONS = [B.confirmStart, B.addMore];
@@ -79,6 +79,7 @@ async function io() {
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
     standdown: standdownActive,
     start: booster.x2StartAction,
+    sketch: booster.sketchX2Lead,
     // → the transcript, or null (no transcription configured, a failed download).
     async transcribe(mediaId, businessId) {
       const token = await media.waTokenReal(businessId);
@@ -137,20 +138,27 @@ export function reasonText(error) {
 }
 const reasonOf = (error) => `${reasonText(error)} (${error})`;
 
-const callOf = (phone, item) => (item.action === 'add'
-  ? { phone, action: 'add', text: item.text, kind: item.kind, messageId: item.messageId }
-  : { phone, action: 'confirm', messageId: item.messageId });
+// The extra sketch's direction (x2-sketch.js, spec 2026-12-23) shares this queue: Booster's /x2/sketch, not /x2/start.
+const callOf = (out, phone, item) => (item.action === 'direction'
+  ? out.sketch({ phone, action: 'direction', text: item.text, messageId: item.messageId })
+  : out.start(item.action === 'add'
+    ? { phone, action: 'add', text: item.text, kind: item.kind, messageId: item.messageId }
+    : { phone, action: 'confirm', messageId: item.messageId }));
 
-const describe = (item) => (item.action === 'confirm'
-  ? 'אישור להתחיל את הסקיצות'
-  : `תוספת ${item.kind === 'voice' ? 'בהקלטה (בתמלול)' : 'בכתב'}: "${String(item.text ?? '').slice(0, 500)}"`);
+// A direction is tried again only when Booster was down; its refusals (no_extra_sketch, already_given, …) are final.
+const DOWN_RE = /^(?:timeout|network|retry|http_5\d\d|http_200.*)$/;
+const isEnd = (item, error) => (item.action === 'direction' ? !DOWN_RE.test(String(error ?? '')) : END_WAIT.has(error));
 
-async function startWithRetry(out, args, retry) {
-  let r = await out.start(args);
+const describe = (item) => (item.action === 'confirm' ? 'אישור להתחיל את הסקיצות'
+  : item.action === 'direction' ? `כיוון לסקיצה הנוספת: "${String(item.text ?? '').slice(0, 500)}"`
+    : `תוספת ${item.kind === 'voice' ? 'בהקלטה (בתמלול)' : 'בכתב'}: "${String(item.text ?? '').slice(0, 500)}"`);
+
+async function startWithRetry(out, phone, item, retry) {
+  let r = await callOf(out, phone, item);
   for (const ms of retry ? RETRY_DELAYS_MS : []) {
-    if (r.ok || END_WAIT.has(r.error)) return r;
+    if (r.ok || isEnd(item, r.error)) return r;
     await sleep(ms);
-    r = await out.start(args);
+    r = await callOf(out, phone, item);
   }
   return r;
 }
@@ -160,9 +168,9 @@ async function startWithRetry(out, args, retry) {
 async function flush(out, phone, queue, retry) {
   const saved = [];
   for (let i = 0; i < queue.length; i++) {
-    const r = await startWithRetry(out, callOf(phone, queue[i]), retry);
+    const r = await startWithRetry(out, phone, queue[i], retry);
     if (r.ok) { saved.push({ item: queue[i], data: r.data ?? {} }); continue; }
-    if (END_WAIT.has(r.error)) return { saved, left: [], end: r.error };
+    if (isEnd(queue[i], r.error)) return { saved, left: [], end: r.error, endItem: queue[i] };
     return { saved, left: queue.slice(i), error: r.error };
   }
   return { saved, left: [] };
@@ -170,8 +178,12 @@ async function flush(out, phone, queue, retry) {
 
 const pendingOf = (session) => (Array.isArray(session?.confirm_pending) ? session.confirm_pending : []);
 
-// The success reply, for what Booster saved. → 'started' | 'added' | null
+// The success reply, for what Booster saved. → 'started' | 'added' | 'direction' | null
 async function replySaved(out, { to, businessId, saved }) {
+  const direction = saved.find((s) => s.item.action === 'direction' && !s.data.repeat);
+  if (direction) await out.sendText({ to, text: SKETCH_DIRECTION_DONE, businessId });
+  saved = saved.filter((s) => s.item.action !== 'direction');
+  if (!saved.length) return direction ? 'direction' : null;
   const confirm = saved.find((s) => s.item.action === 'confirm');
   if (confirm) {
     await out.sendText({ to, text: confirm.data.already ? X2_CONFIRM_ALREADY : X2_CONFIRM_STARTED, businessId });
@@ -334,8 +346,10 @@ async function retryOne({ db, out, businessId, phone, to, session, queue, quiet,
   if (quiet) return 0;
   const res = await flush(out, phone, queue, false);
   if (res.end) {
-    await db.update(businessId, phone, { confirm_wait_at: null, confirm_pending: null });
-    await out.notify(`${who}: בוסטר כבר לא מחכה לאישור בליד (${res.end}), ולכן לא נשמר: ${queue.slice(res.saved.length).map(describe).join(' · ')}`);
+    const direction = res.endItem?.action === 'direction';
+    await db.update(businessId, phone, direction ? { confirm_pending: null } : { confirm_wait_at: null, confirm_pending: null });
+    const why = direction ? `בוסטר לא קיבל את הכיוון לסקיצה הנוספת (${res.end})` : `בוסטר כבר לא מחכה לאישור בליד (${res.end})`;
+    await out.notify(`${who}: ${why}, ולכן לא נשמר: ${queue.slice(res.saved.length).map(describe).join(' · ')}`);
     return 0;
   }
   if (!res.saved.length) return 0; // still down: try again next time
@@ -346,6 +360,29 @@ async function retryOne({ db, out, businessId, phone, to, session, queue, quiet,
   if (!res.left.length) await replySaved(out, { to, businessId, saved: res.saved });
   await out.notify(`${who}: נשמר עכשיו בבוסטר (${res.saved.map((s) => describe(s.item)).join(' · ')}).${res.left.length ? '' : ' ליזי עדכנה את הלקוח. אין צורך לרשום ידנית.'}`);
   return res.saved.length;
+}
+
+// The extra sketch's direction (x2-sketch.js): tried 3 times; Booster still down → kept on the session for the retry
+// pass above. → { status: 'saved', repeat } | { status: 'final' | 'kept' | 'not_kept', error }
+export function saveDirection({ businessId, phone, text, messageId }, now = deps.now?.() ?? Date.now()) {
+  return withLock(`${businessId}:${phone}`, async () => {
+    const out = await io();
+    const item = { action: 'direction', text, messageId, at: new Date(now).toISOString() };
+    const res = await flush(out, phone, [item], true);
+    if (res.end) return { status: 'final', error: res.end };
+    if (!res.left.length) return { status: 'saved', repeat: Boolean(res.saved[0]?.data?.repeat) };
+    console.error('[x2-confirm] direction not saved:', res.error);
+    let kept = false;
+    try {
+      const db = await getDb();
+      const session = await db.getSession(businessId, phone);
+      // No session or no column (its file not run yet): no retry.
+      if (session && 'confirm_pending' in session) kept = (await db.update(businessId, phone, { confirm_pending: [...pendingOf(session), item] })) > 0;
+    } catch (e) {
+      console.error('[x2-confirm] direction not kept:', e.message);
+    }
+    return { status: kept ? 'kept' : 'not_kept', error: res.error };
+  });
 }
 
 let timer = null;
