@@ -56,7 +56,8 @@ export const CANCEL_BUTTONS = [
   { id: 'x2x:no', title: scriptOf('cancel').buttons[1] },  // להמשיך עם האתר
 ];
 const fill = (text, date) => withoutVoiceLine(text).replace('[תאריך]', date).replace('{תאריך}', date);
-export const cancelText = (until) => fill(scriptOf('cancel').text, dateText(until));
+export const CANCEL_SCRIPT = withoutVoiceLine(scriptOf('cancel').text); // with its [תאריך]
+export const cancelText = (until) => fill(CANCEL_SCRIPT, dateText(until));
 // After "כן, לבטל" — Diva's wording of 23.12 22:10.
 export const CANCEL_DONE_SCRIPT = 'בקשת הביטול התקבלה, ולא יהיו חיובים נוספים בהוראת הקבע. המנוי שלכם פעיל עד {תאריך}, סוף התקופה ששילמתם עליה, והאתר נשאר באוויר עד אז.';
 export const cancelDoneText = (until) => fill(CANCEL_DONE_SCRIPT, dateText(until));

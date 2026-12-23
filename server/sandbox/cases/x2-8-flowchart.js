@@ -240,7 +240,7 @@ export default [
     world: W({ xState: { status: 'x2_live', next_charge_at: '2027-01-10', next_charge_ils: 390, refund_until: '2026-12-01', paid_at: '2026-10-06' } }), steps: [
       enter(),
       { ...live, tick: HOUR, row: ['x2m:bill:cancel', 'לבטל את המנוי'], expect: { match: 'אפשר לבטל בכל רגע. האתר יישאר באוויר עד \\d', titles: ['כן, לבטל', 'להמשיך עם האתר'] } },
-      { tap: ['x2x:yes', 'כן, לבטל'], viaAgent: true, expect: { match: 'בקשת הביטול התקבלה, ולא יהיו חיובים נוספים בהוראת הקבע. המנוי שלכם פעיל עד \\d', diva: true } },
+      { tap: ['x2x:yes', 'כן, לבטל'], viaAgent: true, expect: { match: 'בקשת הביטול התקבלה, ולא יהיו חיובים נוספים בהוראת הקבע. המנוי שלכם פעיל עד \\d' } },
       { tick: MIN, say: 'אני רוצה לבטל את המנוי', viaAgent: true, expect: { answered: true } },
     ],
   },

@@ -4,7 +4,8 @@
 // Not marked "approved" on the page yet; Diva's changes come later through Booster.
 // [placeholders] are filled by code or by the agent from real data, never invented.
 // By hand, Diva's decisions of 23.12: [cancel] buttons "כן, לבטל" · "להמשיך עם האתר";
-// [refund-yes] her wording of 22:10 (14 days, no question).
+// [refund-yes] her wording of 22:10 (14 days, no question); [quota] the pack is valid 60 days from the payment
+// (her wording of 17.12, later than "נשמרת עד שמנצלים אותה" of 02.12).
 
 export const X2_SCRIPTS = Object.freeze([
   {
@@ -176,7 +177,7 @@ export const X2_SCRIPTS = Object.freeze([
   {
     "id": "quota",
     "when": "נגמרו 10 העדכונים של החודש",
-    "text": "10 העדכונים של החודש נוצלו. המכסה מתחדשת ב-[תאריך]. אפשר להוסיף עכשיו חבילה של 5 עדכונים ב-49 ₪ + מע\"מ, והיא נשמרת עד שמנצלים אותה. להוסיף?\nאפשר גם לכתוב או להקליט הודעה קולית.",
+    "text": "10 העדכונים של החודש נוצלו. המכסה מתחדשת ב-[תאריך]. אפשר להוסיף עכשיו חבילה של 5 עדכונים ב-49 ₪ + מע\"מ, והעדכונים לניצול תוך 60 יום מרגע התשלום. להוסיף?\nאפשר גם לכתוב או להקליט הודעה קולית.",
     "buttons": [
       "כן, להוסיף",
       "לחכות לחודש הבא"
@@ -258,7 +259,7 @@ export const X2_SCRIPTS = Object.freeze([
   {
     "id": "refund-yes",
     "when": "הלקוח אישר ביטול והחזר",
-    "text": "בקשת הביטול התקבלה, ולא יהיו חיובים נוספים. החזר מלא על דמי המנוי יבוצע בתוך 14 יום, לאמצעי התשלום שבו שילמתם, ואעדכן אתכם כאן כשהוא בוצע. האתר יורד מהאוויר עם הביטול.",
+    "text": "בקשת הביטול התקבלה, ולא יהיו חיובים נוספים. החזר מלא על דמי המנוי יבוצע בתוך 14 יום, לאמצעי התשלום שבו שילמתם, ואעדכן אתכם כאן כשהוא בוצע. האתר יורד מהאוויר עם הביטול.\nאפשר גם לכתוב או להקליט הודעה קולית.",
     "buttons": []
   },
   {

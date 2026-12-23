@@ -143,12 +143,17 @@ export async function approvedTexts() {
     try { mod = await import(`../lib/client-mode/${n}.js`); } catch { continue; }
     for (const v of Object.values(mod)) if (typeof v === 'string' && v.length > 8) set.add(v);
   }
+  // An approved wording with a date field the code fills (e.g. x2-cancel's paid-through date): the wording, any date.
+  const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  set.patterns = [...set].filter((t) => /\[תאריך\]|\{תאריך\}/.test(t))
+    .map((t) => new RegExp(`^${esc(t).replace(/\\\[תאריך\\\]|\\\{תאריך\\\}/g, '\\d{1,2}\\.\\d{1,2}\\.\\d{4}')}$`));
   return set;
 }
+const isApproved = (approved, t) => approved.has(t) || (approved.patterns ?? []).some((re) => re.test(t));
 
 // A reply of the client agent that is not an approved fixed wording, and not the stub of a round without the model.
 export function freeReplies(out, approved) {
-  return out.filter((s) => s.source === 'client-agent' && s.text && !approved.has(s.text) && !s.text.startsWith(STUB_PREFIX));
+  return out.filter((s) => s.source === 'client-agent' && s.text && !isApproved(approved, s.text) && !s.text.startsWith(STUB_PREFIX));
 }
 
 // The code rules of eval.js on the free replies of one step (express client: c.express).

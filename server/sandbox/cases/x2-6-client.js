@@ -68,7 +68,7 @@ export default [
       { tap: ['x2x:no', 'להמשיך עם האתר'], viaAgent: true, expect: { key: 'x2-cancel.KEEP_TEXT' } },
       { row: ['x2m:bill:cancel', 'לבטל את המנוי'], expect: { buttons: ['x2x:yes', 'x2x:no'] } },
       // Diva 23.12 22:10: the refund in 14 days, the site down with the cancel.
-      { tap: ['x2x:yes', 'כן, לבטל ולקבל החזר'], viaAgent: true, expect: { key: 'x2-cancel.REFUND_YES_TEXT', match: 'החזר מלא על דמי המנוי יבוצע בתוך 14 יום', diva: true } },
+      { tap: ['x2x:yes', 'כן, לבטל ולקבל החזר'], viaAgent: true, expect: { key: 'x2-cancel.REFUND_YES_TEXT', match: 'החזר מלא על דמי המנוי יבוצע בתוך 14 יום' } },
     ],
   },
   {

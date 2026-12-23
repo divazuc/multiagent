@@ -40,7 +40,7 @@ import {
 } from '../lib/client-mode/x2-requests.js';
 import { isPlainYes, lastAssistantText } from '../lib/client-mode/guards.js';
 import { cleanAddons, matchAddon, quoteText, QUOTE_BUTTONS, parseQuote, ordersAddon, orderLine } from '../lib/client-mode/x2-addons.js';
-import { X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, withoutVoiceLine } from '../lib/client-mode/x2-texts.js';
+import { X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, withoutVoiceLine, dateText } from '../lib/client-mode/x2-texts.js';
 import { choiceReply } from '../lib/client-mode/x2-book.js';
 import {
   inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_YES_TEXT, REFUND_YES_BUTTONS, KEEP_TEXT, KEEP_BUTTONS,
@@ -372,7 +372,8 @@ async function cancelTurn({ message, history, askDiva, call, who, refund, now })
     if (!until) return null;
     const res = await askDiva({ reason: 'cancel', summary: cancelLine(who, { until, paidAt: refund?.paid_at, business: refund?.business, used: refund?.used === true }) });
     if (res?.ok === false) return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
-    return { reply: cancelDoneText(until), buttons: null };
+    // The date is code's (the paid period, terms 5.5/5.6), as Lizi writes it.
+    return { reply: cancelDoneText(until), buttons: null, ground: { paid_through: until, paid_through_text: dateText(until) } };
   }
   if (!askedRefund(last)) return null;
   if (keepsSite(message)) return { reply: KEEP_TEXT, buttons: KEEP_BUTTONS };
@@ -547,7 +548,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
     const through = inRefundWindow(until, now) === false || playbook.refund?.used ? paidThrough(playbook.refund?.paid_at, now) : null;
     if (through) {
       const reply = cancelText(through);
-      grounding.push({ paid_through: through, script: reply });
+      grounding.push({ paid_through: through, paid_through_text: dateText(through), script: reply });
       state.cancelSub = { reply, buttons: CANCEL_BUTTONS };
       return { ok: true, sent_to_client: true };
     }
@@ -570,6 +571,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
   // E2d: the answer to the refund question — no model turn.
   if (playbook?.cancel) {
     const done = await cancelTurn({ message, history, askDiva, call, who: client?.name ?? 'לקוח', refund: playbook.refund, now });
+    if (done?.ground) grounding.push(done.ground);
     if (done) {
       return {
         reply: done.reply, buttons: done.buttons, cost_usd: 0, escalated: state.asked, silence: false,
@@ -672,7 +674,8 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
   if (!reply) reply = await hold('unclear', `${who}: הבוט לא הצליח לענות. ההודעה: "${message}"`);
 
   // A 4th question in a row is a hand-off, not another question.
-  if (questions >= MAX_CLARIFY && !state.asked && !state.opened && /\?\s*\S{0,3}\s*$/.test(reply)) {
+  // Never over an answer code wrote (its text and buttons go together: tester x2-74, the cancel question again).
+  if (questions >= MAX_CLARIFY && !state.asked && !state.opened && !state.cancelSub && !state.addon && !state.echo && /\?\s*\S{0,3}\s*$/.test(reply)) {
     await askDiva({ reason: 'unclear', summary: `${who}: לא ברור מה צריך גם אחרי ${questions} שאלות. ההודעה האחרונה: "${message}"` });
     reply = isWorkingHours(now) ? playbook.voice.escalation_phrase : playbook.voice.after_hours_phrase;
   }

@@ -42,7 +42,8 @@ export function oldTap(businessId, from, message, now = Date.now()) {
   if (!id || !context) return null;
   const q = lastQuestionOf(businessId, from, now);
   if (!q || q.args?.businessId !== businessId) return null;
-  if (context === q.waId) { q.answered = true; return null; }
+  // On the question itself — or on an earlier copy of it (it went out again): an answer.
+  if (context === q.waId || q.ids.has(String(id))) { q.answered = true; return null; }
   if (!OLD_RULE.test(String(id))) return null;
   return q.answered ? { act: 'stage' } : { act: 'resend', question: q };
 }

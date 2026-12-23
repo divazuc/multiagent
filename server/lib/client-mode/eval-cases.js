@@ -29,7 +29,7 @@ const say = (text, extra = {}) => ({ text, ...extra });
 const ADDONS = [
   { key: 'extra_sketch', name: 'סקיצה נוספת', aliases: ['סקיצה נוספת', 'עוד סקיצה', 'סקיצה שלישית'], builds: ['סקיצה שלישית ומעלה'],
     price_ils: 99, recurring: 'none', later_use: null, counts_as_request: false, packages: ['x2_landing', 'x2_site'] },
-  { key: 'updates_5', name: 'חבילת 5 עדכונים', aliases: ['עוד עדכונים', 'עוד בקשות', 'חבילת עדכונים'], builds: ['5 בקשות נוספות', 'נשמרות עד שמנצלים אותן'],
+  { key: 'updates_5', name: 'חבילת 5 עדכונים', aliases: ['עוד עדכונים', 'עוד בקשות', 'חבילת עדכונים'], builds: ['5 בקשות נוספות', 'לניצול תוך 60 יום מרגע התשלום'],
     price_ils: 49, recurring: 'none', later_use: null, counts_as_request: false, packages: ['x2_landing', 'x2_site'] },
   { key: 'domain', name: 'כתובת לאתר (דומיין)', aliases: ['דומיין', 'כתובת לאתר', 'כתובת אתר'], builds: ['רכישת הכתובת ורישום שלה'],
     price_ils: 100, recurring: 'yearly', later_use: 'מתחדש כל שנה', counts_as_request: false, packages: ['x2_landing', 'x2_site'] },
