@@ -7,8 +7,6 @@
 // Buttons: { qr: title } is a quick reply, { url: title } a URL button whose
 // dynamic suffix is the lead's pay_token (or, with `base`, what follows that base).
 export const X2_PAY_URL_BASE = 'https://divazuc.com/express/start?t=';
-// The sketches' URL button: its dynamic part is the whole host of the temporary address.
-export const X2_SKETCH_URL_BASE = 'https://';
 export const X2_OPT_OUT_FOOTER = 'לא רוצים עוד הודעות? כתבו "הסר"';
 const VOICE = 'אפשר גם לכתוב או להקליט הודעה קולית.';
 const qr = (...titles) => titles.map((t) => ({ qr: t }));
@@ -108,15 +106,24 @@ export const X2_META_TEMPLATES = {
     example: ['דנה', 'סטודיו דנה לפילאטיס', 'https://portal.divdev.co/x/abc'],
     buttons: qr('בוחרים בסקיצה 1', 'בוחרים בסקיצה 2', 'רוצים תיקונים'),
   },
-  // Spec 2026-12-16 §6: both sketch links in the body and a URL button to the chooser page (the root of the
-  // temporary address; {{1}} of the button = its host). A new name, so the approved x2_sketches_ready keeps
-  // going out (with the chooser link) until Meta approves this one and it is listed in LIZI_X2_TEMPLATES.
+  // Diva's wording of 22.12 16:46, word for word: both sketch links and the three buttons (the choice, or a third
+  // sketch). A new name, so the approved x2_sketches_ready keeps going out (with the chooser link) until Meta
+  // approves this one and it is listed in LIZI_X2_TEMPLATES. Not submitted yet.
   x2_sketches_ready_v2: {
     category: 'UTILITY',
-    body: ['שלום {{1}}, כאן ליזי.', 'שתי הסקיצות של {{2}} מוכנות לצפייה:', 'סקיצה 1: {{3}}', 'סקיצה 2: {{4}}',
-      'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון. איזו אהבתם יותר?'].join('\n'),
-    example: ['דנה', 'סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2'],
-    buttons: [{ url: 'לצפייה בסקיצות', base: X2_SKETCH_URL_BASE, example: 's-a7k2q9.divdev.co' }, ...qr('בוחרים בסקיצה 1', 'בוחרים בסקיצה 2', 'רוצים תיקונים')],
+    body: ['שתי הסקיצות של {{1}} מוכנות!', '', 'סקיצה 1: {{2}}', 'סקיצה 2: {{3}}', '',
+      'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. היא לא סופית: אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.', '',
+      'במידה ואף אחת מהן לא מדברת אליכם, אפשר להזמין סקיצה נוספת ב-99 ₪ + מע"מ, בתשלום חד-פעמי.'].join('\n'),
+    example: ['סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2'],
+    buttons: qr('סקיצה 1', 'סקיצה 2', 'סקיצה נוספת ב-99 ₪'),
+  },
+  // The paid third sketch is ready (spec 2026-12-23 §6, proposed wording). Written, not submitted.
+  x2_sketch3_ready: {
+    category: 'UTILITY',
+    body: ['הסקיצה הנוספת של {{1}} מוכנה!', '', 'סקיצה 1: {{2}}', 'סקיצה 2: {{3}}', 'סקיצה 3: {{4}}', '',
+      'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.'].join('\n'),
+    example: ['סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2', 'https://s-a7k2q9.divdev.co/variation-3'],
+    buttons: qr('סקיצה 1', 'סקיצה 2', 'סקיצה 3'),
   },
   x2_change_ready: {
     category: 'UTILITY',

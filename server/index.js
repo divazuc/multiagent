@@ -1487,6 +1487,16 @@ import('./lib/client-mode/shadow.js').then(m => m.startClientDailySummary())
 import('./lib/client-mode/updates.js').then(m => m.startClientUpdates())
   .catch(e => console.error('[client-updates] failed to start:', e.message));
 
+// "השלמתי את התשלום" before Booster has it (lib/client-mode/x2-paycheck.js) —
+// checks Booster every 2 minutes; inert unless LIZI_X2=on.
+import('./lib/client-mode/x2-paycheck.js').then(m => m.startPayChecks())
+  .catch(e => console.error('[x2-paycheck] failed to start:', e.message));
+
+// Express confirm / additions Booster did not save yet (lib/client-mode/x2-confirm.js)
+// — every 2 minutes, inert while no session has something waiting.
+import('./lib/client-mode/x2-confirm.js').then(m => m.startConfirmRetry())
+  .catch(e => console.error('[x2-confirm] retry failed to start:', e.message));
+
 const PORT = process.env.PORT ?? 8080;
 loadAgents().then(() => {
   app.listen(PORT, () => console.log(`[server] listening on :${PORT}`));

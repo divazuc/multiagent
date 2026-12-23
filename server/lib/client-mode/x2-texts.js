@@ -124,8 +124,15 @@ export const X2_BUTTONS = {
   // After payment, before the sketches start (16.12): the client confirms in WhatsApp.
   confirmStart: { id: 'x2p:go', title: 'מאושר, נצא לדרך' },
   addMore: { id: 'x2p:more', title: 'רוצים להוסיף משהו' },
-  sketch1: { id: 'x2s:1', title: 'בוחרים בסקיצה 1' },
-  sketch2: { id: 'x2s:2', title: 'בוחרים בסקיצה 2' },
+  // "הסקיצות מוכנות" in Diva's wording of 22.12 16:46: the choice, or a third sketch — no changes before a choice.
+  sketch1: { id: 'x2s:1', title: 'סקיצה 1' },
+  sketch2: { id: 'x2s:2', title: 'סקיצה 2' },
+  sketchExtra: { id: 'x2s:extra', title: 'סקיצה נוספת ב-99 ₪' },
+  // The third (paid) sketch is ready (spec 2026-12-23 §6): a choice of three, no "סקיצה נוספת" button.
+  sketch3: { id: 'x2s:3', title: 'סקיצה 3' },
+  // The titles of the template Meta approved before 22.12 (x2_sketches_ready): same ids, still arrive from old messages.
+  sketch1Old: { id: 'x2s:1', title: 'בוחרים בסקיצה 1' },
+  sketch2Old: { id: 'x2s:2', title: 'בוחרים בסקיצה 2' },
   sketchNotes: { id: 'x2s:notes', title: 'רוצים תיקונים' },
   // After the choice (spec 2026-12-16 §6): Diva's "הכל מושלם, אוהבים ככה" without its comma — 20 characters at most.
   sketchOk: { id: 'x2s:ok', title: 'הכל מושלם אוהבים ככה' },
@@ -168,6 +175,8 @@ export const X2_CONFIRM_ADDED = 'הוספתי, תודה. עוד משהו, או �
 // work already started: no script of hers — the same promise of an update.
 export const X2_CONFIRM_STARTED = 'מעולה, מתחילים את הסקיצות! שתי הסקיצות יגיעו לכאן תוך 48 שעות.';
 export const X2_CONFIRM_ALREADY = 'העבודה על הסקיצות כבר התחילה, ותקבלו כאן הודעת עדכון כשהן מוכנות.';
+// An addition or the confirm Booster did not save yet (Diva 22.12 19:13, word for word).
+export const X2_CONFIRM_PENDING = 'קיבלתי, תודה! אני רק מוודאת שזה נרשם אצלנו, ואעדכן אתכם כאן ממש בקרוב.';
 
 // key → (params) => text. params: { name, business, missing[], later[], link,
 // pay_url, package_name, price, date, days_left, due, url, title, variant }
@@ -217,12 +226,27 @@ export const X2_FREE_TEXT = {
     'רוצים להוסיף משהו בינתיים?',
   ].join('\n')),
   // p.url = the root of the temporary address (the chooser page); the two sketches are its /variation-1 and /variation-2.
+  // Diva's wording of 22.12 16:46, word for word (no greeting line in it).
   x2_sketches_ready: (p) => [
-    hi(p.name),
-    `שתי הסקיצות של ${biz(p.business)} מוכנות לצפייה:`,
+    `שתי הסקיצות של ${biz(p.business)} מוכנות!`,
+    '',
     `סקיצה 1: ${sketchLink(p.url, 1)}`,
     `סקיצה 2: ${sketchLink(p.url, 2)}`,
-    'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון. איזו אהבתם יותר?',
+    '',
+    'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. היא לא סופית: אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.',
+    '',
+    'במידה ואף אחת מהן לא מדברת אליכם, אפשר להזמין סקיצה נוספת ב-99 ₪ + מע"מ, בתשלום חד-פעמי.',
+  ].join('\n'),
+  // The paid third sketch is ready (Booster's x2_sketch3_ready, spec 2026-12-23 §6): the same root, /variation-1..3.
+  // Proposed wording, waiting for Diva's approval.
+  x2_sketch3_ready: (p) => [
+    `הסקיצה הנוספת של ${biz(p.business)} מוכנה!`,
+    '',
+    `סקיצה 1: ${sketchLink(p.url, 1)}`,
+    `סקיצה 2: ${sketchLink(p.url, 2)}`,
+    `סקיצה 3: ${sketchLink(p.url, 3)}`,
+    '',
+    'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.',
   ].join('\n'),
   x2_change_ready: (p) => [
     hi(p.name),
@@ -259,8 +283,10 @@ export const X2_FREE_TEXT = {
     String(p.link).trim(),
     `הסכום: ${addonPrice(p.price)}${p.yearly ? ' לשנה' : ', תשלום חד-פעמי'}.`,
     p.pack ? `5 העדכונים לניצול תוך ${PACK_DAYS} יום מרגע התשלום. ברגע שהתשלום עובר, החבילה מתרחבת.`
-      : 'מיד אחרי התשלום מתחילים לעבוד על זה.',
-    VOICE_LINE,
+      : extraSketch(p) ? EXTRA_SKETCH_BACK
+        : 'מיד אחרי התשלום מתחילים לעבוד על זה.',
+    // A third sketch goes out with "סקיצה 1" · "סקיצה 2" (x2-outbox.js): a choice, so no voice line.
+    ...(extraSketch(p) && !p.pack ? [] : [VOICE_LINE]),
   ].join('\n'),
   x2_addon_paid: (p) => (p.pack
     ? [
@@ -269,8 +295,19 @@ export const X2_FREE_TEXT = {
       'אפשר לשלוח בקשה חדשה כבר עכשיו.',
       VOICE_LINE,
     ]
-    : [`התשלום על ${String(p.addon).trim()} התקבל, תודה! מתחילים לעבוד על זה, ואעדכן כשזה באתר.`, VOICE_LINE]).join('\n'),
+    // A third sketch (addon_key extra_sketch): the direction question; the next message goes to Booster (x2-sketch.js).
+    : extraSketch(p) ? [SKETCH_DIRECTION_ASK, VOICE_LINE]
+      : [`התשלום על ${String(p.addon).trim()} התקבל, תודה! מתחילים לעבוד על זה, ואעדכן כשזה באתר.`, VOICE_LINE]).join('\n'),
 };
+
+// The payment link of a third sketch (spec 2026-12-23 §6; Booster sends addon_key): the way back to sketches 1 and 2.
+// Proposed wording, waiting for Diva's approval.
+export const extraSketch = (p) => p?.addon_key === 'extra_sketch';
+export const EXTRA_SKETCH_BACK = 'התחרטתם? אפשר עדיין לבחור באחת משתי הסקיצות.';
+// After its payment: the direction question, and the answer once Booster kept the direction (spec 2026-12-23 §6).
+// Proposed wording, waiting for Diva's approval.
+export const SKETCH_DIRECTION_ASK = 'התשלום התקבל, תודה! כדי שהסקיצה הנוספת תפגע בול: מה לא התחבר לכם בשתי הסקיצות, ומה הייתם רוצים לראות אחרת? (סגנון, צבעים, אתר שאהבתם…)';
+export const SKETCH_DIRECTION_DONE = 'תודה, רשמתי! הסקיצה הנוספת תגיע לכאן עד 48 שעות בימי עסקים.';
 
 // "בקשה אחת" / "3 בקשות" — a request's size, and what is left of the month (also the template params).
 export const unitsText = (n) => (Number(n) === 1 ? 'בקשה אחת' : `${Number(n)} בקשות`);
@@ -369,6 +406,29 @@ export const X2_HUMAN_BUTTONS = [{ id: 'x2h:write', title: 'כן, אכתוב' },
 export const X2_WRITE_PROMPT = ['מה להעביר לדיוה?', VOICE_LINE].join('\n');
 // After "לא, מחכים" / "לא צריך" / "הכל בסדר": a closing line, nothing more to ask.
 export const X2_WAIT_OK = 'בסדר גמור. אני כאן אם תצטרכו משהו.';
+
+// "השלמתי את התשלום" / "שילמתי" before Booster has the payment (Diva 22.12 15:55, approved in the chat).
+export const X2_PAY_CHECKING = 'תודה! אני בודקת שהתשלום נקלט, וזה יכול לקחת כמה דקות. ברגע שהוא יאושר אשלח לכם כאן את סיכום הפרטים, ונמשיך משם לסקיצות.';
+// After the checks (x2-paycheck.js), the payment still not in Booster. PROPOSED — waiting for Diva's approval
+// (22.12: "להגיד לו התשלום לא נקלט, ננסה שנית ולהפנות אותו שוב לדף התשלום"). "כן, לשלוח קישור" sends the link and a
+// code, which open the questionnaire's summary and from there the payment page.
+export const X2_PAY_NOT_FOUND = 'התשלום עוד לא נקלט אצלנו, אז ננסה שנית. לשלוח לכם שוב את הקישור? משם ממשיכים לדף התשלום.';
+export const X2_PAY_NOT_FOUND_BUTTONS = [X2_BUTTONS.sendPayLink, X2_BUTTONS.question];
+// The client says they paid while Booster waits for the confirm: the closing lines of x2PaidConfirm, Diva's 16.12 wording.
+export const X2_PAID_CONFIRM_AGAIN = [
+  'התשלום התקבל, תודה!',
+  'רוצים להוסיף משהו לפני שמתחילים את הסקיצות? אפשר לכתוב או להקליט הודעה קולית.',
+  'כשתאשרו, שתי הסקיצות יהיו מוכנות תוך 48 שעות מרגע אישורכם, ותקבלו כאן הודעת עדכון.',
+].join('\n');
+
+// "השלמתי את התשלום", "שילמתי", "העברתי תשלום", "התשלום בוצע"… — a claim, never a question about paying, a refund or
+// cancelling (those keep their own answers). Lizi never marks anything paid by these words: Booster decides.
+const PAID_CLAIM_RE = /שילמ(?:תי|נו)|(?:השלמ|העבר|ביצע|סיימ)(?:תי|נו) (?:את ה)?תשלום|התשלום (?:בוצע|עבר|הושלם|הועבר)|כבר שול?ם|^\s*שולם/;
+const NOT_PAID_CLAIM_RE = /החזר|לבטל|ביטול|איך|כמה/;
+export const claimsPaid = (text) => {
+  const t = String(text ?? '');
+  return PAID_CLAIM_RE.test(t) && !NOT_PAID_CLAIM_RE.test(t);
+};
 
 // The six stages the client sees (spec §4 "מה הלקוח רואה"), by Booster status.
 export const STAGES = ['השאלון והחומרים', 'התשלום', 'הסקיצות בהכנה', 'בחירה ותיקונים', 'בניית האתר', 'האתר באוויר'];

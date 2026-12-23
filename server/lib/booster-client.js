@@ -207,10 +207,12 @@ export async function optOutX2Lead({ phone, at }) {
 // a choice, notes or the approval, mapped by Booster onto the personal area's path.
 //   POST /api/bot/x2/sketch
 //   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
-//   body { phone_norm, action: 'choice'|'notes'|'approve', n?: 1|2, text?, message_id }
+//   body { phone_norm, action: 'choice'|'notes'|'approve'|'direction', n?: 1|2, text?, message_id }
 //   → 200 { ok: true, repeat? }  — a repeat of the same message_id does nothing twice
-//   → 404 not_found · 409 not_sketch_step · 400 no_sketch | no_sketch_chosen | no_text | bad_* · 500 retry
-// NEVER throws — resolves { ok:true } | { ok:false, error }.
+//     direction (text, after the extra sketch was paid, spec 2026-12-23): { ok: true, task_id } — one task "סקיצה 3"
+//   → 404 not_found · 409 not_sketch_step | no_extra_sketch | already_given
+//   → 400 no_sketch | no_sketch_chosen | no_text | bad_* · 500 retry
+// NEVER throws — resolves { ok:true, data } | { ok:false, error }.
 export const SKETCH_TIMEOUT_MS = 5000;
 
 export async function sketchX2Lead({ phone, action, n = null, text = null, messageId }) {
@@ -221,9 +223,11 @@ export async function sketchX2Lead({ phone, action, n = null, text = null, messa
       body: JSON.stringify({ phone_norm: normalizeIlPhone(phone), action, ...(n ? { n } : {}), ...(text ? { text } : {}), message_id: messageId }),
       signal: AbortSignal.timeout(SKETCH_TIMEOUT_MS),
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.ok === true) return { ok: true };
-    return { ok: false, error: data.error ?? `http_${res.status}` };
+    let json = true;
+    const data = await res.json().catch(() => { json = false; return {}; });
+    if (res.ok && data.ok === true) return { ok: true, data };
+    // 200 without { ok: true } is not a save (as x2StartAction).
+    return { ok: false, error: data.error ?? (res.ok && !json ? `http_${res.status}_not_json` : `http_${res.status}`) };
   } catch (e) {
     const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
     return { ok: false, error: timedOut ? 'timeout' : 'network' };
@@ -253,9 +257,11 @@ export async function x2StartAction({ phone, action, text, kind, messageId }) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(X2_START_TIMEOUT_MS),
     });
-    const data = await res.json().catch(() => ({}));
+    let json = true;
+    const data = await res.json().catch(() => { json = false; return {}; });
     if (res.ok && data.ok === true) return { ok: true, data };
-    return { ok: false, error: data.error ?? `http_${res.status}` };
+    // 200 without { ok: true } is not a save (22.12: a page, not Booster's answer → http_200_not_json).
+    return { ok: false, error: data.error ?? (res.ok && !json ? `http_${res.status}_not_json` : `http_${res.status}`) };
   } catch (e) {
     const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
     return { ok: false, error: timedOut ? 'timeout' : 'network' };

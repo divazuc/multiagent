@@ -28,7 +28,7 @@
 import { normalizeIlPhone } from '../booster-client.js';
 import { waPhone, inWindow } from './updates.js';
 import { X2_PREPAID_STATUSES } from './x2-entry.js';
-import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate, sketchLink } from './x2-texts.js';
+import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate, sketchLink, extraSketch } from './x2-texts.js';
 
 export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
 
@@ -40,7 +40,6 @@ const firstName = (p) => String(p.name ?? '').trim().split(/\s+/)[0] || 'לכם'
 const bz = (p) => p.business || 'העסק שלכם';
 const qr = (...bs) => bs.map((b) => ({ sub_type: 'quick_reply', value: b.id }));
 const urlBtn = (suffix) => ({ sub_type: 'url', value: suffix });
-const urlHost = (url) => String(url ?? '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
 
 // key → { need: params that must be there, buttons: reply buttons inside the
 // window, template: (p) => { name, params, buttons } — names and order as in
@@ -108,15 +107,19 @@ export const X2_MESSAGES = {
   },
   x2_sketches_ready: {
     need: ['url'],
-    buttons: [B.sketch1, B.sketch2, B.sketchNotes],
-    // The v2 template (both links + a URL button to the chooser) once Meta approved it; until then the approved
-    // x2_sketches_ready with the chooser link.
+    buttons: [B.sketch1, B.sketch2, B.sketchExtra],
+    // The v2 template (Diva's wording of 22.12, both links, the three buttons) once Meta approved it; until then the
+    // approved x2_sketches_ready with the chooser link and its old buttons ("רוצים תיקונים" asks for a choice first).
     template: (p, env = process.env) => (templateApproved('x2_sketches_ready_v2', env)
-      ? {
-        name: 'x2_sketches_ready_v2', params: [nm(p), bz(p), sketchLink(p.url, 1), sketchLink(p.url, 2)],
-        buttons: [urlBtn(urlHost(p.url)), ...qr(B.sketch1, B.sketch2, B.sketchNotes)],
-      }
-      : { name: 'x2_sketches_ready', params: [nm(p), bz(p), p.url], buttons: qr(B.sketch1, B.sketch2, B.sketchNotes) }),
+      ? { name: 'x2_sketches_ready_v2', params: [bz(p), sketchLink(p.url, 1), sketchLink(p.url, 2)], buttons: qr(B.sketch1, B.sketch2, B.sketchExtra) }
+      : { name: 'x2_sketches_ready', params: [nm(p), bz(p), p.url], buttons: qr(B.sketch1Old, B.sketch2Old, B.sketchNotes) }),
+  },
+  // The paid third sketch (spec 2026-12-23): three links, three buttons. Its template is written (x2-templates.js) and
+  // not submitted: until it is approved and listed in LIZI_X2_TEMPLATES, outside the window it waits for Diva.
+  x2_sketch3_ready: {
+    need: ['url'],
+    buttons: [B.sketch1, B.sketch2, B.sketch3],
+    template: (p) => ({ name: 'x2_sketch3_ready', params: [bz(p), sketchLink(p.url, 1), sketchLink(p.url, 2), sketchLink(p.url, 3)], buttons: qr(B.sketch1, B.sketch2, B.sketch3) }),
   },
   x2_change_ready: {
     need: ['title', 'url'],
@@ -161,6 +164,9 @@ export const X2_MESSAGES = {
     need: ['addon', 'price', 'link'],
     valid: (p) => Number.isInteger(Number(p.price)) && Number(p.price) >= 0,
     buttons: [],
+    // A third sketch (addon_key extra_sketch, spec 2026-12-23): the client can still pick sketch 1 or 2 (x2-sketch.js).
+    // Outside the window the approved x2_addon_pay template, without buttons.
+    buttonsOf: (p) => (extraSketch(p) && !p.pack ? [B.sketch1, B.sketch2] : []),
     template: (p) => ({
       name: p.pack ? 'x2_addon_pay_pack' : p.yearly ? 'x2_addon_pay_yearly' : 'x2_addon_pay',
       params: [firstName(p), String(p.addon).trim(), String(p.link).trim(), String(Number(p.price))],
@@ -171,6 +177,9 @@ export const X2_MESSAGES = {
     need: ['addon'],
     valid: (p) => !p.pack || Boolean(ilDate(p.until)),
     buttons: [],
+    // A third sketch: the direction question (x2-sketch.js). No approved template asks it, so outside the
+    // window it waits for Diva, and the client's answer still goes to Booster as the direction.
+    asksDirection: (p) => extraSketch(p) && !p.pack,
     template: (p) => (p.pack
       ? { name: 'x2_addon_paid_pack', params: [ilDate(p.until)], buttons: [] }
       : { name: 'x2_addon_paid', params: [String(p.addon).trim()], buttons: [] }),
@@ -361,6 +370,14 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
     }
   };
 
+  // A third sketch paid: from here the client's next text or voice note is the direction (x2-sketch.js).
+  const markDirection = async (waMessageId = null) => {
+    if (!def.asksDirection?.(params)) return;
+    try { await (deps.markDirectionAsked ?? (await import('./x2-sketch.js')).markDirectionAsked)({ businessId, to, text, waMessageId }); } catch (e) {
+      console.error('[x2-outbox] direction question not saved:', e.message);
+    }
+  };
+
   let res;
   let channel;
   try {
@@ -371,12 +388,13 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
         : await out.sendText({ to, text, businessId });
     } else {
       const tpl = def.template(params, env);
-      if (!templateApproved(tpl.name, env)) {
+      if (def.asksDirection?.(params) || !templateApproved(tpl.name, env)) {
         const who = `${params.name ?? 'ליד'} (${phone})`;
         await out.notify(`📭 ליזי · הודעה ל${who} לא יצאה: הוא לא כתב ב-24 השעות האחרונות, והנוסח הקבוע הזה עוד לא אושר בוואטסאפ. אפשר לשלוח בעצמך:\n\n${text}`)
           .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
         await mark({ status: 'held', channel: 'diva', reason: 'template_not_approved' });
         await markWaiting(); // Diva sends it herself; the client's answer still reaches Booster
+        await markDirection();
         return done({ status: 'held', channel: 'diva', reason: 'template_not_approved', text });
       }
       channel = 'template';
@@ -393,5 +411,6 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   }
   await mark({ status: 'sent', channel, wa_message_id: id, sent_at: new Date(now).toISOString() });
   await markWaiting();
+  await markDirection(id);
   return done({ status: 'sent', channel, wa_message_id: id });
 }
