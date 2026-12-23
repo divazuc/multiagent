@@ -173,6 +173,8 @@ export const X2_CONFIRM_ADDED = 'הוספתי, תודה. עוד משהו, או �
 // work already started: no script of hers — the same promise of an update.
 export const X2_CONFIRM_STARTED = 'מעולה, מתחילים את הסקיצות! שתי הסקיצות יגיעו לכאן תוך 48 שעות.';
 export const X2_CONFIRM_ALREADY = 'העבודה על הסקיצות כבר התחילה, ותקבלו כאן הודעת עדכון כשהן מוכנות.';
+// An addition or the confirm Booster did not save yet (Diva 22.12 19:13, word for word).
+export const X2_CONFIRM_PENDING = 'קיבלתי, תודה! אני רק מוודאת שזה נרשם אצלנו, ואעדכן אתכם כאן ממש בקרוב.';
 
 // key → (params) => text. params: { name, business, missing[], later[], link,
 // pay_url, package_name, price, date, days_left, due, url, title, variant }
