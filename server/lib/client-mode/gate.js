@@ -167,12 +167,10 @@ function messageRow({ businessId, from, message, contact, handled }) {
 
 // Express leads (x2-entry.js, LIZI_X2=on): a sender who is not a portal
 // contact. A failure before the claim → leads; after it the message is ours.
-async function routeX2({ businessId, from, message, profileName }) {
-  // Diva is answering this chat herself (the stand-down): silence on the express path too.
-  try {
-    const isStoodDown = standdownFn ?? (await import('../coexistence.js')).standdownActive;
-    if (await isStoodDown(from, { businessId })) return true;
-  } catch { /* standdownActive fails soft itself */ }
+// asClient: a portal contact (or one we could not check) sent here as a fallback — Diva answering the chat herself
+// (the stand-down) keeps Lizi quiet, as in the client path. A plain lead goes on as before (opt-outs included).
+async function routeX2({ businessId, from, message, profileName, asClient = false }) {
+  if (asClient && await divaInChat(from, businessId)) return true;
   let mod, claim;
   try {
     mod = await import('./x2-entry.js');
@@ -188,6 +186,13 @@ async function routeX2({ businessId, from, message, profileName }) {
     console.error('[client-gate] express handler failed:', e.message);
   }
   return true;
+}
+
+async function divaInChat(from, businessId) {
+  try {
+    const isStoodDown = standdownFn ?? (await import('../coexistence.js')).standdownActive;
+    return await isStoodDown(from, { businessId });
+  } catch { return false; } // standdownActive fails soft itself
 }
 
 export async function routeClientMessage({ phoneNumberId, from, message, profileName = null }, now = Date.now()) {
@@ -243,12 +248,13 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   } catch (e) {
     // Express (23.12, tester 4b #1): the old leads bot never answers an express sender — Lizi of the express does.
     console.error(`[client-gate] portal lookup failed — ${x2 ? 'express' : 'leads pipeline'}:`, e.message);
-    return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
+    return x2 ? routeX2({ businessId: biz.id, from, message, profileName, asClient: true }) : false;
   }
   if (!contact) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
   // A client, but client mode is off: leads, as before — on the express business, Lizi of the express.
   if (!clientModeOn && x2 && (message?.type === 'interactive' || message?.type === 'button')) {
     // …and a tap under "הסקיצות מוכנות" still reaches Booster (x2-sketch.js), as with client mode on.
+    if (await divaInChat(from, biz.id)) return true; // Diva is answering this chat herself
     try {
       const sketch = await import('./x2-sketch.js');
       const tap = sketch.sketchTap(message);
@@ -260,7 +266,7 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
       console.error('[client-gate] sketch tap failed (client mode off):', e.message);
     }
   }
-  if (!clientModeOn) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
+  if (!clientModeOn) return x2 ? routeX2({ businessId: biz.id, from, message, profileName, asClient: true }) : false;
 
   try {
     const lookupLead = boosterLookupFn
@@ -269,7 +275,7 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     if (lead && ACTIVE_EXPRESS_STATUSES.has(lead.status)) return false;
   } catch (e) {
     console.error(`[client-gate] booster lead lookup failed — ${x2 ? 'express' : 'leads pipeline'}:`, e.message);
-    return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
+    return x2 ? routeX2({ businessId: biz.id, from, message, profileName, asClient: true }) : false;
   }
 
   // From here the sender is a client: the message never reaches the leads
