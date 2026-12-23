@@ -59,6 +59,12 @@ function world({ optedOut = false, extended = false, on = true, approved = '', l
       async claim(row) { if (rows.has(row.event_id)) return false; rows.set(row.event_id, { ...row }); return true; },
       async mark(id, patch) { rows.set(id, { ...rows.get(id), ...patch }); },
       async lastInbound() { return lastInbound; },
+      async failSent(waId, reason) {
+        const r = [...rows.values()].find((x) => x.wa_message_id === waId && x.status === 'sent');
+        if (!r) return null;
+        Object.assign(r, { status: 'failed', reason });
+        return { event_id: r.event_id, phone: r.phone, key: r.key };
+      },
       async optedOut() { return optedOut; },
       async extended() { return extended; },
     },
@@ -456,4 +462,51 @@ test('the third sketch is ready: three links and "סקיצה 1" · "סקיצה 2
   await ok.push('x2_sketch3_ready');
   assert.equal(ok.sent[0].templateName, 'x2_sketch3_ready');
   assert.equal(ok.sent[0].bodyParams.length, 4);
+});
+
+// ── Spec row 9: a message that did not reach the lead → one line to Diva ──
+test('send failed: the row failed, one line to Diva with the text; Booster\'s retry of the event adds no line', async () => {
+  const f = world({ lastInbound: new Date(T0 - HOUR).toISOString(), sendOk: false });
+  await f.push('x2_paid', { id: 'sf1' });
+  assert.equal(f.notes.length, 1);
+  assert.match(f.notes[0], /^📭 ליזי · ההודעה \("התשלום התקבל"\) לדיוה \(0528250088\) לא נמסרה בוואטסאפ/);
+  assert.ok(f.notes[0].includes(texts.X2_FREE_TEXT.x2_paid({ name: 'דיוה', ...PARAMS.x2_paid })));
+  await f.push('x2_paid', { id: 'sf1' });
+  assert.equal(f.notes.length, 1);
+});
+
+test('WhatsApp reports a sent message failed: the row failed with the code, one line; again or unknown id: nothing', async () => {
+  const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
+  const r = await w.push('x2_sketches_ready', { id: 'st1' });
+  const id = r.body.wa_message_id;
+  const a = await ob.noteDeliveryFailed({ waMessageId: id, code: 131026 });
+  assert.deepEqual(a, { noted: true, eventId: 'st1' });
+  assert.equal(w.rows.get('st1').status, 'failed');
+  assert.equal(w.rows.get('st1').reason, 'wa_failed:131026');
+  assert.equal(w.notes.length, 1);
+  assert.match(w.notes[0], /^📭 ליזי · ההודעה \("הסקיצות מוכנות"\) ל0528250088 לא נמסרה בוואטסאפ\. כדאי לשלוח לו בעצמך\.$/);
+  assert.deepEqual(await ob.noteDeliveryFailed({ waMessageId: id, code: 131026 }), { noted: false });
+  assert.deepEqual(await ob.noteDeliveryFailed({ waMessageId: 'wamid.other' }), { noted: false });
+  assert.equal(w.notes.length, 1);
+});
+
+test('WhatsApp failure while Lizi does not send express messages: nothing read, nothing noted', async () => {
+  const w = world({ on: false });
+  assert.deepEqual(await ob.noteDeliveryFailed({ waMessageId: 'wamid.1' }), { noted: false });
+  assert.equal(w.notes.length, 0);
+});
+
+test('statuses webhook: only failed entries with an id reach the log, with their error code', async () => {
+  const wh = await import('../lib/wa-webhook.js');
+  const value = { statuses: [
+    { id: 'wamid.a', status: 'delivered' },
+    { id: 'wamid.b', status: 'failed', errors: [{ code: 131047, title: 'Re-engagement message' }] },
+    { status: 'failed' },
+  ] };
+  assert.equal(wh.classifyMetaPayload({ entry: [{ changes: [{ value }] }] }).kind, 'ignore');
+  const seen = [];
+  await wh.handleFailedStatuses(value, async (f) => { seen.push(f); });
+  assert.deepEqual(seen, [{ waMessageId: 'wamid.b', code: 131047 }]);
+  await wh.handleFailedStatuses({ messages: [{ id: 'x', type: 'text' }] }, async () => { throw new Error('not called'); });
+  await wh.handleFailedStatuses(value, async () => { throw new Error('db down'); }); // logged, never thrown
 });

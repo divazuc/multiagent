@@ -249,6 +249,15 @@ export function _realDbWith(supabase) {
       if (error) throw error;
       return Boolean(data?.extended_at);
     },
+    // WhatsApp said a sent message failed (statuses webhook): mark its row failed, once. → the row, or null when no
+    // sent row has this id (not an express message, or already marked).
+    async failSent(waMessageId, reason) {
+      const { data, error } = await supabase.from('x2_outbox_log')
+        .update({ status: 'failed', reason, updated_at: new Date().toISOString() })
+        .eq('wa_message_id', waMessageId).eq('status', 'sent').select('event_id, phone, key');
+      if (error) throw error;
+      return data?.[0] ?? null;
+    },
     async lastInbound(businessId, phone) {
       const [s, c] = await Promise.all([
         supabase.from('x2_sessions').select('last_inbound_at').eq('business_id', businessId).eq('phone', phone).maybeSingle(),
@@ -279,6 +288,35 @@ async function io() {
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
     standdown: standdownActive,
   };
+}
+
+// Diva's line when a message to an express lead did not reach them (spec row 9): the send failed, or WhatsApp
+// reported it failed after it was sent. Booster still logs it from the answer (502) or not at all (statuses).
+const KEY_HE = {
+  x2_materials_daily: 'תזכורת להשלים את השאלון', x2_pay_reminder: 'תזכורת תשלום', x2_purge_d7: 'התראת מחיקה',
+  x2_purge_d5: 'התראת מחיקה', x2_purge_d1: 'התראת מחיקה אחרונה', x2_materials_done: 'השאלון הושלם',
+  x2_paid: 'התשלום התקבל', x2_sketches_ready: 'הסקיצות מוכנות', x2_sketch3_ready: 'הסקיצה הנוספת מוכנה',
+  x2_change_ready: 'השינוי מוכן', x2_change_live: 'השינוי באוויר', x2_request_received: 'הבקשה התקבלה',
+  x2_request_started: 'העבודה על הבקשה התחילה', x2_addon_pay: 'קישור לתשלום על תוספת', x2_addon_paid: 'התשלום על התוספת התקבל',
+};
+export function failedLine({ name = null, phone, key, text = null }) {
+  const who = name ? `${name} (${phone})` : phone;
+  const what = KEY_HE[key] ? ` ("${KEY_HE[key]}")` : '';
+  return `📭 ליזי · ההודעה${what} ל${who} לא נמסרה בוואטסאפ. כדאי לשלוח לו בעצמך${text ? `:\n\n${text}` : '.'}`;
+}
+
+// The statuses webhook (wa-webhook.js): status 'failed' on a message Lizi sent from this log → the row failed and
+// one line to Diva. Meta's retries and later statuses of the same id find no 'sent' row, so the line goes once.
+export async function noteDeliveryFailed({ waMessageId, code = null }) {
+  const env = deps.env ?? process.env;
+  if (!waMessageId || !isOn(env)) return { noted: false };
+  const db = await getDb();
+  const row = await db.failSent(waMessageId, code ? `wa_failed:${code}` : 'wa_failed');
+  if (!row) return { noted: false };
+  const out = await io();
+  await out.notify(failedLine({ phone: row.phone, key: row.key }))
+    .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
+  return { noted: true, eventId: row.event_id };
 }
 
 const done = (body, http = 200) => ({ http, body: { ok: http === 200, ...body } });
@@ -407,6 +445,11 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   const id = res?.messages?.[0]?.id;
   if (!id) {
     await mark({ status: 'failed', channel, reason: 'send_failed' });
+    // One line per event: Booster's retries of the same event (attempts 2…) do not repeat it.
+    if (attempts === 1) {
+      await out.notify(failedLine({ name: params.name, phone, key, text }))
+        .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
+    }
     return done({ status: 'failed', reason: 'send_failed' }, 502);
   }
   await mark({ status: 'sent', channel, wa_message_id: id, sent_at: new Date(now).toISOString() });

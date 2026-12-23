@@ -7,7 +7,7 @@ import { loadContext } from './lib/context.js';
 import { saveConversation, saveSetupState } from './lib/db.js';
 import { startRun, stepStart, stepDone, completeRun, logUsage } from './lib/logger.js';
 import { sendWhatsAppMessage, sendWhatsAppTemplate } from './lib/wa-send.js';
-import { verifyMetaSignature, classifyMetaPayload, seenMessage, sendUnsupportedFallback } from './lib/wa-webhook.js';
+import { verifyMetaSignature, classifyMetaPayload, seenMessage, sendUnsupportedFallback, handleFailedStatuses } from './lib/wa-webhook.js';
 import { JEWISH_HOLIDAYS } from './lib/holidays.js';
 import { buildModulesContext } from './lib/modules/engine.js';
 import { runModuleActionStep } from './lib/module-action-step.js';
@@ -205,7 +205,11 @@ app.post('/wa-inbound', async (req, res) => {
       return res.status(403).json({ status: 'error', message: 'invalid signature' });
     }
     const { kind, msgId, value, echo } = classifyMetaPayload(req.body);
-    if (kind === 'ignore') return res.json({ status: 'ignored' });
+    if (kind === 'ignore') {
+      res.json({ status: 'ignored' });
+      handleFailedStatuses(value); // a failed delivery of an express message → its log row + one line to Diva
+      return;
+    }
     if (seenMessage(msgId)) return res.json({ status: 'duplicate' });
 
     // Auto-reply immunity bookkeeping (lib/coexistence.js): remember WHEN this
