@@ -69,18 +69,23 @@ test('guard: no real secret in the env — fakes only, URLs at sandbox.invalid, 
 });
 
 // ── (2) five conversations of client-mode-x2.test.js, through the world ─────
-test('reproduced: a new number → welcome with the link, then a code in the template', async () => {
+test('reproduced: a new number → the welcome only; "יאללה, מתחילים" → the link, then a code in the template', async () => {
   const w = await createWorld({ start: T0 });
   assert.equal(await w.say('שלום, כמה עולה אתר?'), true);
-  assert.equal(w.sent.length, 2);
+  assert.equal(w.sent.length, 1);
   assert.equal(w.sent[0].kind, 'buttons');
-  assert.match(w.sent[0].text, /^היי, נעים מאוד דיוה! אני ליזי, מנהלת האתר הווירטואלית של דיוה/);
+  assert.equal(w.sent[0].text, texts.x2Welcome({ name: 'דיוה' }));
   assert.ok(!w.sent[0].text.includes(texts.VOICE_LINE));
-  assert.ok(w.sent[0].text.includes(QUESTIONNAIRE_URL));
+  assert.ok(!w.sent[0].text.includes(QUESTIONNAIRE_URL));
   assert.deepEqual(w.sent[0].buttons.map((b) => b.id), ['x2:start', 'x2:question']);
-  assert.equal(w.sent[1].kind, 'code');
-  assert.equal(w.sent[1].to, FROM);
-  assert.equal(w.sent[1].code, '100001');
+  assert.equal(codeCalls(w).length, 0);
+  await w.say(w.msg.tap('x2:start', 'יאללה, מתחילים'));
+  assert.equal(w.sent.length, 3);
+  assert.ok(w.sent[1].text.includes(QUESTIONNAIRE_URL));
+  assert.deepEqual(w.sent[1].buttons.map((b) => b.id), ['x2:code', 'x2:question']);
+  assert.equal(w.sent[2].kind, 'code');
+  assert.equal(w.sent[2].to, FROM);
+  assert.equal(w.sent[2].code, '100001');
   assert.deepEqual(codeCalls(w)[0].args, { phone: PHONE, name: 'דיוה', pkg: null, campaign: null });
   assert.doesNotMatch(JSON.stringify(w.session()), /100001/); // the code is never stored
   clean(w);
@@ -89,14 +94,15 @@ test('reproduced: a new number → welcome with the link, then a code in the tem
 test('reproduced: repeat requests for a code — one a minute, then the portal limit, never a loop', async () => {
   const w = await createWorld({ start: T0 });
   await w.say('X2-L');
+  await w.say(w.msg.tap('x2:start', 'יאללה, מתחילים'));
   w.tick(5 * 1000);
   assert.equal(await w.say('X2-L'), true);
   assert.equal(codeCalls(w).length, 1);
-  assert.equal(w.sent.length, 2);
+  assert.equal(w.sent.length, 3);
   w.tick(2 * 60 * 1000);
   await w.say('לא קיבלתי קוד');
   assert.equal(codeCalls(w).length, 2);
-  assert.match(w.sent.at(-2).text, /קוד כניסה חדש מגיע/);
+  assert.equal(w.sent.at(-2).text, texts.x2Resume({ link: QUESTIONNAIRE_URL, newCode: true }));
   assert.equal(w.sent.at(-1).code, '100002');
   w.tick(2 * 60 * 1000);
   await w.say(w.msg.tap('x2:code', 'לשלוח קוד חדש'));
@@ -113,6 +119,7 @@ test('reproduced: repeat requests for a code — one a minute, then the portal l
 test('reproduced: "הכל עובד" under the link → a short closing line, no code, nothing to Diva', async () => {
   const w = await createWorld({ start: T0 });
   await w.say('X2-L');
+  await w.say(w.msg.tap('x2:start', 'יאללה, מתחילים'));
   w.tick(3 * 60 * 1000);
   await w.say(w.msg.tap('x2:start', 'יאללה, מתחילים'));
   // "הכל עובד" no longer goes out (tester 4b #33, 23.12); an old tap on it still gets the closing line.
@@ -125,20 +132,24 @@ test('reproduced: "הכל עובד" under the link → a short closing line, no 
   clean(w);
 });
 
-test('reproduced: a question, then something Lizi does not know, then Diva by name', async () => {
+test('reproduced: a question → the list, something the list does not cover goes to Diva, then Diva by name', async () => {
   const w = await createWorld({ start: T0 });
   await w.say('X2-L');
+  await w.say(w.msg.tap('x2:start', 'יאללה, מתחילים'));
   await w.say(w.msg.tap('x2:question', 'יש לי שאלה'));
-  assert.equal(w.sent.at(-1).text, texts.x2Outbound({ text: texts.X2_ASK }).text); // no voice line (23.12)
+  assert.equal(w.sent.at(-1).kind, 'list');
+  assert.equal(w.sent.at(-1).text, texts.X2_QUESTIONS_ASK);
+  assert.deepEqual(w.sent.at(-1).rows, texts.X2_QUESTION_ROWS);
   await w.say('אפשר אתר בשלוש שפות?');
-  assert.equal(w.sent.at(-1).text, texts.X2_UNSURE);
+  assert.equal(w.sent.at(-1).text, texts.X2_DIVA_QUESTION);
+  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_DIVA_QUESTION_BUTTONS);
   assert.equal(w.notes.at(-1).kind, 'question');
-  const before = w.sent.length;
   await w.say('ועוד שאלה');
-  assert.equal(w.sent.length, before + 1); // the short thanks (tester 4b #2)
+  assert.equal(w.sent.at(-1).text, texts.X2_DIVA_QUESTION);
   assert.equal(w.notes.length, 2);
   await w.say('אני רוצה לדבר עם דיוה');
-  assert.equal(w.sent.at(-1).text, texts.X2_HANDOFF_DIVA);
+  assert.equal(w.sent.at(-1).text, texts.X2_TALK_DIVA);
+  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_TALK_DIVA_BUTTONS);
   assert.equal(w.notes.at(-1).kind, 'contact');
   assert.equal(codeCalls(w).length, 1);
   clean(w);
@@ -165,10 +176,12 @@ test('reproduced: "לא מעוניינים" → a short confirmation, opted out,
 });
 
 // ── the world's switches ─────────────────────────────────────────────────────
-test('world: the portal down for codes → the welcome, the "not sure" sentence and Diva told (same as the x2 test)', async () => {
+test('world: the portal down for codes → the welcome; on a code request the "not sure" sentence and Diva told (same as the x2 test)', async () => {
   const w = await createWorld({ start: T0 });
   w.fail.codes = 'down';
   await w.say('X2-L');
+  assert.equal(w.notes.length, 0);
+  await w.say(w.msg.tap('x2:start', 'יאללה, מתחילים'));
   assert.equal(codesSent(w).length, 0);
   assert.equal(w.sent.at(-1).text, texts.X2_UNSURE);
   assert.ok(w.notes.length >= 1);
@@ -181,6 +194,7 @@ test('world: a fresh world forgets the last one, the clock moves and the stage r
   const b = await createWorld({ stage: 'pay', start: T0 });
   assert.equal(b.session(), null);
   await b.say('היי');                      // welcomed, then back 10 hours later (the x2 test's welcomedYesterday)
+  await b.say(b.msg.tap('x2:start', 'יאללה, מתחילים'));
   b.tick(10 * 3600e3);
   assert.equal(b.now(), T0 + 10 * 3600e3);
   await b.say('היי ליזי, אשמח להתחיל את השאלון של חבילות אקספרס');

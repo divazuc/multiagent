@@ -59,6 +59,7 @@ function world({ menusOn = true, contact = null, lead = null, state = null, stat
   gate._setTapForTest(null);
   gate._setX2HandlerForTest(null);
   gate._setMenuForTest(null);
+  gate._setChangeNotesForTest(async () => false); // no real Booster/Supabase call per message
 
   x2._setDbForTest({
     async getSession(b, p) { return sessions.get(`${b}|${p}`) ?? null; },
@@ -120,7 +121,9 @@ test('texts: plural, no "אנחנו", no service name; a choice ends with its qu
   ];
   // These want a free answer: the question, then the voice line.
   const free = [texts.X2_WRITE_PROMPT, ...Object.values(texts.X2_MATERIALS_PROMPT), texts.X2_REQUEST_PROMPT];
-  for (const s of [...choices, ...free, texts.X2_ASK]) assert.doesNotMatch(s, /אנחנו|חבילות אקספרס|undefined|null|NaN/, s);
+  // "בקשת עדכון" in the paid menu: Diva's short ask, no voice line (the 5-changes limit is in it)
+  assert.equal(texts.X2_UPDATE_ASK, 'מה לשנות באתר? כתבו לי כאן, עד 5 שינויים בבקשה.');
+  for (const s of [...choices, ...free, texts.X2_ASK, texts.X2_UPDATE_ASK]) assert.doesNotMatch(s, /אנחנו|חבילות אקספרס|undefined|null|NaN/, s);
   for (const s of choices) assert.ok(s.endsWith('?') && !s.includes(texts.VOICE_LINE), s);
   for (const s of free) assert.ok(s.endsWith(`?\n${texts.VOICE_LINE}`), s);
   assert.ok(texts.X2_ASK.endsWith(`? ${texts.VOICE_LINE}`));
@@ -165,27 +168,31 @@ test('listBody: one section, the button and the rows as WhatsApp wants them', ()
 });
 
 // ── before payment (the entry flow) ─────────────────────────────────────────
-test('switch off: "תפריט" in the entry flow is still the "not sure" sentence', async () => {
+test('switch off: "תפריט" in the entry flow is like any other text — the reminder, no menu', async () => {
   const w = world({ menusOn: false });
   await w.say(txt('X2-L'));
   await w.say(txt('תפריט'));
-  assert.equal(w.sent.at(-1).text, texts.X2_UNSURE);
+  assert.ok(w.sent.at(-1).text.startsWith(texts.REMIND_OPENING));
   assert.ok(!w.sent.some((s) => s.kind === 'list'));
 });
 
-test('before payment: "היי" opens the menu; a real question gets the "not sure" sentence and Diva', async () => {
+test('before payment: "היי" is the reminder, "תפריט" opens the menu; a real question goes to Diva ([חדש 40])', async () => {
   const w = world();
   await w.say(txt('X2-L'));
   await w.say(txt('היי'));
+  assert.ok(w.sent.at(-1).text.startsWith(texts.REMIND_OPENING));
+  assert.equal(w.notes.length, 0);
+  assert.ok(!w.sent.some((s) => s.kind === 'list'));
+  await w.say(txt('תפריט'));
   const menu = w.sent.at(-1);
   assert.equal(menu.kind, 'list');
   assert.deepEqual(menu.rows, texts.MENU_PREPAID);
   assert.match(menu.text, /^שלום דיוה, כאן ליזי/);
   await w.say(txt('אפשר אתר בשלוש שפות?'));
-  assert.equal(w.sent.at(-1).text, texts.X2_UNKNOWN_MSG);
-  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_UNKNOWN_BUTTONS);
+  assert.equal(w.sent.at(-1).text, texts.X2_DIVA_QUESTION);
+  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_DIVA_QUESTION_BUTTONS);
   assert.equal(w.notes.at(-1).kind, 'question');
-  // "כן, אוסיף" → the prompt; the next message reaches Diva without the sentence again
+  // an old "כן, אוסיף" → the prompt; the next message reaches Diva without the sentence again
   await w.say(btn('x2u:add', 'כן, אוסיף'));
   assert.equal(w.sent.at(-1).text, texts.X2_WRITE_PROMPT);
   const before = w.sent.length;
@@ -216,23 +223,25 @@ test('before payment: מצב ההזמנה with no lead in Booster → "not sure"
   assert.match(w.notes.at(-1).text, /מצב ההזמנה/);
 });
 
-test('before payment: להמשיך בשאלון → the link and a new code; יש לי שאלה → the question', async () => {
+test('before payment: להמשיך בשאלון → the link and a new code (the welcome sent none); יש לי שאלה → the list of questions', async () => {
   const w = world();
   await w.say(txt('X2-L'));
-  const codes = w.sent.filter((s) => s.kind === 'code').length;
+  assert.equal(w.sent.filter((s) => s.kind === 'code').length, 0);
   await w.say(row('x2m:resume', 'להמשיך בשאלון'));
-  // a code a minute at most: the welcome's code was just sent, so no new one yet
-  assert.equal(w.sent.filter((s) => s.kind === 'code').length, codes);
+  assert.equal(w.sent.filter((s) => s.kind === 'code').length, 1);
+  assert.equal(w.sent.at(-2).text, texts.x2Resume({ link: 'https://divazuc.com/express/questionnaire', newCode: true }));
   await w.say(row('x2m:question', 'יש לי שאלה'));
-  assert.equal(w.sent.at(-1).text, texts.X2_ASK);
+  assert.equal(w.sent.at(-1).kind, 'list');
+  assert.equal(w.sent.at(-1).text, texts.X2_QUESTIONS_ASK);
+  assert.deepEqual(w.sent.at(-1).rows, texts.X2_QUESTION_ROWS);
 });
 
-test('before payment: an explicit wish for Diva still gets the handoff sentence', async () => {
+test('before payment: an explicit wish for Diva gets the free-talk sentence with "לחזור לתהליך"', async () => {
   const w = world();
   await w.say(txt('X2-L'));
   await w.say(txt('אני רוצה לדבר עם דיוה'));
-  assert.equal(w.sent.at(-1).text, texts.X2_HUMAN_MSG);
-  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_HUMAN_BUTTONS);
+  assert.equal(w.sent.at(-1).text, texts.X2_TALK_DIVA);
+  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_TALK_DIVA_BUTTONS);
   assert.equal(w.notes.at(-1).kind, 'contact');
 });
 
@@ -275,7 +284,7 @@ test('after payment: materials and a request get their prompt; the next message 
   await w.say(row('x2m:mat:photos', 'תמונות'));
   assert.equal(w.sent.at(-1).text, texts.X2_MATERIALS_PROMPT.photos);
   await w.say(btn('x2m:request', 'לבקש עדכון'));
-  assert.equal(w.sent.at(-1).text, texts.X2_REQUEST_PROMPT);
+  assert.equal(w.sent.at(-1).text, texts.X2_UPDATE_ASK);
   await w.say(txt('להחליף את הטלפון בכותרת'));
   assert.equal(w.agentTurns.length, 1);
 });
