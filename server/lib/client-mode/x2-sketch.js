@@ -2,7 +2,7 @@
 // "הסקיצות מוכנות" (x2-outbox.js) carries three buttons; each answer goes to Booster
 // (POST /api/bot/x2/sketch, booster-client.js), which owns the choice, the notes and the approval:
 //
-//   "סקיצה 1/2" (x2s:1 / x2s:2)          → choice n, then "מעולה, סקיצה N נבחרה. תרצו שינויים…"
+//   "סקיצה 1/2/3" (x2s:1..3)             → choice n (3: after Booster's x2_sketch3_ready), then "מעולה, סקיצה N נבחרה. תרצו שינויים…"
 //                                          with "הכל מושלם אוהבים ככה" · "יש לי תיקונים"
 //   "סקיצה נוספת ב-99 ₪" (x2s:extra)    → an order in the portal (order_addon, extra_sketch, the price from the
 //                                          portal's list) and "הקישור בדרך"; Booster pulls it and sends the payment
@@ -41,7 +41,7 @@ export const SKETCH_EXTRA_ORDERED = 'מעולה! הקישור לתשלום יג�
 export const SKETCH_DIRECTION_TYPE = 'sketch_direction_question';
 export const SKETCH_EXTRA_AGAIN = 'כבר הזמנתם סקיצה נוספת, הקישור לתשלום נמצא למעלה בשיחה.';
 
-const TAPS = new Set(['x2s:1', 'x2s:2', 'x2s:extra', 'x2s:notes', 'x2s:fix', 'x2s:ok']);
+const TAPS = new Set(['x2s:1', 'x2s:2', 'x2s:3', 'x2s:extra', 'x2s:notes', 'x2s:fix', 'x2s:ok']);
 export function sketchTap(message) {
   const id = String(message?.interactive?.button_reply?.id ?? message?.button?.payload ?? '');
   return TAPS.has(id) ? id : null;
@@ -110,7 +110,7 @@ export async function handleSketchTap({ businessId, from, contact, tap, messageI
   }
   if (tap === 'x2s:ok') return approve(out, { businessId, from, contact, phone, messageId });
   if (tap === 'x2s:extra') return orderExtra(out, { businessId, from, contact, phone });
-  const n = tap === 'x2s:1' ? 1 : 2;
+  const n = Number(tap.slice(4));
   const r = await toBooster({ phone, action: 'choice', n, messageId });
   if (!r.ok) {
     await out.notify(`⚠️ ${whoOf(contact, from)} בחר/ה בסקיצה ${n}, והבחירה לא נרשמה בבוסטר (${r.error}). כדאי לסמן בליד.`).catch(() => {});

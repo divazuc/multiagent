@@ -117,6 +117,14 @@ export const X2_META_TEMPLATES = {
     example: ['סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2'],
     buttons: qr('סקיצה 1', 'סקיצה 2', 'סקיצה נוספת ב-99 ₪'),
   },
+  // The paid third sketch is ready (spec 2026-12-23 §6, proposed wording). Written, not submitted.
+  x2_sketch3_ready: {
+    category: 'UTILITY',
+    body: ['הסקיצה הנוספת של {{1}} מוכנה!', '', 'סקיצה 1: {{2}}', 'סקיצה 2: {{3}}', 'סקיצה 3: {{4}}', '',
+      'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.'].join('\n'),
+    example: ['סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2', 'https://s-a7k2q9.divdev.co/variation-3'],
+    buttons: qr('סקיצה 1', 'סקיצה 2', 'סקיצה 3'),
+  },
   x2_change_ready: {
     category: 'UTILITY',
     body: ['שלום {{1}}, כאן ליזי.', 'השינוי "{{2}}" מוכן. כך הוא ייראה: {{3}}', VOICE, 'לפרסם באתר?'].join('\n'),

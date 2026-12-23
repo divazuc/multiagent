@@ -30,6 +30,7 @@ const PARAMS = {
   x2_materials_done: { business: 'סטודיו בדיקה', package_name: 'דף נחיתה', price: 199, pay_url: 'https://divazuc.com/express/start?t=tok1', pay_token: 'tok1', later: ['לוגו'] },
   x2_paid: { business: 'סטודיו בדיקה', due: 'יום רביעי 17.12, 14:00' },
   x2_sketches_ready: { business: 'סטודיו בדיקה', url: 'https://portal.divdev.co/x/abc' },
+  x2_sketch3_ready: { business: 'סטודיו בדיקה', url: 'https://s-a7k2q9.divdev.co/' },
   x2_change_ready: { title: 'החלפת תמונה', url: 'https://portal.divdev.co/x/abc' },
   x2_change_live: { title: 'החלפת תמונה', url: 'https://example.com' },
   x2_request_received: { business: 'סטודיו בדיקה', state: 'queued', units: 1, left: 9 },
@@ -215,7 +216,7 @@ test('every wording: plural voice rules, ends with a question, buttons fit Whats
     // No buttons (the add-on's link and "paid", Diva 17.12): no question, the voice line closes it.
     if (!def.buttons.length) { assert.ok(text.endsWith(texts.VOICE_LINE), `${key} ends with the voice line`); continue; }
     // "הסקיצות מוכנות" in Diva's wording of 22.12 asks with "בחרו…", not with a question mark.
-    assert.match(text, key === 'x2_sketches_ready' ? /בחרו את הסקיצה/ : /\?/, `${key} asks a question`);
+    assert.match(text, ['x2_sketches_ready', 'x2_sketch3_ready'].includes(key) ? /בחרו את הסקיצה/ : /\?/, `${key} asks a question`);
     assert.ok(def.buttons.length <= 3, key);
     for (const b of def.buttons) assert.ok(b.title.length <= 20, `${key}: ${b.title}`);
     assert.doesNotMatch(def.buttons.map((b) => b.title).join(' '), /דיוה/, `${key}: never "talk to Diva"`);
@@ -434,4 +435,24 @@ test('the extra sketch paid (addon_key): the direction question, and the chat ma
   assert.match(t.notes[0], /כדי שהסקיצה הנוספת תפגע בול/);
   assert.equal(t.directions.length, 1);
   assert.equal(t.directions[0].waMessageId, null);
+});
+
+test('the third sketch is ready: three links and "סקיצה 1" · "סקיצה 2" · "סקיצה 3"; outside the window held for Diva until approved', async () => {
+  const w = world({ lastInbound: new Date(T0 - 2 * HOUR).toISOString() });
+  const r = await w.push('x2_sketch3_ready');
+  assert.deepEqual([r.body.status, r.body.channel], ['sent', 'text']);
+  assert.match(w.sent[0].text, /\nסקיצה 1: https:\/\/s-a7k2q9\.divdev\.co\/variation-1\nסקיצה 2: https:\/\/s-a7k2q9\.divdev\.co\/variation-2\nסקיצה 3: https:\/\/s-a7k2q9\.divdev\.co\/variation-3\n/);
+  assert.deepEqual(w.sent[0].buttons.map((b) => [b.id, b.title]), [['x2s:1', 'סקיצה 1'], ['x2s:2', 'סקיצה 2'], ['x2s:3', 'סקיצה 3']]);
+  assert.equal((await w.push('x2_sketch3_ready', { params: { business: 'סטודיו בדיקה' } })).body.status !== 'sent', true, 'no url, nothing sent');
+
+  const held = world({ lastInbound: new Date(T0 - 30 * HOUR).toISOString() });
+  const h = await held.push('x2_sketch3_ready');
+  assert.deepEqual([h.body.status, h.body.reason], ['held', 'template_not_approved']);
+  assert.equal(held.sent.length, 0);
+  assert.match(held.notes[0], /variation-3/);
+
+  const ok = world({ lastInbound: new Date(T0 - 30 * HOUR).toISOString(), approved: 'x2_sketch3_ready' });
+  await ok.push('x2_sketch3_ready');
+  assert.equal(ok.sent[0].templateName, 'x2_sketch3_ready');
+  assert.equal(ok.sent[0].bodyParams.length, 4);
 });

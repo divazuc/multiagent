@@ -34,6 +34,7 @@ const tapOf = (id) => ({ type: 'interactive', interactive: { button_reply: { id 
 
 test('sketchTap: the sketch buttons, from a reply button or a template quick reply; nothing else', () => {
   assert.equal(S.sketchTap(tapOf('x2s:2')), 'x2s:2');
+  assert.equal(S.sketchTap(tapOf('x2s:3')), 'x2s:3');
   assert.equal(S.sketchTap({ type: 'button', button: { payload: 'x2s:notes' } }), 'x2s:notes');
   assert.equal(S.sketchTap(tapOf('x2s:ok')), 'x2s:ok');
   assert.equal(S.sketchTap(tapOf('x2s:extra')), 'x2s:extra');
@@ -275,4 +276,23 @@ test('answerTurn: the message after the direction question is the direction, no 
   assert.equal(await h.answerTurn({ businessId: BIZ, from: FROM, contact }), null);
   assert.equal(agent.length, 0);
   assert.deepEqual([got[0].note, got[0].messageId], ['משהו יותר מינימליסטי', 'wamid.IN9']);
+});
+
+test('"הסקיצה הנוספת מוכנה": three links; "סקיצה 3" → Booster choice 3, then the changes question as with 1 and 2', async () => {
+  const t = X2_FREE_TEXT.x2_sketch3_ready({ name: 'נועה', business: 'סטודיו ליה', url: 'https://s-a7k2q9.divdev.co/' });
+  assert.equal(t, [
+    'הסקיצה הנוספת של סטודיו ליה מוכנה!',
+    '',
+    'סקיצה 1: https://s-a7k2q9.divdev.co/variation-1',
+    'סקיצה 2: https://s-a7k2q9.divdev.co/variation-2',
+    'סקיצה 3: https://s-a7k2q9.divdev.co/variation-3',
+    '',
+    'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.',
+  ].join('\n'));
+  const s = setup();
+  assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:3', messageId: 'wamid.IN3' }), 'chosen');
+  assert.deepEqual(s.calls, [{ phone: '0528250088', action: 'choice', n: 3, messageId: 'wamid.IN3' }]);
+  assert.equal(s.sent[0].text, S.sketchChosenText(3));
+  assert.deepEqual(s.sent[0].buttons.map((b) => b.title), ['הכל מושלם אוהבים ככה', 'יש לי תיקונים']);
+  assert.equal(s.saved[0].message_type, S.SKETCH_NOTES_TYPE);
 });

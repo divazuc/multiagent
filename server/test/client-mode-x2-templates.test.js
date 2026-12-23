@@ -79,3 +79,13 @@ test('x2_sketches_ready_v2: Diva\'s wording of 22.12, both sketch links, the thr
   assert.equal(old.name, 'x2_sketches_ready');
   assert.equal(old.params[2], 'https://s-a7k2q9.divdev.co');
 });
+
+test('x2_sketch3_ready: three sketch links and the three choice buttons, no "סקיצה נוספת"', () => {
+  const s = X2_MESSAGES.x2_sketch3_ready.template({ ...sample, url: 'https://s-a7k2q9.divdev.co/' });
+  assert.equal(s.name, 'x2_sketch3_ready');
+  assert.deepEqual(s.params, ['סטודיו', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2', 'https://s-a7k2q9.divdev.co/variation-3']);
+  assert.deepEqual(s.buttons.map((b) => b.value), ['x2s:1', 'x2s:2', 'x2s:3']);
+  const t = X2_META_TEMPLATES.x2_sketch3_ready;
+  assert.match(t.body, /^הסקיצה הנוספת של \{\{1\}\} מוכנה!\n\nסקיצה 1: \{\{2\}\}\nסקיצה 2: \{\{3\}\}\nסקיצה 3: \{\{4\}\}\n\n/);
+  assert.ok(!t.buttons.some((b) => /נוספת|תיקונים/.test(b.qr)));
+});

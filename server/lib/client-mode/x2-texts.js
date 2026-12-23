@@ -128,6 +128,8 @@ export const X2_BUTTONS = {
   sketch1: { id: 'x2s:1', title: 'סקיצה 1' },
   sketch2: { id: 'x2s:2', title: 'סקיצה 2' },
   sketchExtra: { id: 'x2s:extra', title: 'סקיצה נוספת ב-99 ₪' },
+  // The third (paid) sketch is ready (spec 2026-12-23 §6): a choice of three, no "סקיצה נוספת" button.
+  sketch3: { id: 'x2s:3', title: 'סקיצה 3' },
   // The titles of the template Meta approved before 22.12 (x2_sketches_ready): same ids, still arrive from old messages.
   sketch1Old: { id: 'x2s:1', title: 'בוחרים בסקיצה 1' },
   sketch2Old: { id: 'x2s:2', title: 'בוחרים בסקיצה 2' },
@@ -234,6 +236,17 @@ export const X2_FREE_TEXT = {
     'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. היא לא סופית: אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.',
     '',
     'במידה ואף אחת מהן לא מדברת אליכם, אפשר להזמין סקיצה נוספת ב-99 ₪ + מע"מ, בתשלום חד-פעמי.',
+  ].join('\n'),
+  // The paid third sketch is ready (Booster's x2_sketch3_ready, spec 2026-12-23 §6): the same root, /variation-1..3.
+  // Proposed wording, waiting for Diva's approval.
+  x2_sketch3_ready: (p) => [
+    `הסקיצה הנוספת של ${biz(p.business)} מוכנה!`,
+    '',
+    `סקיצה 1: ${sketchLink(p.url, 1)}`,
+    `סקיצה 2: ${sketchLink(p.url, 2)}`,
+    `סקיצה 3: ${sketchLink(p.url, 3)}`,
+    '',
+    'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.',
   ].join('\n'),
   x2_change_ready: (p) => [
     hi(p.name),

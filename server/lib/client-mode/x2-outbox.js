@@ -114,6 +114,13 @@ export const X2_MESSAGES = {
       ? { name: 'x2_sketches_ready_v2', params: [bz(p), sketchLink(p.url, 1), sketchLink(p.url, 2)], buttons: qr(B.sketch1, B.sketch2, B.sketchExtra) }
       : { name: 'x2_sketches_ready', params: [nm(p), bz(p), p.url], buttons: qr(B.sketch1Old, B.sketch2Old, B.sketchNotes) }),
   },
+  // The paid third sketch (spec 2026-12-23): three links, three buttons. Its template is written (x2-templates.js) and
+  // not submitted: until it is approved and listed in LIZI_X2_TEMPLATES, outside the window it waits for Diva.
+  x2_sketch3_ready: {
+    need: ['url'],
+    buttons: [B.sketch1, B.sketch2, B.sketch3],
+    template: (p) => ({ name: 'x2_sketch3_ready', params: [bz(p), sketchLink(p.url, 1), sketchLink(p.url, 2), sketchLink(p.url, 3)], buttons: qr(B.sketch1, B.sketch2, B.sketch3) }),
+  },
   x2_change_ready: {
     need: ['title', 'url'],
     buttons: [B.publish, B.changeNotes],
