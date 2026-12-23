@@ -381,3 +381,10 @@ test('price guard: only the scripts\' own sums are grounded, any other sum is ca
   assert.deepEqual(findUngroundedCommitments('בלוג עולה 390 ₪ + מע"מ', g), ['390 ₪']);
   assert.deepEqual(findUngroundedCommitments('זה 150 ש"ח', g), ['ש"ח', '150 ש"ח']);
 });
+
+test('after payment: "השלמתי את התשלום" → the site status from the state, not an agent turn', async () => {
+  const w = world({ contact: CONTACT, state: PAID });
+  assert.equal(await w.say(txt('השלמתי את התשלום')), true);
+  assert.match(w.sent.at(-1).text, /שלב 6 מתוך 6/);
+  assert.equal(w.agentTurns.length, 0);
+});

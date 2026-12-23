@@ -6,6 +6,7 @@
 //
 //   "מאושר, נצא לדרך" or a clear "כן, אפשר להתחיל"   → Booster confirm → "תוך 48 שעות"
 //   "רוצים להוסיף משהו"                              → "מה להוסיף?"
+//   "השלמתי את התשלום" / "שילמתי"                    → "התשלום התקבל" and the confirm question again
 //   free text / a voice note (transcribed)           → Booster add → "הוספתי… מתחילים?"
 //   Booster 409 (already_started / not_waiting / wrong_status) → the wait ends here, normal flow
 //   anything else (a photo, a file, Diva in the chat) → normal flow, as before
@@ -14,7 +15,7 @@
 // and the X2 flow. Never throws: any failure here → normal flow (false).
 // No reminder and no start without the confirm: Booster starts nothing by itself.
 
-import { X2_UNSURE, X2_BUTTONS as B, X2_CONFIRM_ADD_PROMPT, X2_CONFIRM_ADDED, X2_CONFIRM_STARTED, X2_CONFIRM_ALREADY } from './x2-texts.js';
+import { X2_UNSURE, X2_BUTTONS as B, X2_CONFIRM_ADD_PROMPT, X2_CONFIRM_ADDED, X2_CONFIRM_STARTED, X2_CONFIRM_ALREADY, X2_PAID_CONFIRM_AGAIN, claimsPaid } from './x2-texts.js';
 import { waPhone } from './updates.js';
 
 const BUTTONS = [B.confirmStart, B.addMore];
@@ -139,6 +140,13 @@ export async function handleConfirmWait({ businessId, from, phone, message, name
   // 2. "רוצים להוסיף משהו" (and the old "שליחת חומרים").
   if (tap === B.addMore.id || tap === B.addMaterials.id) {
     await out.sendText({ to, text: X2_CONFIRM_ADD_PROMPT, businessId });
+    return true;
+  }
+
+  // 2b. "השלמתי את התשלום" (Diva 22.12): Booster already has the payment — not an addition; the closing lines of
+  //     the approved "התשלום התקבל" again, with its two buttons.
+  if (message?.type === 'text' && claimsPaid(text)) {
+    await out.sendButtons({ to, text: X2_PAID_CONFIRM_AGAIN, buttons: BUTTONS, businessId });
     return true;
   }
 

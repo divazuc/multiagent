@@ -258,3 +258,12 @@ test('with confirm, no due is needed (no day in the message)', async () => {
   const r = await w.push(noDue);
   assert.equal(r.body.status, 'sent');
 });
+
+test('"השלמתי את התשלום" while waiting: not an addition — "התשלום התקבל" and the confirm question again', async () => {
+  const w = waiting();
+  assert.equal(await w.say(txt('השלמתי את התשלום')), true);
+  assert.equal(w.calls.length, 0);
+  assert.equal(w.sent[0].text, texts.X2_PAID_CONFIRM_AGAIN);
+  assert.deepEqual(w.sent[0].buttons.map((b) => b.id), ['x2p:go', 'x2p:more']);
+  assert.ok(w.session.confirm_wait_at);
+});

@@ -21,7 +21,7 @@ import { normalizeIlPhone } from '../booster-client.js';
 import {
   menuText, MENU_BUTTON, MENU_PREPAID, MENU_PAID, MENU_MATERIALS, MENU_BILLING, MENU_BUTTONS,
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_ASK, X2_MATERIALS_PROMPT, X2_REQUEST_PROMPT,
-  stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText,
+  stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText, claimsPaid,
 } from './x2-texts.js';
 import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_USED_TEXT } from './x2-cancel.js';
 
@@ -140,7 +140,8 @@ async function io() {
 // client agent answers (the row's title is the client's words), or null when
 // the message is not for the menus (not an express client, or no trigger).
 export async function handlePaidMenu({ businessId, from, contact, message, text }, now = deps.now?.() ?? Date.now()) {
-  const tap = menuTap(message);
+  // "השלמתי את התשלום" from a paid client (Diva 22.12): the site's status, as the "מה מצב האתר" answer.
+  const tap = menuTap(message) ?? (claimsPaid(text) ? 'x2m:status' : null);
   if (!tap && !wantsMenu(text)) return null;
   const state = await expressState(from, now);
   if (!state) return null;

@@ -370,6 +370,29 @@ export const X2_WRITE_PROMPT = ['מה להעביר לדיוה?', VOICE_LINE].joi
 // After "לא, מחכים" / "לא צריך" / "הכל בסדר": a closing line, nothing more to ask.
 export const X2_WAIT_OK = 'בסדר גמור. אני כאן אם תצטרכו משהו.';
 
+// "השלמתי את התשלום" / "שילמתי" before Booster has the payment (Diva 22.12 15:55, approved in the chat).
+export const X2_PAY_CHECKING = 'תודה! אני בודקת שהתשלום נקלט, וזה יכול לקחת כמה דקות. ברגע שהוא יאושר אשלח לכם כאן את סיכום הפרטים, ונמשיך משם לסקיצות.';
+// After the checks (x2-paycheck.js), the payment still not in Booster. PROPOSED — waiting for Diva's approval
+// (22.12: "להגיד לו התשלום לא נקלט, ננסה שנית ולהפנות אותו שוב לדף התשלום"). "כן, לשלוח קישור" sends the link and a
+// code, which open the questionnaire's summary and from there the payment page.
+export const X2_PAY_NOT_FOUND = 'התשלום עוד לא נקלט אצלנו, אז ננסה שנית. לשלוח לכם שוב את הקישור? משם ממשיכים לדף התשלום.';
+export const X2_PAY_NOT_FOUND_BUTTONS = [X2_BUTTONS.sendPayLink, X2_BUTTONS.question];
+// The client says they paid while Booster waits for the confirm: the closing lines of x2PaidConfirm, Diva's 16.12 wording.
+export const X2_PAID_CONFIRM_AGAIN = [
+  'התשלום התקבל, תודה!',
+  'רוצים להוסיף משהו לפני שמתחילים את הסקיצות? אפשר לכתוב או להקליט הודעה קולית.',
+  'כשתאשרו, שתי הסקיצות יהיו מוכנות תוך 48 שעות מרגע אישורכם, ותקבלו כאן הודעת עדכון.',
+].join('\n');
+
+// "השלמתי את התשלום", "שילמתי", "העברתי תשלום", "התשלום בוצע"… — a claim, never a question about paying, a refund or
+// cancelling (those keep their own answers). Lizi never marks anything paid by these words: Booster decides.
+const PAID_CLAIM_RE = /שילמ(?:תי|נו)|(?:השלמ|העבר|ביצע|סיימ)(?:תי|נו) (?:את ה)?תשלום|התשלום (?:בוצע|עבר|הושלם|הועבר)|כבר שול?ם|^\s*שולם/;
+const NOT_PAID_CLAIM_RE = /החזר|לבטל|ביטול|איך|כמה/;
+export const claimsPaid = (text) => {
+  const t = String(text ?? '');
+  return PAID_CLAIM_RE.test(t) && !NOT_PAID_CLAIM_RE.test(t);
+};
+
 // The six stages the client sees (spec §4 "מה הלקוח רואה"), by Booster status.
 export const STAGES = ['השאלון והחומרים', 'התשלום', 'הסקיצות בהכנה', 'בחירה ותיקונים', 'בניית האתר', 'האתר באוויר'];
 const STAGE_OF = {
