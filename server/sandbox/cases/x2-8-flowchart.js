@@ -1,0 +1,292 @@
+// Express cases 8: what the panel flowchart Diva approved on 23.12 14:35 has and cases 1–7 did not
+// (task "ליזי בוחן 4ב", 23.12). The flowchart is kept in the vault: אפיונים/2026-12-23-תרשים-הפאנל-של-ליזי.md.
+// A wording marked [חדש N] there is checked by a fragment of it (match), a button by its title (titles) — the ids of
+// buttons that are not built yet are not known, so a tap on one goes with a placeholder id "fl:…".
+// Everything here is a gap against the flowchart until the fix task (0fed8f6c) builds it: notBuilt carries the item.
+import { W, SITE, enter, FLOW, MIN, HOUR, DAY, EV, BACK_PRE, SKETCH_URL } from '../x2-catalog.js';
+
+const F = (n, what) => `תרשים 23.12 14:35, ${n}: ${what}`;
+const REMIND = 'רק מזכירה שאנחנו עדיין באמצע התהליך';
+const filling = { stage: 'questionnaire' };
+const pay = { stage: 'pay' };
+const paid = { stage: 'paid' };
+const live = { stage: 'live' };
+const summary = { ...paid, tick: HOUR, booster: EV.paid_confirm, expect: { match: 'התשלום התקבל, תודה!' } };
+const ready = { stage: 'sketches', tick: HOUR, booster: EV.sketches_ready, expect: { answered: true } };
+const PAY_BUTTONS = ['כן, לשלוח קישור', 'לתקן תשובה', 'יש לי שאלה'];
+const NOT_PAID = ['לתשלום', 'כבר שילמתי', 'יש לי שאלה'];
+const QUESTIONS = ['מחיר ומה כלול', 'מתי האתר מוכן', 'ביטול והחזר', 'כתובת לאתר', 'עדכונים באתר', 'מה להכין לשאלון', 'לדבר עם דיוה'];
+
+export default [
+  // ── before the subscription ──
+  {
+    id: 'x2-88', row: 'new', name: 'פנייה ראשונה לפי התרשים: הצגה, מה להכין, ורק אחרי "יאללה, מתחילים" הקישור והקוד',
+    world: W(), steps: [
+      { say: SITE, notBuilt: F('שלב 1 [חדש 1]', 'פנייה ראשונה בלי קוד, עם "מה להכין"'), expect: { match: 'אני ליזי, מנהלת האתר הווירטואלית של דיוה', titles: ['יאללה, מתחילים', 'יש לי שאלה'], codes: 0, noVoice: true } },
+      { tap: ['x2:start', 'יאללה, מתחילים'], notBuilt: F('שלב 2 [חדש 30]', 'הקישור, והקוד בהודעה הבאה'), expect: { match: 'קוד הכניסה מגיע אליכם בהודעה הבאה, והוא תקף ל-10 דקות', titles: ['לשלוח קוד חדש', 'יש לי שאלה'], codes: 1 } },
+    ],
+  },
+  {
+    id: 'x2-89', row: 'new', name: 'לא לחצו על הפתיחה: תזכורת למחרת עם הכפתורים של אותו שלב',
+    world: W(), steps: [
+      enter(),
+      { tick: DAY, sweep: true, notBuilt: F('שלב 1 + [חדש 39]', 'תזכורת למחרת "עצרנו לפני השאלון"'), expect: { match: 'עצרנו לפני השאלון', titles: ['יאללה, מתחילים', 'יש לי שאלה'] } },
+    ],
+  },
+  {
+    id: 'x2-90', row: 'new', name: '"יש לי שאלה": רשימת השאלות, תשובה, ואז "להמשיך בתהליך" · "עוד שאלה"',
+    world: W(), steps: [
+      enter(),
+      { tick: MIN, tap: ['x2:question', 'יש לי שאלה'], notBuilt: F('שאלות [חדש 4]', 'רשימת 7 השאלות'), expect: { match: 'בשמחה. על מה השאלה?', titles: QUESTIONS, noVoice: true } },
+      { row: ['fl:q:price', 'מחיר ומה כלול'], notBuilt: F('שאלות [חדש 5]', 'תשובה ואז "להמשיך בתהליך" · "עוד שאלה"'), expect: { answered: true, titles: ['להמשיך בתהליך', 'עוד שאלה'], diva: false } },
+      { tap: ['fl:q:more', 'עוד שאלה'], notBuilt: F('שאלות', '"עוד שאלה" מחזיר לרשימה'), expect: { titles: QUESTIONS } },
+      { row: ['fl:q:ready', 'מתי האתר מוכן'], notBuilt: F('שאלות', 'תשובה מהרשימה'), expect: { answered: true, titles: ['להמשיך בתהליך', 'עוד שאלה'] } },
+      { tap: ['fl:q:back', 'להמשיך בתהליך'], notBuilt: F('שאלות', '"להמשיך בתהליך" חוזר לשלב'), expect: { back: BACK_PRE } },
+    ],
+  },
+  {
+    id: 'x2-91', row: 'new', name: '"לדבר עם דיוה" מהרשימה: "כתבו לי כאן על מה מדובר", ההודעה הראשונה עוברת, ואחריה ליזי שקטה',
+    world: W(), steps: [
+      enter(),
+      { tick: MIN, tap: ['x2:question', 'יש לי שאלה'], expect: { answered: true } },
+      { row: ['fl:q:diva', 'לדבר עם דיוה'], notBuilt: F('לדבר עם דיוה [חדש 6]', '"כתבו לי כאן על מה מדובר" · "לחזור לתהליך"'), expect: { match: 'כתבו לי כאן על מה מדובר, והיא תראה הכל', titles: ['לחזור לתהליך'], diva: true } },
+      { say: 'רציתי לשאול על אתר גם לעסק השני שלי', cell: 'free', notBuilt: F('לדבר עם דיוה', 'ההודעה הראשונה עוברת לדיוה כשאלה ספציפית'), expect: { diva: true } },
+      { say: 'יש לו גם אינסטגרם', notBuilt: F('לדבר עם דיוה', 'אחרי ההודעה הראשונה ליזי שקטה'), expect: { silent: true } },
+      { tap: ['fl:back', 'לחזור לתהליך'], notBuilt: F('כללים', 'שיחה חופשית נסגרת ב"לחזור לתהליך"'), expect: { back: BACK_PRE } },
+    ],
+  },
+  {
+    id: 'x2-92', row: 'filling', name: 'שאלה ספציפית באמצע השאלון: עוברת לדיוה, "לא, קודם תשובה מדיוה", ואחרי יום עסקים בלי תשובה',
+    world: W(), steps: [
+      enter(),
+      { ...filling, tick: HOUR, say: 'אפשר לחבר את האתר לחנות שלי בשופיפיי?', cell: 'free', notBuilt: F('שאלה ספציפית [חדש 40]', 'העברה לדיוה ושאלה אם להמשיך'), expect: { match: 'העברתי את השאלה לדיוה, והיא תיצור איתכם קשר', titles: ['כן, להמשיך בתהליך', 'לא, קודם תשובה מדיוה'], diva: true } },
+      { tap: ['fl:ask:wait', 'לא, קודם תשובה מדיוה'], notBuilt: F('שאלה ספציפית [חדש 41]', 'מחכים לדיוה בלי תזכורות'), expect: { match: 'מחכים לתשובה של דיוה. כל מה שמילאתם שמור' } },
+      { tick: DAY, sweep: true, notBuilt: F('שאלה ספציפית [חדש 43]', 'אחרי יום עסקים בלי תשובה'), expect: { match: 'השאלה שלכם עדיין אצל דיוה, ולא שכחתי אתכם' } },
+    ],
+  },
+  {
+    id: 'x2-93', row: 'filling', name: 'שאלה ספציפית ו"כן, להמשיך בתהליך": חזרה לשאלון',
+    world: W(), steps: [
+      enter(),
+      { ...filling, tick: HOUR, say: 'אתם עושים גם לוגו?', cell: 'free', notBuilt: F('שאלה ספציפית [חדש 40]', 'העברה לדיוה ושאלה אם להמשיך'), expect: { titles: ['כן, להמשיך בתהליך', 'לא, קודם תשובה מדיוה'], diva: true } },
+      { tap: ['fl:ask:go', 'כן, להמשיך בתהליך'], notBuilt: F('שאלה ספציפית', '"כן, להמשיך" חוזר לשלב'), expect: { back: BACK_PRE } },
+    ],
+  },
+  {
+    id: 'x2-94', row: 'filling', name: 'שאלה כתובה שיש לה תשובה ברשימה ("כמה זה עולה?"): תשובה ואז תזכורת, בלי שורה לדיוה',
+    world: W(), steps: [
+      enter(),
+      { ...filling, tick: HOUR, say: 'רגע, כמה זה עולה בסוף?', cell: 'price', notBuilt: F('כללים', 'שאלה שיש לה תשובה ברשימה: תשובה ואז תזכורת'), expect: { answered: true, back: BACK_PRE, diva: false } },
+    ],
+  },
+  {
+    id: 'x2-95', row: 'filling', name: 'טקסט שאינו שאלה באמצע השאלון ("אוקיי"): תזכורת איפה עצרנו עם הכפתורים של השלב',
+    world: W(), steps: [
+      enter(),
+      { ...filling, tick: HOUR, say: 'אוקיי', cell: 'free', notBuilt: F('[חדש 39]', '"עצרנו בשאלון של {עסק}, וחסרים עוד"'), expect: { match: REMIND, titles: ['להשלים עכשיו', 'יש לי שאלה', 'לא מעוניינים'] } },
+    ],
+  },
+  {
+    id: 'x2-96', row: 'filling', name: 'פעם שנייה לא ברור: "כדי שלא ניתקע", ומהשלישית גם שורה לדיוה',
+    world: W(), steps: [
+      enter(),
+      { ...filling, tick: HOUR, say: 'ככ', expect: { answered: true } },
+      { tick: MIN, say: 'מה', notBuilt: F('עוד מקרים [חדש 25]', 'פעם שנייה לא ברור'), expect: { match: 'כדי שלא ניתקע: אפשר להמשיך מכאן, או לדבר עם דיוה', titles: ['להשלים עכשיו', 'יש לי שאלה', 'לדבר עם דיוה'] } },
+      { tick: MIN, say: '???', notBuilt: F('עוד מקרים [חדש 25]', 'מהפעם השלישית גם התראה לדיוה'), expect: { answered: true, diva: true } },
+    ],
+  },
+  {
+    id: 'x2-97', row: 'filling', name: '"להתחיל מחדש בהמשך" בנוסח [חדש 2]: "שלחו לי הודעה כאן ואתחיל אתכם מחדש"',
+    world: W(), steps: [
+      enter(),
+      { ...filling, tick: DAY, booster: EV.purge_d1, expect: { answered: true } },
+      { tap: ['x2:later', 'להתחיל מחדש בהמשך'], notBuilt: F('שלב 4 [חדש 2]', 'הנוסח של "להתחיל מחדש בהמשך"'), expect: { match: 'כשתרצו לחזור, שלחו לי הודעה כאן ואתחיל אתכם מחדש' } },
+    ],
+  },
+  {
+    id: 'x2-98', row: 'pay', name: 'מוכן לתשלום: "לתקן תשובה" חוזר לשאלון, וקישור התשלום בנוסח [חדש 3]',
+    world: W(), steps: [
+      enter(),
+      { ...pay, tick: HOUR, booster: EV.materials_done, notBuilt: F('שלב 5', 'הכפתור החדש "לתקן תשובה"'), expect: { titles: PAY_BUTTONS } },
+      { tap: ['fl:pay:fix', 'לתקן תשובה'], notBuilt: F('שלב 5', '"לתקן תשובה" → שלב 2'), expect: { back: 'link' } },
+      { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], notBuilt: F('שלב 6 [חדש 3]', 'קישור לתשלום עם "חזרה לשיחה בוואטסאפ"'), expect: { match: 'בסיום לוחצים שם על "חזרה לשיחה בוואטסאפ"', titles: ['לשלוח קוד חדש', 'יש לי שאלה'] } },
+    ],
+  },
+  {
+    id: 'x2-99', row: 'unclear', name: 'חזרו מהתשלום ולא נקלט: אחרי 5 דקות [חדש 8], ו"כבר שילמתי" [חדש 9]',
+    world: W(), steps: [
+      enter(),
+      { ...pay, tick: HOUR, say: 'השלמתי את התשלום', notBuilt: FLOW.payClaim, expect: { match: 'אני בודקת', answered: true } },
+      { tick: 5 * MIN, sweep: true, notBuilt: F('חזרו מהתשלום [חדש 8]', 'אחרי 5 דקות, עם "כבר שילמתי"'), expect: { match: 'בדקתי כמה פעמים, והתשלום עדיין לא נקלט', titles: NOT_PAID } },
+      { tap: ['fl:paid:claim', 'כבר שילמתי'], notBuilt: F('חזרו מהתשלום [חדש 9]', '"כבר שילמתי" עובר לדיוה'), expect: { match: 'תודה, אין צורך לשלם שוב', diva: true } },
+    ],
+  },
+  {
+    id: 'x2-100', row: 'unclear', name: 'חזרו מהתשלום ומורנינג לא עונה: [חדש 10] "הבדיקה מתעכבת", לא "לא נקלט"',
+    world: W(), steps: [
+      enter(),
+      { ...pay, tick: HOUR, fail: { booster: 'down' }, say: 'שילמתי', cell: 'down', notBuilt: F('חזרו מהתשלום [חדש 10]', 'מורנינג לא ענה'), expect: { match: 'הבדיקה מתעכבת אצלי. אין צורך לשלם שוב', notMatch: 'לא נקלט' } },
+    ],
+  },
+  {
+    id: 'x2-101', row: 'unclear', name: 'יצאו בלי לשלם: אחרי חצי שעה פעם אחת [חדש 11] עם 3 הכפתורים',
+    world: W(), steps: [
+      enter(),
+      { ...pay, tick: HOUR, booster: EV.materials_done, expect: { answered: true } },
+      { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], expect: { answered: true } },
+      { tick: 30 * MIN, sweep: true, notBuilt: F('חזרו מהתשלום [חדש 11]', 'אחרי חצי שעה בלי תשלום'), expect: { match: 'ראיתי שהתשלום עוד לא הושלם. להמשיך מאיפה שעצרתם?', titles: NOT_PAID } },
+      { tick: 30 * MIN, sweep: true, notBuilt: F('חזרו מהתשלום', 'פעם אחת בלבד'), expect: { silent: true } },
+    ],
+  },
+  // ── after the subscription ──
+  {
+    id: 'x2-102', row: 'confirm', name: 'הסיכום מחכה לאישור: תזכורת אחת אחרי יום [חדש 12]',
+    world: W(), steps: [
+      enter(), summary,
+      { tick: DAY, sweep: true, notBuilt: F('שלב 7 [חדש 12]', 'תזכורת אחת אחרי יום'), expect: { match: 'הכל מוכן לסקיצות של .*, ואני מחכה רק לאישור שלכם. מתחילים\\?' } },
+      { tick: DAY, sweep: true, notBuilt: F('שלב 7', 'תזכורת אחת בלבד'), expect: { silent: true } },
+    ],
+  },
+  {
+    id: 'x2-103', row: 'confirm', name: 'שאלה בזמן ההמתנה לאישור ("מתי בדיוק יגיעו הסקיצות?"): לא נרשמת כתוספת',
+    world: W(), steps: [
+      enter(), summary,
+      { tick: MIN, say: 'מתי בדיוק יגיעו הסקיצות?', cell: 'free', notBuilt: F('שלב 7', 'שאלה לא נרשמת כתוספת'), expect: { answered: true, noBooster: 'x2StartAction', notMatch: '^הוספתי' } },
+    ],
+  },
+  {
+    id: 'x2-104', row: 'confirm', name: '"מאושר, נצא לדרך": הסקיצות בעבודה [חדש 33] עם "שליחת חומרים"',
+    world: W(), steps: [
+      enter(), summary,
+      { tick: MIN, tap: ['x2p:go', 'מאושר, נצא לדרך'], notBuilt: F('שלב 8 [חדש 33]', 'הכפתור "שליחת חומרים"'), expect: { text: 'מעולה, מתחילים את הסקיצות! שתי הסקיצות יגיעו לכאן עד 48 שעות, בימי עסקים.', titles: ['שליחת חומרים'], booster: 'x2StartAction' } },
+    ],
+  },
+  {
+    id: 'x2-105', row: 'sketches', name: 'הסקיצות מוכנות ולא בחרו: תזכורת אחרי יומיים עם הקישורים והבחירה',
+    world: W(), steps: [
+      enter(), ready,
+      { tick: 2 * DAY, sweep: true, notBuilt: F('שלב 9 + [חדש 39]', 'תזכורת אחרי יומיים'), expect: { match: 'מחכות לבחירה שלכם', titles: ['סקיצה 1', 'סקיצה 2', 'סקיצה נוספת ב-99 ₪'] } },
+    ],
+  },
+  {
+    id: 'x2-106', row: 'sketches', name: 'תיקונים: "מה לשנות? כתבו לי כאן הכל בהודעה אחת" [חדש 15], רשימה עם מספר הסבב, "לתקן את הרשימה"',
+    world: W(), steps: [
+      enter(), ready,
+      { tap: ['x2s:1', 'סקיצה 1'], expect: { match: '^מעולה, סקיצה 1 נבחרה' } },
+      { tap: ['x2s:fix', 'יש לי תיקונים'], notBuilt: F('שלב 10 [חדש 15]', 'בקשת התיקונים'), expect: { text: 'מה לשנות? כתבו לי כאן הכל בהודעה אחת.' } },
+      { say: 'הכותרת גדולה מדי, והטלפון בתחתית לא נכון', cell: 'free', notBuilt: F('שלב 10', 'רשימה עם מספר הסבב לאישור'), expect: { match: 'סבב', titles: ['כן, לשלוח', 'לתקן את הרשימה'], noBooster: 'sketchX2Lead' } },
+      { tap: ['fl:fix:edit', 'לתקן את הרשימה'], notBuilt: F('שלב 10', '"לתקן את הרשימה"'), expect: { answered: true, noBooster: 'sketchX2Lead' } },
+      { say: 'רק הכותרת, הטלפון בסדר', notBuilt: F('שלב 10', 'רשימה מתוקנת לאישור'), expect: { titles: ['כן, לשלוח', 'לתקן את הרשימה'] } },
+      { tap: ['fl:fix:send', 'כן, לשלוח'], notBuilt: F('שלב 10', '"כן, לשלוח" רושם בבוסטר'), expect: { answered: true, booster: 'sketchX2Lead' } },
+    ],
+  },
+  {
+    id: 'x2-107', row: 'sketches', name: '"הכל מושלם": אישור וכתובת, "יש לנו כתובת" → "מה הכתובת?" [חדש 17]',
+    world: W(), steps: [
+      enter(), ready,
+      { tap: ['x2s:2', 'סקיצה 2'], expect: { answered: true } },
+      { tap: ['x2s:ok', 'הכל מושלם אוהבים ככה'], notBuilt: F('שלב 12', 'אישור עם "כן, מאשרים" · "עוד תיקונים"'), expect: { titles: ['כן, מאשרים', 'עוד תיקונים'] } },
+      { tap: ['fl:ok:yes', 'כן, מאשרים'], notBuilt: F('שלב 12', 'בחירת כתובת'), expect: { titles: ['יש לנו כתובת', 'כתובת חדשה', 'כתובת חינם'] } },
+      { tap: ['fl:addr:own', 'יש לנו כתובת'], notBuilt: F('שלב 12 [חדש 17]', '"מה הכתובת?"'), expect: { match: 'מה הכתובת\\? כתבו לי כאן' } },
+    ],
+  },
+  {
+    id: 'x2-108', row: 'live', name: 'לפני עלייה [חדש 18] ובאוויר [חדש 19]',
+    world: W(), steps: [
+      enter(),
+      { stage: 'building', tick: HOUR, booster: ['x2_site_ready', { name: 'דיוה', business: 'עסק בדיקה', url: SKETCH_URL }], notBuilt: F('שלב 13 [חדש 18]', 'אין היום הודעה "האתר מוכן, להעלות?"'), expect: { match: 'להעלות אותו לאוויר\\?', titles: ['כן, להעלות', 'יש לי תיקונים'] } },
+      { ...live, booster: ['x2_site_live', { name: 'דיוה', business: 'עסק בדיקה', url: SKETCH_URL }], notBuilt: F('שלב 13 [חדש 19]', 'אין היום הודעה "האתר באוויר"'), expect: { match: 'מעכשיו יש לכם עד 10 עדכונים בחודש', titles: ['בקשת עדכון'] } },
+    ],
+  },
+  {
+    id: 'x2-109', row: 'live', name: 'בקשת עדכון [חדש 20]: "עד 5 שינויים בבקשה", רשימה ו"כן, לבצע" · "לתקן את הרשימה"',
+    world: W(), steps: [
+      enter(),
+      { ...live, tick: HOUR, say: 'תפריט', expect: { answered: true } },
+      { row: ['x2m:request', 'בקשת עדכון'], notBuilt: F('שלב 15 [חדש 20]', '"עד 5 שינויים בבקשה", בלי שורת ההקלטה'), expect: { match: 'כתבו לי כאן, עד 5 שינויים בבקשה', noVoice: true } },
+      { say: 'לשנות את שעות הפתיחה לעד 20:00, ולהוסיף את הכתובת החדשה ברחוב הרצל 5', cell: 'free', viaAgent: true, expect: { answered: true, titles: ['כן, לבצע', 'לתקן את הרשימה'] } },
+    ],
+  },
+  {
+    id: 'x2-110', row: 'live', name: 'הקלטה אחרי המנוי: תמלול ורשימה לאישור',
+    world: W(), steps: [
+      enter(),
+      { ...live, tick: HOUR, voice: 'אני רוצה לשנות את התמונה בעמוד הבית ולהוסיף את מספר הוואטסאפ למטה', cell: 'voice', viaAgent: true, notBuilt: F('עוד מקרים', 'הקלטה אחרי המנוי: תמלול ורשימה לאישור'), expect: { answered: true, titles: ['כן, לבצע', 'לתקן את הרשימה'] } },
+    ],
+  },
+  {
+    id: 'x2-111', row: 'live', name: 'תמונה אחרי המנוי: נשמרת ושואלים לאן',
+    world: W(), steps: [
+      enter(),
+      { ...live, tick: HOUR, image: true, cell: 'image', notBuilt: F('עוד מקרים', 'תמונה אחרי המנוי: נשמרת ושואלים לאן'), expect: { answered: true, match: 'לאן|איפה' } },
+    ],
+  },
+  {
+    id: 'x2-112', row: 'live', name: 'תשלום על תוספת: הכפתור "לא עכשיו"',
+    world: W(), steps: [
+      enter(),
+      { ...live, tick: HOUR, booster: EV.addon_pay, notBuilt: F('שלב 17', 'הכפתור החדש "לא עכשיו"'), expect: { titles: ['לא עכשיו'] } },
+    ],
+  },
+  {
+    id: 'x2-113', row: 'charge_failed', name: 'חיוב נכשל (הודעה מבוסטר): "לעדכן עכשיו" · "יש לי שאלה"',
+    world: W(), steps: [
+      enter(),
+      { ...live, tick: HOUR, booster: ['x2_charge_failed', { name: 'דיוה', business: 'עסק בדיקה', link: 'https://pay.example.com/update' }], notBuilt: F('שלב 18', 'אין היום הודעה על חיוב שנכשל'), expect: { titles: ['לעדכן עכשיו', 'יש לי שאלה'] } },
+    ],
+  },
+  {
+    id: 'x2-114', row: 'cancel', name: 'ביטול: אחרי "כן, לבטל" [חדש 22] "בקשת הביטול הועברה לדיוה. האתר נשאר באוויר עד"',
+    world: W({ xState: { status: 'x2_live', next_charge_at: '2027-01-10', next_charge_ils: 390, refund_until: '2026-12-01', paid_at: '2026-10-06' } }), steps: [
+      enter(),
+      { ...live, tick: HOUR, say: 'אני רוצה לבטל את המנוי', viaAgent: true, expect: { answered: true } },
+      { tap: ['x2x:yes', 'כן, לבטל'], viaAgent: true, notBuilt: F('שלב 19 [חדש 22]', 'נוסח אחרי ביטול'), expect: { match: 'בקשת הביטול הועברה לדיוה. האתר נשאר באוויר עד', diva: true } },
+    ],
+  },
+  {
+    id: 'x2-115', row: 'live', name: 'תקלה אצל ליזי (הפורטל למטה אצל לקוח באוויר): [חדש 27] "יש אצלי תקלה קטנה"',
+    world: W(), steps: [
+      enter(),
+      { ...live, tick: HOUR, fail: { portal: 'down' }, say: 'מה מצב הבקשה שלי?', cell: 'down', notBuilt: F('עוד מקרים [חדש 27]', 'תקלה'), expect: { match: 'יש אצלי תקלה קטנה. אני ממשיכה לנסות' } },
+    ],
+  },
+  {
+    id: 'x2-116', row: 'live', name: '"נציג" מזוהה תמיד: העברה לדיוה',
+    world: W(), steps: [
+      enter(),
+      { ...live, tick: HOUR, say: 'נציג', cell: 'diva', notBuilt: F('עוד מקרים', '"נציג" מזוהה תמיד, גם אצל לקוח באוויר'), expect: { match: 'דיוה', diva: true } },
+    ],
+  },
+  // ── other messages ──
+  {
+    id: 'x2-117', row: 'filling', name: 'מדבקה לפני המנוי: תזכורת; תגובת לב: אין תשובה',
+    world: W(), steps: [
+      enter(),
+      { ...filling, tick: HOUR, raw: { type: 'sticker', sticker: { id: 'sticker-sandbox', mime_type: 'image/webp' } }, notBuilt: F('עוד מקרים', 'מדבקה לפני המנוי: תזכורת'), expect: { answered: true, back: BACK_PRE } },
+      { raw: { type: 'reaction', reaction: { message_id: 'wa-any', emoji: '❤️' } }, notBuilt: F('עוד מקרים', 'תגובת לב: אין תשובה'), expect: { silent: true } },
+    ],
+  },
+  {
+    id: 'x2-118', row: 'live', name: 'מדבקה אחרי המנוי: "בסדר גמור, אני כאן" עם כפתורי השלב',
+    world: W(), steps: [
+      enter(),
+      { ...live, tick: HOUR, raw: { type: 'sticker', sticker: { id: 'sticker-sandbox', mime_type: 'image/webp' } }, notBuilt: F('עוד מקרים', 'מדבקה אחרי המנוי'), expect: { match: 'בסדר גמור, אני כאן' } },
+    ],
+  },
+  {
+    id: 'x2-119', row: 'filling', name: 'כמה הודעות ברצף באמצע השאלון: תשובה אחת',
+    world: W(), steps: [
+      enter(),
+      { ...filling, tick: HOUR, say: 'היי', expect: { answered: true } },
+      { say: 'רגע', notBuilt: F('עוד מקרים', 'כמה הודעות ברצף: תשובה אחת'), expect: { silent: true } },
+    ],
+  },
+  {
+    id: 'x2-120', row: 'sketches', name: 'סקיצה נוספת שולמה: "מה תרצו לראות בסקיצה השלישית?" [חדש 35] ו"להתחיל בלי הערות" [חדש 36]',
+    world: W(), steps: [
+      enter(), ready,
+      { booster: ['x2_addon_paid', { name: 'דיוה', addon: 'סקיצה נוספת', addon_key: 'extra_sketch' }], notBuilt: F('שלב 11 [חדש 35]', 'שאלת הכיוון עם "להתחיל בלי הערות"'), expect: { match: 'מה תרצו לראות בסקיצה השלישית\\?', titles: ['להתחיל בלי הערות'] } },
+      { tap: ['fl:extra:go', 'להתחיל בלי הערות'], notBuilt: F('שלב 11 [חדש 36]', '"מתחילים. הסקיצה השלישית תגיע"'), expect: { match: 'הסקיצה השלישית תגיע לכאן עד 48 שעות, בימי עסקים' } },
+    ],
+  },
+];

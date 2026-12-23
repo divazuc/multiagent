@@ -26,7 +26,8 @@ export default [
       enter(), ready,
       { tap: ['x2s:2', 'סקיצה 2'], expect: { match: '^מעולה, סקיצה 2 נבחרה' } },
       { tap: ['x2s:fix', 'יש לי תיקונים'], expect: { key: 'x2-sketch.SKETCH_NOTES_ASK' } },
-      { say: 'הכותרת גדולה מדי והצבע כהה', cell: 'free', expect: { key: 'x2-sketch.SKETCH_NOTES_DONE', booster: 'sketchX2Lead' } },
+      { say: 'הכותרת גדולה מדי והצבע כהה', cell: 'free', notBuilt: FLOW.fixList, expect: { titles: ['כן, לשלוח', 'לתקן את הרשימה'], noBooster: 'sketchX2Lead' } },
+      { tap: ['fl:fix:send', 'כן, לשלוח'], notBuilt: FLOW.fixList, expect: { booster: 'sketchX2Lead' } },
     ],
   },
   {
@@ -35,7 +36,8 @@ export default [
       enter(), ready,
       { tap: ['x2s:1', 'סקיצה 1'], expect: { answered: true } },
       { tap: ['x2s:fix', 'יש לי תיקונים'], expect: { answered: true } },
-      { voice: true, cell: 'voice', expect: { key: 'x2-sketch.SKETCH_NOTES_DONE', booster: 'sketchX2Lead' } },
+      { voice: 'בסקיצה שבחרתי אני רוצה את הלוגו יותר גדול, ושהצבע של הכפתורים יהיה ירוק', cell: 'voice', notBuilt: FLOW.fixList, expect: { titles: ['כן, לשלוח', 'לתקן את הרשימה'], noBooster: 'sketchX2Lead' } },
+      { tap: ['fl:fix:send', 'כן, לשלוח'], notBuilt: FLOW.fixList, expect: { booster: 'sketchX2Lead' } },
     ],
   },
   {
@@ -95,7 +97,7 @@ export default [
       { tick: MIN, say: 'מתי הסקיצות?', cell: 'free', expect: { answered: true } },
       { say: 'כמה עולה עוד עמוד?', cell: 'price', expect: { answered: true } },
       { say: 'היי', cell: 'hi', expect: { answered: true } },
-      { voice: true, cell: 'voice', expect: { answered: true } },
+      { voice: 'מתי בערך הסקיצות יגיעו?', cell: 'voice', expect: { answered: true } },
       { image: true, cell: 'image', expect: { answered: true } },
       { tap: ['x2s:1', 'סקיצה 1'], cell: 'old', expect: { answered: true, booster: 'sketchX2Lead' } },
       { tap: ['x2s:1', 'סקיצה 1'], cell: 'double', expect: { answered: true } },

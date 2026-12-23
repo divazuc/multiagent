@@ -47,7 +47,7 @@ export default [
     id: 'x2-25', row: 'filling', name: 'הקלטה ותמונה באמצע השאלון: מענה עם דרך חזרה, בלי הזמנה להקליט',
     world: W(), steps: [
       enter(),
-      { ...filling, tick: HOUR, voice: true, cell: 'voice', expect: { answered: true, back: BACK_PRE, noVoice: true } },
+      { ...filling, tick: HOUR, voice: 'רגע, איפה אני מעלה את הלוגו בשאלון?', cell: 'voice', expect: { answered: true, back: BACK_PRE, noVoice: true } },
       { image: true, cell: 'image', expect: { answered: true, back: BACK_PRE } },
     ],
   },
@@ -170,7 +170,7 @@ export default [
     world: W(), steps: [
       enter(),
       { ...filling, tick: HOUR, say: 'הסר', expect: { key: 'X2_OPTED_OUT' } },
-      { tick: HOUR, voice: true, cell: 'voice', expect: { answered: true } },
+      { tick: HOUR, voice: 'בעצם התחרטתי, אני כן רוצה להמשיך עם האתר', cell: 'voice', expect: { answered: true } },
       { image: true, cell: 'image', expect: { answered: true } },
       { tick: 11 * MIN, tap: ['x2:start', 'להשלים עכשיו'], cell: 'old', expect: { back: 'link' } },
       { say: 'אני רוצה לדבר עם דיוה', cell: 'diva', expect: { diva: true, answered: true } },

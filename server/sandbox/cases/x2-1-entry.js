@@ -80,7 +80,7 @@ export default [
     world: W(), steps: [
       enter(),
       { tap: ['x2:question', 'יש לי שאלה'], expect: { answered: true } },
-      { voice: true, notBuilt: FLOW.askAnswered, expect: { answered: true, diva: true } },
+      { voice: 'רציתי לשאול אם אפשר שהאתר יהיה גם באנגלית', notBuilt: FLOW.askAnswered, expect: { answered: true, diva: true } },
     ],
   },
   {
@@ -97,7 +97,7 @@ export default [
   },
   {
     id: 'x2-15', row: 'new', name: 'הודעה ראשונה היא הקלטה: פתיחה וקוד',
-    world: W(), steps: [{ voice: true, cell: 'voice', expect: welcome }],
+    world: W(), steps: [{ voice: 'היי, ראיתי את האתר שלכם ואני רוצה להתחיל את השאלון', cell: 'voice', expect: welcome }],
   },
   {
     id: 'x2-16', row: 'new', name: 'הודעה ראשונה היא תמונה: פתיחה וקוד',

@@ -1,6 +1,6 @@
 // Runs one round of the tester's cases in the sandbox (spec 2026-12-23 §6).
 //
-//   node --env-file=.env.local sandbox/run.mjs [--case id] [--round N] [--budget 3] [--no-model] [--no-phrasings] [--fresh-phrasings]
+//   node --env-file=.env.local sandbox/run.mjs [--case id] [--files x2-1,x2-2] [--round N] [--budget 3] [--no-model] [--no-phrasings] [--fresh-phrasings]
 //
 // Runs on the branch it sits in — a branch that is not live yet included. The
 // guard is installed before any of the bot's code is loaded, and the self-test
@@ -70,7 +70,9 @@ async function textOf(key) {
 
 async function loadCases() {
   const dir = path.join(HERE, 'cases');
-  const files = readdirSync(dir).filter((f) => f.endsWith('.js')).sort();
+  // --files x2-1,x2-2: only the case files whose name starts with one of these (a round split in parts, each < 10 min)
+  const parts = opt('--files')?.split(',') ?? null;
+  const files = readdirSync(dir).filter((f) => f.endsWith('.js') && (!parts || parts.some((p) => f.startsWith(p)))).sort();
   const all = [];
   for (const f of files) all.push(...(await import(pathToFileURL(path.join(dir, f)).href)).default);
   return only ? all.filter((c) => c.id === only) : all;
