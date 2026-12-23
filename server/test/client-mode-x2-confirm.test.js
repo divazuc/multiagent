@@ -208,11 +208,14 @@ test('a voice note: transcribed and added as voice', async () => {
   assert.deepEqual(w.calls[0], { phone: PHONE, action: 'add', text: 'רוצה גם עמוד אודות', kind: 'voice', messageId: 'wamid.in1' });
 });
 
-test('a voice note without a transcript, a photo: the normal flow', async () => {
+test('a voice note without a transcript: the normal flow; a photo: the short thanks with the two buttons, Diva a line (tester 4b #11)', async () => {
   const w = waiting({ transcript: null });
   assert.equal(await w.say({ type: 'audio', audio: { id: 'media-1' } }), false);
-  assert.equal(await w.say({ type: 'image', image: { id: 'media-2' } }), false);
   assert.equal(w.calls.length + w.sent.length, 0);
+  assert.equal(await w.say({ type: 'image', image: { id: 'media-2' } }), true);
+  assert.equal(w.calls.length, 0);
+  assert.equal(w.sent.at(-1).text, 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.');
+  assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), ['x2p:go', 'x2p:more']);
 });
 
 test('Booster 409 not_waiting / wrong_status / already_started on an addition: the wait ends, the normal flow', async () => {

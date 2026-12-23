@@ -130,6 +130,13 @@ export function splitTurn(rows, now = Date.now()) {
   return { burst, history };
 }
 
+async function expressKnown(from) {
+  try {
+    const menus = deps.menus ?? await import('./x2-menus.js');
+    return Boolean(await menus.expressState(from));
+  } catch { return false; }
+}
+
 // Stage 3 of the express (the sketches in the works, after the confirm) — from Booster's state; unknown → false.
 async function sketchesInWork(from) {
   try {
@@ -245,7 +252,10 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     const tools = deps.tools ?? makePortalTools({
       phone: normalizeIlPhone(from), clientRef: c.client_ref, who: `${who} (${c.client_name ?? c.client_ref})`, sendTelegram, attachments,
     });
-    const met = rows.some((r) => r.direction === 'out') || (await store.hasAnswered?.(businessId, from)) !== false;
+    // A paying express client met Lizi already (the welcome, the code, the payment messages — not all of them are
+    // rows here): never the full intro again in the middle of the conversation (tester 4b #8).
+    const met = rows.some((r) => r.direction === 'out') || (await store.hasAnswered?.(businessId, from)) !== false
+      || (x2Biz && await expressKnown(from));
     const res = await runClientAgent({
       message, quoted_request_id: quoted, first_meeting: !met,
       media: burst.flatMap((r) => r.media ?? []),

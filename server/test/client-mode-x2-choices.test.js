@@ -66,12 +66,12 @@ test('the express book: the scripts without the voice line, and the new rule', (
   assert.ok(book.do.some((d) => d.includes('תשובה חופשית') && d.includes(VOICE_LINE)));
 });
 
-test('eval: express replies — buttons without the voice line; a question without buttons needs the line', () => {
+test('eval: express replies — buttons without the voice line; a question without buttons is fine (the line leaves at the exit, 23.12)', () => {
   const c = { express: true, turns: [{ text: 'x' }], expect: [] };
   const grade = (reply, buttons) => gradeConversation(c, { calls: [], violations: [], replies: [reply], buttons: [buttons], grounding: '' });
   assert.deepEqual(grade('יש לכם נוסח מוכן?', [{ id: 'a', title: 'כן' }]), []);
   assert.deepEqual(grade(`מה לשנות באתר?\n${VOICE_LINE}`, null), []);
   assert.equal(grade(`יש לכם נוסח מוכן?\n${VOICE_LINE}`, [{ id: 'a', title: 'כן' }]).length, 1);
-  assert.equal(grade('יש לכם נוסח מוכן?', null).length, 1);
+  assert.deepEqual(grade('יש לכם נוסח מוכן?', null), []);
   assert.deepEqual(grade('בוטלה ✅', null), []);
 });

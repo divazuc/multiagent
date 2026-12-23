@@ -277,7 +277,14 @@ async function handleLocked({ businessId, from, phone, message, name = null }, n
       if (transcript) item = { action: 'add', text: transcript, kind: 'voice', messageId, at: iso };
     }
   }
-  if (!item) return false; // a photo, a file, a voice note without a transcript: as before
+  if (!item && ['image', 'document', 'video', 'sticker'].includes(message?.type)) {
+    // A photo or a file in the wait (tester 4b #11): never the agent's fresh start — the approved short thanks with
+    // the two buttons of the wait, and Diva a line (the file is in the chat; Booster takes text only here).
+    await out.sendButtons({ to, text: SKETCH_FAILED, buttons: BUTTONS, businessId });
+    await out.notify(`${who} שלח/ה ${message.type === 'image' ? 'תמונה' : 'קובץ'} בזמן ההמתנה לאישור הסיכום. הקובץ בצ'אט בוואטסאפ, ולא נרשם בבוסטר.`);
+    return true;
+  }
+  if (!item) return false; // a voice note without a transcript: as before
 
   // What is still waiting for Booster goes first, in order.
   const before = pendingOf(session);
