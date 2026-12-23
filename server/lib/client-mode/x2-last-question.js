@@ -18,7 +18,12 @@ export function _clearForTest() { last.clear(); }
 
 export function rememberQuestion(to, waId, kind, args, ids, now = Date.now()) {
   if (!waId || !ids?.length) return;
-  last.set(key(args?.businessId, to), { waId, kind, args, ids: new Set(ids), at: now, answered: false });
+  const k = key(args?.businessId, to);
+  // The same question again (its text and buttons): its earlier copies stay its own — a tap on one answers it.
+  const prev = last.get(k);
+  const same = prev && prev.kind === kind && prev.args?.text === args?.text && [...prev.ids].join('|') === ids.join('|');
+  const waIds = new Set(same && !prev.answered ? [...prev.waIds, waId] : [waId]);
+  last.set(k, { waId, waIds, kind, args, ids: new Set(ids), at: now, answered: false });
   if (last.size > 5000) last.delete(last.keys().next().value);
 }
 
@@ -42,8 +47,8 @@ export function oldTap(businessId, from, message, now = Date.now()) {
   if (!id || !context) return null;
   const q = lastQuestionOf(businessId, from, now);
   if (!q || q.args?.businessId !== businessId) return null;
-  // On the question itself — or on an earlier copy of it (it went out again): an answer.
-  if (context === q.waId || q.ids.has(String(id))) { q.answered = true; return null; }
+  // On the question itself — or on an earlier copy of the same question (it went out again): an answer.
+  if (q.waIds.has(context)) { q.answered = true; return null; }
   if (!OLD_RULE.test(String(id))) return null;
   return q.answered ? { act: 'stage' } : { act: 'resend', question: q };
 }

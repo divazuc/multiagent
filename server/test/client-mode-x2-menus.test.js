@@ -446,7 +446,9 @@ test('old button rule: Booster\'s own decisions, no context, or nothing known �
   assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0 + lq.KEEP_MS + 1), null);
   assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0).act, 'resend');
   assert.equal(lq.oldTap('another-business', FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0), null); // per business
-  // A button of the open question itself on an earlier copy of it: an answer, never the question again.
-  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן', 'wamid.COPY1'), T0), null);
+  // The same question sent again: a tap on its earlier copy answers it; the same button of ANOTHER message does not.
+  lq.rememberQuestion(FROM, 'wamid.Q2', 'buttons', Q, ['x2r:yes'], T0);
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.OTHER'), T0).act, 'resend');
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0), null);
   assert.equal(lq.lastQuestionOf(BIZ, FROM, T0).answered, true);
 });
