@@ -130,6 +130,15 @@ export function splitTurn(rows, now = Date.now()) {
   return { burst, history };
 }
 
+// Stage 3 of the express (the sketches in the works, after the confirm) — from Booster's state; unknown → false.
+async function sketchesInWork(from) {
+  try {
+    const menus = deps.menus ?? await import('./x2-menus.js');
+    const state = await menus.expressState(from);
+    return ['x2_sketching', 'x2_sketch_review'].includes(state?.status);
+  } catch { return false; }
+}
+
 // E2 (LIZI_X2_MENUS=on): a paying express client gets Lizi's express book
 // (x2-book.js, Diva's scripts of 02.12) on top of the 06.11 one. Not an express
 // client, or the portal cannot tell: the 06.11 book, as today.
@@ -209,6 +218,10 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     silence = true;
     const { notifyDiva, KIND } = await import('./notify.js');
     await notifyDiva({ kind: KIND.contact, client: who, text: `${who} (…${String(from).slice(-4)}) מחכה שתיצרי איתו/ה קשר. ההודעה: "${message.slice(0, 300)}"` }, { sendTelegram }).catch(() => {});
+  } else if (x2Biz && /(?:מתי|מה עם|מה קורה|כמה זמן|מוכנ|מוכן)/.test(message) && await sketchesInWork(from)) {
+    // While the two sketches are in the works (stage 3), "מתי זה מוכן?" / "מה עם הסקיצות?" (tester 4b #3):
+    // the approved "the work on the sketches already started" — never "no open request".
+    reply = x2Texts.X2_CONFIRM_ALREADY;
   } else if (x2Biz && burst.every((r) => r.message_type === 'sticker')) {
     reply = x2Texts.X2_WAIT_OK;
     buttons = [x2Texts.MENU_BUTTONS.menu];
