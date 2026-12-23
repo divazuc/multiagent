@@ -116,7 +116,7 @@ export default [
     id: 'x2-99', row: 'unclear', name: 'חזרו מהתשלום ולא נקלט: אחרי 5 דקות [חדש 8], ו"כבר שילמתי" [חדש 9]',
     world: W(), steps: [
       enter(),
-      { ...pay, tick: HOUR, say: 'השלמתי את התשלום', notBuilt: FLOW.payClaim, expect: { match: 'אני בודקת', answered: true } },
+      { ...pay, tick: HOUR, say: 'השלמתי את התשלום', expect: { match: 'אני בודקת', answered: true, booster: 'payCheckX2Lead' } },
       { tick: 5 * MIN, sweep: true, notBuilt: F('חזרו מהתשלום [חדש 8]', 'אחרי 5 דקות, עם "כבר שילמתי"'), expect: { match: 'בדקתי כמה פעמים, והתשלום עדיין לא נקלט', titles: NOT_PAID } },
       { tap: ['fl:paid:claim', 'כבר שילמתי'], notBuilt: F('חזרו מהתשלום [חדש 9]', '"כבר שילמתי" עובר לדיוה'), expect: { match: 'תודה, אין צורך לשלם שוב', diva: true } },
     ],

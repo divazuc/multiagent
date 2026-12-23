@@ -44,7 +44,7 @@ export default [
     id: 'x2-53', row: 'confirm', name: 'בוסטר לא שומר את ההוספה: "קיבלתי, תודה! אני רק מוודאת שזה נרשם אצלנו"',
     world: W(), steps: [
       enter(), summary,
-      { tick: MIN, fail: { booster: 'down' }, say: 'עוד פרט חשוב', cell: 'down', notBuilt: FLOW.notSaved, expect: { match: 'אני רק מוודאת שזה נרשם', diva: true } },
+      { tick: MIN, fail: { booster: 'down' }, say: 'עוד פרט חשוב', cell: 'down', expect: { match: 'אני רק מוודאת שזה נרשם', diva: true } },
     ],
   },
   {

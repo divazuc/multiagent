@@ -24,7 +24,7 @@ export default [
     id: 'x2-43', row: 'pay', name: '"השלמתי את התשלום" לפני שנקלט: "תודה! אני בודקת שהתשלום נקלט"',
     world: W(), steps: [
       enter(),
-      { ...pay, tick: HOUR, say: 'השלמתי את התשלום', notBuilt: FLOW.payClaim, expect: { match: 'אני בודקת', answered: true } },
+      { ...pay, tick: HOUR, say: 'השלמתי את התשלום', expect: { match: 'אני בודקת', answered: true, booster: 'payCheckX2Lead' } },
     ],
   },
   {

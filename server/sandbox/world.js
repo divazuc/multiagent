@@ -155,6 +155,18 @@ export async function createWorld({
     return { ok: true, changes: 5 };
   });
 
+  // Booster's immediate pay check (POST /api/bot/x2/pay-check, c93f5a17 rows 1-3): the lead's status as Booster has it;
+  // Lizi decides paid from it (checkPaidNow). Down / error → { ok:false } and Lizi falls back to the by-ref status.
+  const payCheck = boosterCall('payCheckX2Lead', () => ({ ok: true, paid: false, status: state.lead?.status ?? null }));
+  // "השינוי מוכן" answers (POST /api/bot/x2/change, c93f5a17 row 6): one answer per request, as in Booster's contract.
+  const changed = new Set();
+  const sendChange = boosterCall('sendX2Change', (args = {}) => {
+    const key = `${args.requestId ?? 'one'}:${args.action}`;
+    if (changed.has(key)) return { ok: false, error: 'already_answered' };
+    changed.add(key);
+    return { ok: true };
+  });
+
   // ── portal ──
   let codes = 0;
   const portalLookup = async (phone) => { portal.push({ fn: 'lookup', args: { phone } }); failIf('lookup'); failIf('portal'); return state.contact; };
@@ -191,7 +203,7 @@ export async function createWorld({
 
   m.coex._setDbForTest(m.coex._realDbWith(db));
   m.x2._setDbForTest(m.x2._realDbWith(db));
-  m.x2._setDepsForTest({ now: () => now, env, io: io('x2-entry'), lookupLead, extendLead, optOutLead, requestCode });
+  m.x2._setDepsForTest({ now: () => now, env, io: io('x2-entry'), lookupLead, payCheck, extendLead, optOutLead, requestCode });
   m.confirm._setDepsForTest({
     now: () => now, db: m.confirm._realDbWith(db),
     io: io('x2-confirm', {
@@ -204,6 +216,17 @@ export async function createWorld({
     now: () => now,
     io: io('x2-taps', {
       standdown: (...a) => m.coex.standdownActive(...a),
+      sendChange,
+      async readyRequest(businessId, phone, waMessageId) {
+        const { data } = await db.from('x2_outbox_log').select('event_id, key')
+          .eq('business_id', businessId).eq('phone', phone).eq('wa_message_id', waMessageId).maybeSingle();
+        return data?.key === 'x2_change_ready' ? (/^x2:[^:]+:x2_change_ready:([^:]+)$/.exec(String(data.event_id ?? ''))?.[1] ?? null) : null;
+      },
+      async lastRow(businessId, from) {
+        const { data } = await db.from('client_messages').select('direction, handled, created_at')
+          .eq('business_id', businessId).eq('session_id', from).order('created_at', { ascending: false }).limit(1).maybeSingle();
+        return data ?? null;
+      },
       async skipUnsure(businessId, phone, at) {
         await db.from('x2_sessions').update({ last_unsure_at: at }).eq('business_id', businessId).eq('phone', phone);
       },
@@ -211,7 +234,7 @@ export async function createWorld({
   });
   m.paycheck?._setDepsForTest({
     now: () => now, env, db: m.paycheck._realDbWith(db),
-    io: io('x2-paycheck', { standdown: (...a) => m.coex.standdownActive(...a), lookupLead }),
+    io: io('x2-paycheck', { standdown: (...a) => m.coex.standdownActive(...a), lookupLead, payCheck }),
   });
   m.sketch._setDepsForTest({
     io: io('x2-sketch', {

@@ -165,15 +165,22 @@ console.info(`full server on :${PORT}, local test DB ${dbInfo.restUrl}, business
   check('webhook: unsigned Meta message refused (403)', r.status === 403, `status ${r.status}`);
 }
 
-// 6b. A new number writes the site's opening text → code + questionnaire link
+// 6b. A new number writes the site's opening text → the welcome without a code ([חדש 1], flowchart 23.12), and
+// the code + questionnaire link only after "יאללה, מתחילים" ([חדש 30])
 {
   world.lead = null; world.contact = null; world.xState = null;
   const m = since();
   const r = await inbound(text('היי, אשמח להתחיל את השאלון'));
-  await waitFor(() => rec.wa.slice(m.wa).some((w) => w.body?.template?.name === 'login_code'), 6000); // the code comes after the opening text
+  await waitFor(() => rec.wa.length > m.wa, 6000);
+  await settle(1000);
   const n = newer(m);
   check('inbound text (new lead): fast ack 200', r.status === 200 && r.body?.status === 'received', JSON.stringify(r.body));
-  check('inbound text (new lead): portal asked for a code', n.po.some((p) => p.path === '/bot/x/code'), n.po.map((p) => p.path).join(','));
+  check('inbound text (new lead): no code before the start tap', !n.po.some((p) => p.path === '/bot/x/code'), n.po.map((p) => p.path).join(','));
+  const m2 = since();
+  await inbound(tap('x2:start', 'יאללה, מתחילים', `wamid.sandbox-${waSeq}`));
+  await waitFor(() => rec.wa.slice(m2.wa).some((w) => w.body?.template?.name === 'login_code'), 6000);
+  const t = newer(m2);
+  check('start tap (new lead): portal asked for a code', t.po.some((p) => p.path === '/bot/x/code'), t.po.map((p) => p.path).join(','));
   check('inbound text (new lead): Lizi answered on WhatsApp', n.wa.length > 0, n.wa.map(waText).join(' ‖ ').slice(0, 200));
   check('inbound text (new lead): no server error', !errLines(n).length, errLines(n).join(' ‖ '));
   const xs = count(`x2_sessions where business_id='${BIZ}'`);
@@ -215,7 +222,8 @@ console.info(`full server on :${PORT}, local test DB ${dbInfo.restUrl}, business
   world.contact = { client_ref: 'c-sandbox', client_name: 'עסק בדיקה', contact_name: 'דיוה' };
   world.lead = { status: 'x2_sketches_sent' }; world.xState = { status: 'x2_sketches_sent' };
   const m = since();
-  await inbound(text('מתי הסקיצות יהיו מוכנות?'));
+  // A free question (a status question is answered by fixed code since 23.12, without the model).
+  await inbound(text('יש לכם המלצה לצבע של הכפתורים באתר?'));
   await settle(2500);
   Date.now = realNow; // back: the DB stamps rows with its own clock, and the agent's turn compares to it
   const n = newer(m);
@@ -231,7 +239,7 @@ console.info(`full server on :${PORT}, local test DB ${dbInfo.restUrl}, business
   const model = rec.blocked.filter((b) => /anthropic/.test(b)).length;
   check('paid client text: after the quiet window the client agent ran', model > 0 || n2.wa.length > 0, `${model} model calls (blocked), ${n2.wa.length} WhatsApp`);
   check('paid client text: model down → the customer or Diva hears of it (no silence)', n2.wa.length > 0 || n2.tg.length > 0,
-    `WhatsApp: ${n2.wa.map(waText).join(' ‖ ').slice(0, 160) || '—'} · Telegram: ${n2.tg.length} · errors: ${errLines(n2).join(' ‖ ').slice(0, 200)}`);
+    `WhatsApp: ${n2.wa.map(waText).join(' ‖ ').slice(0, 160) || '—'} · Telegram: ${n2.tg.length} ${n2.tg.map((t) => JSON.stringify(t)).join(' ‖ ').slice(0, 300)} · logs: ${n2.logs.join(' ‖ ').slice(-300)} · errors: ${errLines(n2).join(' ‖ ').slice(0, 200)}`);
 }
 
 // 6f. A message from Booster (the x2_message webhook), through studioAuth as in production

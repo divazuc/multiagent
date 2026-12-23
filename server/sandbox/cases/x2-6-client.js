@@ -8,11 +8,21 @@ const client = (extra = {}) => W({ xState: XSTATE, ...extra });
 
 export default [
   {
-    id: 'x2-68', row: 'live', name: '"השינוי מוכן" ואז "כן, לפרסם": "תודה! העברתי לדיוה" ושורה אלייך',
+    id: 'x2-68', row: 'live', name: '"השינוי מוכן" ואז "כן, לפרסם": נרשם בבוסטר ו"תודה! העברתי לדיוה"; לחיצה שנייה: בלי שורה',
     world: client(), steps: [
       enter(),
       { stage: 'revisions', tick: HOUR, booster: EV.change_ready, expect: { buttons: ['x2c:publish', 'x2c:notes'] } },
-      { tap: ['x2c:publish', 'כן, לפרסם'], notBuilt: FLOW.deadButtons, expect: { text: 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.', diva: true } },
+      // Booster's /api/bot/x2/change (c93f5a17 row 6) takes the answer: no line to Diva.
+      { tap: ['x2c:publish', 'כן, לפרסם'], expect: { text: 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.', booster: 'sendX2Change', diva: false } },
+      { tap: ['x2c:publish', 'כן, לפרסם'], context: 'prev', expect: { answered: true, diva: false } },
+    ],
+  },
+  {
+    id: 'x2-127', row: 'live', name: '"כן, לפרסם" כשבוסטר למטה: אותה תשובה ושורה אלייך',
+    world: client(), steps: [
+      enter(),
+      { stage: 'revisions', tick: HOUR, booster: EV.change_ready, expect: { buttons: ['x2c:publish', 'x2c:notes'] } },
+      { fail: { booster: 'down' }, tap: ['x2c:publish', 'כן, לפרסם'], cell: 'down', expect: { text: 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.', booster: 'sendX2Change', diva: true } },
     ],
   },
   {
@@ -20,7 +30,9 @@ export default [
     world: client(), steps: [
       enter(),
       { stage: 'revisions', tick: HOUR, booster: EV.change_ready, expect: { answered: true } },
-      { tap: ['x2c:notes', 'יש הערות'], notBuilt: FLOW.deadButtons, expect: { match: '^מה לשנות באתר\\?' } },
+      { tap: ['x2c:notes', 'יש הערות'], expect: { match: '^מה לשנות באתר\\?' } },
+      // The next text is the notes of that change: to Booster (/api/bot/x2/change, action notes), then "העברתי לדיוה".
+      { say: 'הכפתור למטה צריך להיות ירוק', expect: { key: 'x2-sketch.SKETCH_FAILED', booster: 'sendX2Change' } },
     ],
   },
   {
@@ -28,8 +40,8 @@ export default [
     world: client(), steps: [
       enter(),
       { ...live, booster: EV.change_live, expect: { buttons: ['x2c:ok', 'x2c:note'] } },
-      { tap: ['x2c:ok', 'מאושר'], notBuilt: FLOW.deadButtons, expect: { key: 'X2_WAIT_OK' } },
-      { tap: ['x2c:note', 'יש הערה'], notBuilt: FLOW.deadButtons, expect: { match: '^מה לשנות באתר\\?' } },
+      { tap: ['x2c:ok', 'מאושר'], expect: { key: 'X2_WAIT_OK' } },
+      { tap: ['x2c:note', 'יש הערה'], expect: { match: '^מה לשנות באתר\\?' } },
     ],
   },
   {
