@@ -44,7 +44,7 @@ export default [
     world: W({ xState: XSTATE }), steps: [
       enter(),
       { tick: 11 * MIN, tap: ['x2:start', 'יאללה, מתחילים'], expect: { back: 'link', codes: 2 } },
-      { stage: 'pay', tick: HOUR, booster: EV.materials_done, expect: { buttons: ['x2:paylink', 'x2:question'] } },
+      { stage: 'pay', tick: HOUR, booster: EV.materials_done, expect: { buttons: ['x2:paylink', 'x2:fix', 'x2:question'] } },
       { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], expect: { back: 'link', codes: 3 } },
       { stage: 'paid', tick: HOUR, booster: EV.paid_confirm, expect: { buttons: ['x2p:go', 'x2p:more'] } },
       { tap: ['x2p:go', 'מאושר, נצא לדרך'], expect: { key: 'X2_CONFIRM_STARTED' } },

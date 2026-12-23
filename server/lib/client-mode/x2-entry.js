@@ -40,7 +40,7 @@ import { SKETCH_FAILED } from './x2-sketch.js';
 import {
   x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT,
-  WELCOME_BUTTONS, RESEND_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER, X2_ALL_GOOD,
+  WELCOME_BUTTONS, RESEND_BUTTONS, X2_PAY_READY_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER, X2_ALL_GOOD,
   X2_FREE_TEXT, MENU_BUTTONS, stageOf, paidStatusText, X2_PAY_CHECKING, claimsPaid,
 } from './x2-texts.js';
 
@@ -396,7 +396,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   // 4. The code again: an X2 code, "קוד", "לשלוח קוד חדש", "כן, לשלוח קישור", "מתחילים" after the code expired, or a
   //    lead coming back ("אשמח להתחיל את השאלון", "להמשיך", "לשלם"…) — by where the lead stopped (placeOf).
   const lastCodeLive = row.last_code_at && now - Date.parse(row.last_code_at) < CODE_TTL_MS;
-  const explicitCode = tap === 'x2:code' || tap === 'x2:paylink' || asksForCode(text);
+  const explicitCode = tap === 'x2:code' || tap === 'x2:paylink' || tap === X2_BUTTONS.fixAnswer.id || asksForCode(text);
   const comesBack = menuId === 'x2m:resume' || x2 || wantsStart(text) || (!tap && wantsResume(text));
   const wantsCode = explicitCode || comesBack || (tap === 'x2:start' && !lastCodeLive);
   if (tap === 'x2:start' && lastCodeLive) {
@@ -415,7 +415,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     if (place === 'pay') {
       await save();
       const t = X2_FREE_TEXT.x2_materials_done({ name, business: lead.business, price: lead.price });
-      await out.sendButtons({ to: from, text: t, buttons: [X2_BUTTONS.sendPayLink, X2_BUTTONS.question], businessId });
+      await out.sendButtons({ to: from, text: t, buttons: X2_PAY_READY_BUTTONS, businessId });
       return 'pay_ready';
     }
     if (place === 'paid') {

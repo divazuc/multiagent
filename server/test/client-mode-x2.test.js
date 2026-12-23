@@ -581,7 +581,7 @@ test('come back: questionnaire full, not paid → the pay-ready script with "כ�
   const reply = w.sent.at(-1);
   assert.equal(reply.text, texts.X2_FREE_TEXT.x2_materials_done({ name: 'דיוה', business: 'סטודיו בדיקה', price: 199 }));
   assert.match(reply.text, /נשאר רק התשלום הראשון: 199 ₪ \+ מע"מ לחודש/);
-  assert.deepEqual(reply.buttons.map((b) => [b.id, b.title]), [['x2:paylink', 'כן, לשלוח קישור'], ['x2:question', 'יש לי שאלה']]);
+  assert.deepEqual(reply.buttons.map((b) => [b.id, b.title]), [['x2:paylink', 'כן, לשלוח קישור'], ['x2:fix', 'לתקן תשובה'], ['x2:question', 'יש לי שאלה']]);
   assert.equal(w.codeCalls.length, 1);                 // no code yet
   await w.say(tap('x2:paylink', 'כן, לשלוח קישור'));
   assert.equal(w.sent.at(-2).text, texts.x2Resume({ link: 'https://divazuc.com/express/questionnaire', newCode: true }));
@@ -594,7 +594,7 @@ test('come back: other wordings of a full questionnaire ("להמשיך", "לשל
     const w = world({ lead: { status: 'x2_materials_done', requiredMissing: [], price: 349 } });
     await welcomedYesterday(w);
     await w.say(txt(t));
-    assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), ['x2:paylink', 'x2:question'], t);
+    assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), ['x2:paylink', 'x2:fix', 'x2:question'], t);
   }
 });
 

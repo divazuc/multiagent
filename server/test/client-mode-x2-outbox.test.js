@@ -348,7 +348,7 @@ test('a change request\'s updates outside the 24 hours: the template of the stat
   assert.deepEqual(w.sent.at(-1).buttonParams.map((b) => b.value), ['x2m:menu', 'x2m:ok']);
 });
 
-test('add-on pay and paid: Diva\'s approved wording (17.12), no buttons, the voice line — free text or template', async () => {
+test('add-on pay and paid: Diva\'s approved wording (17.12), "לא עכשיו" under the link (23.12), the voice line — free text or template', async () => {
   const w = world({ lastInbound: new Date(T0 - HOUR).toISOString() });
   const lead = { phone: PHONE, name: 'דיוה אוסט', status: 'x2_live' };
   await w.push('x2_addon_pay', { lead });
@@ -359,7 +359,8 @@ test('add-on pay and paid: Diva\'s approved wording (17.12), no buttons, the voi
     '5 העדכונים לניצול תוך 60 יום מרגע התשלום. ברגע שהתשלום עובר, החבילה מתרחבת.',
     'אפשר גם לכתוב או להקליט הודעה קולית.',
   ].join('\n'));
-  assert.equal(w.sent.at(-1).buttons, undefined);
+  // "לא עכשיו" under the link (flowchart stage 17, tester 4b #27).
+  assert.deepEqual(w.sent.at(-1).buttons, [{ id: 'x2a:later', title: 'לא עכשיו' }]);
   await w.push('x2_addon_pay', { lead, params: { addon: 'סקיצה נוספת', price: 99, link: 'https://p/x', pack: false } });
   assert.match(w.sent.at(-1).text, /הסכום: 99 ₪ \+ מע"מ, תשלום חד-פעמי\.\nמיד אחרי התשלום מתחילים לעבוד על זה\.\nאפשר גם/);
   await w.push('x2_addon_pay', { lead, params: { addon: 'כתובת לאתר (דומיין)', price: 100, link: 'https://p/y', yearly: true } });
@@ -374,7 +375,7 @@ test('add-on pay and paid: Diva\'s approved wording (17.12), no buttons, the voi
   ].join('\n'));
   assert.deepEqual(w.sent.at(-1).buttons.map((b) => [b.id, b.title]), [['x2s:1', 'סקיצה 1'], ['x2s:2', 'סקיצה 2']]);
   await w.push('x2_addon_pay', { lead, params: { addon: 'בלוג', addon_key: 'blog', price: 290, link: 'https://p/b' } });
-  assert.equal(w.sent.at(-1).buttons, undefined);
+  assert.deepEqual(w.sent.at(-1).buttons, [{ id: 'x2a:later', title: 'לא עכשיו' }]);
   assert.match(w.sent.at(-1).text, /מיד אחרי התשלום מתחילים לעבוד על זה\.\nאפשר גם/);
 
   await w.push('x2_addon_paid', { lead });

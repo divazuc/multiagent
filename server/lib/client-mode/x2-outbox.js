@@ -87,7 +87,7 @@ export const X2_MESSAGES = {
   },
   x2_materials_done: {
     need: ['package_name', 'price', 'pay_url', 'pay_token'],
-    buttons: [B.sendPayLink, B.question],
+    buttons: [B.sendPayLink, B.fixAnswer, B.question],
     template: (p) => ({
       name: 'x2_materials_done', params: [nm(p), bz(p), String(p.price)],
       buttons: qr(B.sendPayLink, B.question),
@@ -166,7 +166,7 @@ export const X2_MESSAGES = {
     buttons: [],
     // A third sketch (addon_key extra_sketch, spec 2026-12-23): the client can still pick sketch 1 or 2 (x2-sketch.js).
     // Outside the window the approved x2_addon_pay template, without buttons.
-    buttonsOf: (p) => (extraSketch(p) && !p.pack ? [B.sketch1, B.sketch2] : []),
+    buttonsOf: (p) => (extraSketch(p) && !p.pack ? [B.sketch1, B.sketch2] : [B.payLater]),
     template: (p) => ({
       name: p.pack ? 'x2_addon_pay_pack' : p.yearly ? 'x2_addon_pay_yearly' : 'x2_addon_pay',
       params: [firstName(p), String(p.addon).trim(), String(p.link).trim(), String(Number(p.price))],

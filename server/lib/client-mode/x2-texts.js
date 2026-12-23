@@ -138,6 +138,11 @@ export const X2_BUTTONS = {
   later: { id: 'x2:later', title: 'להתחיל מחדש בהמשך' },
   extend: { id: 'x2:extend', title: 'להאריך ב-3 ימים' },
   sendPayLink: { id: 'x2:paylink', title: 'כן, לשלוח קישור' },
+  // [תרשים 23.12 14:35] buttons of the approved flowchart (tester 4b #21, #27), titles word for word from it:
+  // "לתקן תשובה" under "מוכן לתשלום" (stage 5) → the questionnaire link and a code, as "לשלוח קוד חדש";
+  // "לא עכשיו" under an add-on's payment link (stage 17) → "בסדר גמור. אני כאן אם תצטרכו משהו."
+  fixAnswer: { id: 'x2:fix', title: 'לתקן תשובה' },
+  payLater: { id: 'x2a:later', title: 'לא עכשיו' },
   noThanks: { id: 'x2p:no', title: 'לא, מחכים לסקיצות' },
   addMaterials: { id: 'x2p:add', title: 'שליחת חומרים' },
   // After payment, before the sketches start (16.12): the client confirms in WhatsApp.
@@ -433,6 +438,8 @@ export const X2_PAY_CHECKING = 'תודה! אני בודקת שהתשלום נק�
 // code, which open the questionnaire's summary and from there the payment page.
 export const X2_PAY_NOT_FOUND = 'התשלום עוד לא נקלט אצלנו, אז ננסה שנית. לשלוח לכם שוב את הקישור? משם ממשיכים לדף התשלום.';
 export const X2_PAY_NOT_FOUND_BUTTONS = [X2_BUTTONS.sendPayLink, X2_BUTTONS.question];
+// "מוכן לתשלום" (stage 5 of the flowchart): send the link · fix an answer · a question.
+export const X2_PAY_READY_BUTTONS = [X2_BUTTONS.sendPayLink, X2_BUTTONS.fixAnswer, X2_BUTTONS.question];
 // The client says they paid while Booster waits for the confirm: the closing lines of x2PaidConfirm, Diva's 16.12 wording.
 export const X2_PAID_CONFIRM_AGAIN = [
   'התשלום התקבל, תודה!',

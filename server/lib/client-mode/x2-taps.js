@@ -30,6 +30,7 @@ const ANSWERS = {
 // already started. Asked by the gate in the client path, after the confirm wait had its turn.
 const CLIENT_ANSWERS = {
   [B.confirmStart.id]: { text: X2_CONFIRM_ALREADY },
+  [B.payLater.id]: { text: X2_WAIT_OK }, // "לא עכשיו" under an add-on's payment link (stage 17)
 };
 
 export function x2Tap(message, { client = false } = {}) {

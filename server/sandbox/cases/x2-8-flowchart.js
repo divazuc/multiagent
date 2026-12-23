@@ -108,7 +108,7 @@ export default [
     world: W(), steps: [
       enter(),
       { ...pay, tick: HOUR, booster: EV.materials_done, notBuilt: F('שלב 5', 'הכפתור החדש "לתקן תשובה"'), expect: { titles: PAY_BUTTONS } },
-      { tap: ['fl:pay:fix', 'לתקן תשובה'], notBuilt: F('שלב 5', '"לתקן תשובה" → שלב 2'), expect: { back: 'link' } },
+      { tap: ['x2:fix', 'לתקן תשובה'], notBuilt: F('שלב 5', '"לתקן תשובה" → שלב 2'), expect: { back: 'link' } },
       { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], notBuilt: F('שלב 6 [חדש 3]', 'קישור לתשלום עם "חזרה לשיחה בוואטסאפ"'), expect: { match: 'בסיום לוחצים שם על "חזרה לשיחה בוואטסאפ"', titles: ['לשלוח קוד חדש', 'יש לי שאלה'] } },
     ],
   },

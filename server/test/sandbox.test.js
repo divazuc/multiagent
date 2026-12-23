@@ -184,7 +184,7 @@ test('world: a fresh world forgets the last one, the clock moves and the stage r
   b.tick(10 * 3600e3);
   assert.equal(b.now(), T0 + 10 * 3600e3);
   await b.say('היי ליזי, אשמח להתחיל את השאלון של חבילות אקספרס');
-  assert.deepEqual(b.sent.at(-1).buttons?.map((x) => x.id), ['x2:paylink', 'x2:question']);
+  assert.deepEqual(b.sent.at(-1).buttons?.map((x) => x.id), ['x2:paylink', 'x2:fix', 'x2:question']);
   clean(b);
 });
 
