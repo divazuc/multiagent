@@ -53,6 +53,8 @@ export const UNSURE_GAP_MS = 30 * 60 * 1000;    // the "not sure" sentence once 
 export const SESSION_DAYS = 30;                 // a lead is purged on day 30 (spec §9)
 export const EXTEND_DAYS = 3;                   // the one extension before the purge (decisions 02.12)
 export const DEFAULT_QUESTIONNAIRE_URL = 'https://divazuc.com/express/questionnaire';
+// The x2_sessions columns of 2026-12-24-x2-flow-state.sql (the flowchart of 23.12).
+export const FLOW_COLUMNS = ['talk_diva_at', 'talk_diva_sent_at', 'diva_question_at', 'diva_wait_at', 'unclear_count', 'ask_at'];
 
 // Booster statuses of an express lead before payment: still Lizi's X2 flow.
 // From x2_paid on the lead is a portal contact and reaches client mode.
@@ -273,7 +275,16 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     unclear_count: session?.unclear_count ?? 0,
     ask_at: session?.ask_at ?? null, // "יש לי שאלה": a voice or a photo right after it is the question
   };
-  const save = async () => { try { await store.saveSession(row); } catch (e) { console.error('[x2] session save failed:', e.message); } };
+  // Before 2026-12-24-x2-flow-state.sql runs, the new columns are missing and the whole upsert would fail: then the
+  // row is saved again without them, so the opt-out, the code clock and the rest are always kept.
+  const save = async () => {
+    try { await store.saveSession(row); } catch (e) {
+      console.error('[x2] session save failed:', e.message);
+      if (!FLOW_COLUMNS.some((c) => String(e.message ?? '').includes(c))) return;
+      const base = Object.fromEntries(Object.entries(row).filter(([k]) => !FLOW_COLUMNS.includes(k)));
+      try { await store.saveSession(base); } catch (e2) { console.error('[x2] session save (without the flow columns) failed:', e2.message); }
+    }
+  };
   const codeGapOk = !row.last_code_at || now - Date.parse(row.last_code_at) >= CODE_GAP_MS;
   const who = `${name ?? 'ליד חדש'} (${phone})`;
 
