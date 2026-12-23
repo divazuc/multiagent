@@ -61,7 +61,7 @@ test('free reply: a price that is not allowed fails in code; an approved wording
 });
 
 test('book judge: fail and "no rule" are read from the model; no rule → a question to Diva', async () => {
-  const fail = fakeModel({ verdict: 'fail', rule: 'העברתי לדיוה', reason: 'כתוב "בדקתי עם דיוה"', proposed: 'העברתי לדיוה' });
+  const fail = fakeModel({ verdict: 'fail', rule: 'העברתי לדיוה', reason: 'כתוב "בדקתי עם דיוה"', impact: 'הלקוח חושב שדיוה כבר בדקה', proposed: 'העברתי לדיוה' });
   const meter = tester.makeMeter(3);
   const v = await tester.judgeFree({ caseName: 'x', history: [{ who: 'customer', text: 'מתי?' }], reply: 'בדקתי עם דיוה', book: 'ספר', meter, create: fail.create });
   assert.equal(v.verdict, 'fail');
@@ -170,4 +170,9 @@ test('runCase 4ב: a voice step carries its transcript, a "note" verdict is a no
   assert.match(note.calls[0].messages[0].content, /התמלול: לשנות את שעות הפתיחה/);
   assert.equal(r.pass, true, r.failures.join('\n'));
   assert.equal(r.wording.length, 1);
+});
+
+test('judgeFree 4ב: a "fail" with no effect on the customer is a note', async () => {
+  const m = fakeModel({ verdict: 'fail', rule: 'אף פעם לא "אנחנו"', reason: '"שנעשה"', impact: '', proposed: 'שאעשה' });
+  assert.equal((await tester.judgeFree({ caseName: 'x', reply: 'מה תרצו שנעשה?', book: 'ספר', create: m.create })).verdict, 'note');
 });
