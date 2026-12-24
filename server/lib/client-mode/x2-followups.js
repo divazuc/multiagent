@@ -80,7 +80,8 @@ export function _realDbWith(supabase) {
         .eq('session_id', waPhone(phone)).eq('direction', 'in').gte('created_at', since).limit(50);
       if (error) throw error;
       const { wantsOptOut } = await import('./x2-entry.js');
-      return (data ?? []).some((r) => wantsOptOut(r.text));
+      // A full page is not read through: fail closed, no reminder.
+      return (data ?? []).length >= 50 || (data ?? []).some((r) => wantsOptOut(r.text));
     },
     async setSession(businessId, phone, patch) {
       const { data, error } = await supabase.from('x2_sessions').update(patch).eq('business_id', businessId).eq('phone', phone).select('phone');

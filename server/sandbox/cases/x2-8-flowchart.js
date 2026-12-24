@@ -312,7 +312,9 @@ export default [
     world: W(), steps: [
       enter(),
       { ...filling, tick: HOUR, say: 'היי', expect: { answered: true } },
-      { say: 'רגע', notBuilt: F('עוד מקרים', 'כמה הודעות ברצף: תשובה אחת'), expect: { silent: true } },
+      { say: 'רגע', expect: { silent: true } },
+      // after a minute it is a second unclear message: [חדש 25]
+      { tick: 2 * MIN, say: 'אממ', expect: { match: 'כדי שלא ניתקע' } },
     ],
   },
   {

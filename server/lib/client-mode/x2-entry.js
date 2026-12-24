@@ -50,6 +50,7 @@ import {
 export const CODE_GAP_MS = 60 * 1000;           // at most one code request a minute
 export const CODE_TTL_MS = 10 * 60 * 1000;      // the template says 10 minutes
 export const UNSURE_GAP_MS = 30 * 60 * 1000;    // the "not sure" sentence once in 30 minutes
+export const BURST_MS = 60 * 1000;              // "כמה הודעות ברצף: תשובה אחת" (flowchart 23.12): a minute after a reminder
 export const SESSION_DAYS = 30;                 // a lead is purged on day 30 (spec §9)
 export const EXTEND_DAYS = 3;                   // the one extension before the purge (decisions 02.12)
 export const DEFAULT_QUESTIONNAIRE_URL = 'https://divazuc.com/express/questionnaire';
@@ -636,6 +637,9 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   //    an old "כן, אוסיף" / "כן, אכתוב" goes to Diva, with the approved short thanks (tester 4b #2).
   const recent = row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS;
   const what = (text || `(${message?.type ?? 'הודעה'})`).slice(0, 300);
+  // Several messages in a row (flowchart 23.12, x2-119): the reminder just sent answers them all — no second one, and
+  // it is not a second unclear message ([חדש 25] is for one written after the reminder was read).
+  if (recent && row.unclear_count > 0 && now - Date.parse(row.last_unsure_at) < BURST_MS) return 'burst';
   if (recent && row.unclear_count === -1) {
     row.unclear_count = 0;
     await save();
