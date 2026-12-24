@@ -662,7 +662,38 @@ const ops = {
       return { url: `${base}/oauth/google/start?state=${state}`, code: null };
     }
   },
+
+  // ── The Lizi tester screen (tab "בוחן ליזי", lib/lizi-tester.js) ─────────
+  // Admin key only — index.js checks it for every tester* op even when
+  // STUDIO_AUTH_REQUIRED is off (Diva 23.12: "גישה רק בכניסה של דיוה").
+  async testerRuns() {
+    const { listRuns } = await import('./lizi-tester.js');
+    return listRuns();
+  },
+
+  async testerRun(runId) {
+    const { getRun } = await import('./lizi-tester.js');
+    return getRun(runId);
+  },
+
+  async testerCase(runId, caseId) {
+    const { getCase } = await import('./lizi-tester.js');
+    return getCase(runId, caseId);
+  },
+
+  async testerSaveFlag(flag) {
+    const { saveFlag } = await import('./lizi-tester.js');
+    return saveFlag(flag ?? {});
+  },
+
+  async testerSetFlagStatus(flagId, status) {
+    const { setFlagStatus } = await import('./lizi-tester.js');
+    return setFlagStatus(flagId, status);
+  },
 };
+
+// The tester* ops always need the admin key (see above).
+export const isAdminOnlyOp = (fn) => typeof fn === 'string' && fn.startsWith('tester');
 
 export async function runStudioOp(fn, args) {
   const handler = ops[fn];

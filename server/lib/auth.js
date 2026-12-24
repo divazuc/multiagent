@@ -24,6 +24,17 @@ const PUBLIC_PREFIXES = ['/portal/', '/oauth/', '/c/', '/meeting/', '/client-dra
 
 let warnedOff = false;
 
+// The admin key itself, whatever STUDIO_AUTH_REQUIRED says — for surfaces that
+// must be Diva's only (the tester screen). No ADMIN_API_KEY set → refused.
+export function hasAdminKey(req) {
+  const key = (req.headers?.authorization ?? '').replace(/^Bearer\s+/i, '');
+  const expected = process.env.ADMIN_API_KEY ?? '';
+  try {
+    return !!expected && key.length === expected.length &&
+      crypto.timingSafeEqual(Buffer.from(key), Buffer.from(expected));
+  } catch { return false; }
+}
+
 export function studioAuth(req, res, next) {
   if (process.env.STUDIO_AUTH_REQUIRED !== 'true') {
     if (!warnedOff) {

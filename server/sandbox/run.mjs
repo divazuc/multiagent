@@ -78,7 +78,7 @@ async function loadCases() {
   return only ? all.filter((c) => c.id === only) : all;
 }
 
-const { runCase, makeMeter, variantsOf, approvedTexts, loadBook, expressRules, withExpressRules } = await import('./tester.js');
+const { runCase, makeMeter, variantsOf, approvedTexts, loadBook, expressRules, withExpressRules, recommendations } = await import('./tester.js');
 const { gradeConversation } = await import('../lib/client-mode/eval.js');
 const { writeReport } = await import('./report.js');
 const OUT = path.join(HERE, 'out');
@@ -120,6 +120,8 @@ while (queue.length) {
   const unwired = guard.blockedAttempts().filter((a) => a.kind === 'unwired');
   if (outbound.length) { r.pass = false; r.notBuilt = false; r.failures.push(`ניסיון יציאה החוצה: ${outbound.map((a) => a.host).join(', ')}`); }
   r.unwired = unwired.map((a) => a.url);
+  // for the studio screen (upload.mjs): how many of its recommendations only Diva can decide
+  r.divaRecs = recommendations([r]).filter((x) => x.fix !== 'self').length;
   results.push(r);
   console.log(`${r.pass ? 'PASS' : r.notBuilt ? 'GAP ' : 'FAIL'}  ${r.id}  ${r.name}`);
   for (const f of r.failures) console.log(`      - ${f}`);
@@ -146,5 +148,6 @@ writeFileSync(path.join(OUT, `round-${round}.json`), JSON.stringify(summary, nul
 const rep = writeReport(summary, OUT);
 console.log(`\n${passed}/${results.length} עברו (${summary.notBuilt} מהנכשלים: עוד לא נבנה${summary.skipped ? ` · ${summary.skipped} לא רצו, תקרת עלות` : ''}) · ${noModel ? 'בלי מודל · ' : ''}$${meter.spent.toFixed(2)} · ${(summary.ms / 1000).toFixed(1)} שניות`);
 console.log(`דוח: sandbox/out/round-${round}.md · sandbox/out/round-${round}.html · ${rep.n.self} לתקן לבד · ${rep.n.diva} לדיוה · ${rep.n.questions} שאלות`);
+console.log(`למסך "בוחן ליזי" ב-WA Studio: node --env-file=.env.local sandbox/upload.mjs --round ${round}`);
 if (results.some((r) => r.failures.some((f) => f.startsWith('ניסיון יציאה')))) process.exit(4);
 process.exit(passed === results.length ? 0 : 1);

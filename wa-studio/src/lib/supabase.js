@@ -7,7 +7,7 @@ import { ARCHETYPE_KEYS, filterStartersForArchetype } from './faq-starters.js'
 const AGENT_BASE = import.meta.env.VITE_AGENT_URL ?? ''
 const RPC_URL = AGENT_BASE ? `${AGENT_BASE}/studio/rpc` : '/api/agent/studio/rpc'
 
-async function rpc(fn, ...args) {
+export async function rpc(fn, ...args) {
   const res = await fetch(RPC_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

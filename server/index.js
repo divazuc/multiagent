@@ -1,7 +1,7 @@
 import express from 'express';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import { studioAuth } from './lib/auth.js';
+import { studioAuth, hasAdminKey } from './lib/auth.js';
 import { normalizeMessage, extractMessageText } from './lib/normalize.js';
 import { loadContext } from './lib/context.js';
 import { saveConversation, saveSetupState } from './lib/db.js';
@@ -92,7 +92,10 @@ app.get('/auth/check', (_req, res) =>
 app.post('/studio/rpc', async (req, res) => {
   const { fn, args } = req.body ?? {};
   try {
-    const { runStudioOp } = await import('./lib/studio.js');
+    const { runStudioOp, isAdminOnlyOp } = await import('./lib/studio.js');
+    if (isAdminOnlyOp(fn) && !hasAdminKey(req)) {
+      return res.status(401).json({ ok: false, error: 'unauthorized' });
+    }
     const result = await runStudioOp(fn, args);
     res.json({ ok: true, result: result ?? null });
   } catch (e) {
