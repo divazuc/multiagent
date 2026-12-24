@@ -107,7 +107,7 @@ function followups({ confirm = [], questions = [], lastInbound = iso(T0 - HOUR),
   let now = T0;
   fu._setDepsForTest({
     now: () => now,
-    env: { LIZI_X2: 'on', LIZI_X2_BUSINESS_ID: BIZ, LIZI_X2_TEMPLATES: approved },
+    env: { LIZI_X2: 'on', LIZI_X2_REMINDERS: 'on', LIZI_X2_BUSINESS_ID: BIZ, LIZI_X2_TEMPLATES: approved },
     db: {
       async confirmWaiting() { return confirm.filter((r) => !r.confirm_reminded_at); },
       async divaQuestions() { return questions.filter((r) => !r.diva_still_at); },
@@ -183,6 +183,13 @@ test('[חדש 43] "כן, להמשיך בתהליך" or outside the window: only 
   const early = followups({ questions: [{ business_id: BIZ, phone: PHONE, diva_question_at: iso(T0 - 20 * HOUR) }] });
   await early.run();
   assert.deepEqual([early.notes.length, early.sent.length], [0, 0]);
+});
+
+test('after "הסר": no reminder; the question still with Diva reaches only Diva', async () => {
+  const out = followups({ confirm: [{ business_id: BIZ, phone: PHONE, confirm_wait_at: iso(T0 - DAY - MIN), opted_out_at: iso(T0 - HOUR) }],
+    questions: [{ business_id: BIZ, phone: PHONE, diva_question_at: iso(T0 - DAY - MIN), opted_out_at: iso(T0 - HOUR) }] });
+  assert.deepEqual(await out.run(), { reminded: 0, still: 0 });
+  assert.deepEqual([out.notes.length, out.sent.length], [1, 0]);
 });
 
 test('off without LIZI_X2', async () => {

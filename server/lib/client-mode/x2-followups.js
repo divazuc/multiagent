@@ -9,7 +9,8 @@
 //            Outside the window nothing goes to the client (the wordings document of 23.12).
 //   [חדש 27] the retries of x2-glitch.js, every minute.
 //
-// Diva in the chat → nothing to the client this round. Off unless LIZI_X2=on. Before
+// Diva in the chat → nothing to the client this round; after "הסר" (opted_out_at) never. Off unless LIZI_X2=on and
+// LIZI_X2_REMINDERS=on (the switch of Booster's reminders, x2-outbox.js). Before
 // wa-studio/docs/sql/2026-12-24-x2-flow-state.sql runs, the reads fail and are logged: nothing goes out.
 
 import { waPhone, inWindow } from './updates.js';
@@ -93,7 +94,7 @@ const who = (row) => `${row.name ?? 'לקוח/ה'} (${row.phone})`;
 async function confirmReminders({ db, out, businessId, env, now }) {
   let sent = 0;
   for (const row of await db.confirmWaiting(businessId)) {
-    if (now - Date.parse(row.confirm_wait_at) < CONFIRM_REMIND_MS) continue;
+    if (now - Date.parse(row.confirm_wait_at) < CONFIRM_REMIND_MS || row.opted_out_at) continue;
     const to = waPhone(row.phone);
     if (await out.standdown(to, { businessId }).catch(() => false)) continue; // Diva is in the chat: next round
     if (!(await db.markOnce(row, 'confirm_reminded_at', new Date(now).toISOString(), 'confirm_wait_at'))) continue;
@@ -128,7 +129,7 @@ async function divaStill({ db, out, businessId, now }) {
     const going = Boolean(row.diva_go_at);
     const question = row.diva_question ? `: "${String(row.diva_question).slice(0, 300)}"` : '';
     await out.notify(`⏳ ליזי · ${who(row)} מחכה לתשובה שלך מאתמול${question}. בחר/ה: ${going ? 'ממשיך בינתיים' : row.diva_wait_at ? 'מחכה לך' : 'עוד לא בחר/ה'}.`);
-    if (going) continue;
+    if (going || row.opted_out_at) continue; // "הסר": Diva's line only
     const lastIn = await db.lastInbound(businessId, row.phone, row.last_inbound_at).catch(() => row.last_inbound_at ?? null);
     if (!inWindow(lastIn, now)) continue; // outside the window nothing to the client (no template for it)
     if (await out.standdown(to, { businessId }).catch(() => false)) continue;
@@ -143,7 +144,7 @@ export async function runX2Followups(now = deps.now?.() ?? Date.now()) {
   const env = deps.env ?? process.env;
   const businessId = env.LIZI_X2_BUSINESS_ID;
   const res = { reminded: 0, still: 0 };
-  if (env.LIZI_X2 !== 'on' || !businessId) return res;
+  if (env.LIZI_X2 !== 'on' || env.LIZI_X2_REMINDERS !== 'on' || !businessId) return res;
   const db = await getDb();
   const out = await io();
   try { res.reminded = await confirmReminders({ db, out, businessId, env, now }); } catch (e) { console.error('[x2-followups] [12] failed:', e.message); }

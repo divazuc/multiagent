@@ -276,7 +276,10 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     // [חדש 27]: a paying express client (Booster says so, or Booster cannot be read either) gets "יש אצלי תקלה קטנה",
     // and the message is tried again after 1, 5 and 15 minutes (x2-glitch.js). A lead before payment: Lizi of the
     // express, as before (its flow needs no portal).
-    if (await paidOrUnknown(from)) {
+    // "הסר" never waits: the opt-out needs no portal and must not be lost with a wait.
+    const { wantsOptOut } = await import('./x2-entry.js');
+    const optOut = message?.interactive?.button_reply?.id === 'x2:optout' || wantsOptOut(message?.text?.body);
+    if (!optOut && await paidOrUnknown(from)) {
       try {
         await (glitchFn ?? (await import('./x2-glitch.js')).holdGlitch)({ phoneNumberId, from, message, profileName, businessId: biz.id, reason: e.message }, now);
         return true;

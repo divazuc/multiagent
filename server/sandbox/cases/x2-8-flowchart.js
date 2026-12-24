@@ -251,6 +251,8 @@ export default [
     world: W(), steps: [
       enter(),
       { ...live, tick: HOUR, fail: { portal: 'down' }, say: 'מה מצב הבקשה שלי?', cell: 'down', notBuilt: F('עוד מקרים [חדש 27]', 'תקלה'), expect: { match: 'יש אצלי תקלה קטנה. אני ממשיכה לנסות' } },
+      // "הסר" never waits for the portal (the security review of 24.12): it is handled at once, no second "תקלה".
+      { fail: { portal: 'down' }, say: 'הסר', expect: { answered: true, notMatch: 'יש אצלי תקלה קטנה' } },
     ],
   },
   {
