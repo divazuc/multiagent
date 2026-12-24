@@ -110,6 +110,36 @@ export default [
       { tick: MIN, say: 'אני רוצה לדבר עם דיוה', cell: 'diva', expect: { answered: true } },
     ],
   },
+  // "כמה אקבל בחזרה?" in the middle of the cancel confirmation (tester x2-74 turn 4): a fixed answer by the client's
+  // real state, then the same question with the same buttons — never the model, never an amount.
+  {
+    id: 'x2-154', row: 'cancel', name: 'בתוך 30 הימים: "כמה אקבל בחזרה?" ו"מתי יחזור הכסף?" — החזר מלא בתוך 14 יום, ושוב שאלת האישור עם הכפתורים',
+    world: client(), steps: [
+      enter(),
+      { ...live, row: ['x2m:bill:cancel', 'לבטל את המנוי'], expect: { buttons: ['x2x:yes', 'x2x:no'] } },
+      { tick: MIN, say: 'כמה אקבל בחזרה?', cell: 'price', expect: { match: '^אפשר לקבל החזר מלא עד .*בתוך 14 יום[\\s\\S]*מאשרים את הביטול\\?$', buttons: ['x2x:yes', 'x2x:no'], diva: false } },
+      { tick: MIN, say: 'ותוך כמה זמן יחזור הכסף?', cell: 'free', expect: { match: 'בתוך 14 יום[\\s\\S]*מאשרים את הביטול\\?$', buttons: ['x2x:yes', 'x2x:no'], diva: false } },
+      { tap: ['x2x:yes', 'כן, לבטל ולקבל החזר'], viaAgent: true, expect: { answered: true } },
+    ],
+  },
+  {
+    id: 'x2-155', row: 'cancel', name: 'אחרי 30 הימים: "כמה אקבל בחזרה?" — מתי הסתיימה תקופת ההחזר, ושוב "לבטל את המנוי?" עם הכפתורים',
+    world: client({ xState: { ...XSTATE, refund_until: '2026-11-01', paid_at: '2026-10-02' } }), steps: [
+      enter(),
+      { ...live, row: ['x2m:bill:cancel', 'לבטל את המנוי'], expect: { buttons: ['x2x:yes', 'x2x:no'] } },
+      { tick: MIN, say: 'רגע, כמה אקבל בחזרה?', cell: 'price', expect: { match: '^תקופת ההחזר המלא הסתיימה ב-1\\.11\\.2026\\.[\\s\\S]*לבטל את המנוי\\?$', buttons: ['x2x:yes', 'x2x:no'], diva: false } },
+    ],
+  },
+  {
+    id: 'x2-156', row: 'cancel', name: 'ההחזר כבר נוצל: "האם מקבלים החזר?" — "ניתן פעם אחת בלבד, והוא כבר נוצל", ושוב "לבטל את המנוי?"',
+    world: client({ xState: { ...XSTATE, refund_used: true, refund_until: null } }), steps: [
+      enter(),
+      { ...live, row: ['x2m:bill:cancel', 'לבטל את המנוי'], expect: { buttons: ['x2x:yes', 'x2x:no'] } },
+      { tick: MIN, say: 'האם מקבלים החזר כספי?', cell: 'price', expect: { match: '^ההחזר המלא ב-30 הימים הראשונים ניתן פעם אחת בלבד, והוא כבר נוצל\\.[\\s\\S]*לבטל את המנוי\\?$', buttons: ['x2x:yes', 'x2x:no'], diva: false } },
+    ],
+  },
+  // The state no approved wording covers (the window closed while the question waited, the state unreadable): the
+  // sandbox cannot move the state between the two turns — test/client-mode-x2-refund-question.test.js covers it.
   {
     id: 'x2-75', row: 'live', name: 'בקשה גדולה מהמכסה (הודעה מבוסטר): "רק הראשון" נשלח לבוסטר, לחיצה שנייה "כבר קיבלתי"',
     world: client(), steps: [

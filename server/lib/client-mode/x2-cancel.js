@@ -129,3 +129,52 @@ export function cancelLine(who, { until, paidAt = null, business = null, used = 
     `הלקוח/ה קיבל/ה: "לא יהיו חיובים נוספים בהוראת הקבע. המנוי שלכם פעיל עד ${dateText(until)}". אחרי התאריך: להוריד את האתר.`,
   ].join('\n');
 }
+
+// "כמה אקבל בחזרה?" / "מתי יחזור הכסף?" / "האם מקבלים החזר?" in the middle of the cancel confirmation (tester x2-74
+// turn 4, 24.12): a fixed answer, no model. Only facts and wordings already approved — the refund script, refund-yes
+// (14 days, terms 7.2), the menu's "עד מתי החזר מלא" and the [rejoin] once-per-client line — by the client's real state,
+// then the same question with the same buttons. Never an amount or a date that is not known. A state no approved
+// wording covers (the window closed while the question waited, or the state cannot be read) → null: Diva answers.
+const REFUND_WORD = /החזר|בחזרה|יוחזר|יחזור|מוחזר|להחזיר|תחזירו|זיכוי|יזוכה|לזכות|הכסף/;
+const ASKING = /\?|^\s*(?:רגע[\s,]*)?(?:ו?כמה|ו?מתי|ו?האם|ו?איך|תוך כמה|ו?כל ה)|אקבל|נקבל|מקבלים|יחזור|יוחזר|אפשר לקבל/;
+export function asksAboutRefund(message) {
+  const t = String(message ?? '').trim();
+  if (!t || !REFUND_WORD.test(t) || !ASKING.test(t)) return false;
+  if (/להמשיך|להישאר|לא לבטל|התחרטתי/.test(t)) return false;
+  return t !== REFUND_BUTTONS[0].title && t !== CANCEL_BUTTONS[0].title;
+}
+// The approved question itself, without facts Lizi put before it on an earlier turn.
+const QUESTION_START = [REFUND_TEXT.slice(0, 12), CANCEL_SCRIPT.slice(0, 15)];
+export function cancelQuestionOf(text) {
+  const t = String(text ?? '');
+  const at = Math.max(...QUESTION_START.map((s) => t.lastIndexOf(s)));
+  return at > 0 ? t.slice(at) : t;
+}
+const REFUND_WHEN = withoutVoiceLine(scriptOf('refund-yes').text).match(/החזר מלא על דמי המנוי[^.]*?(?=, ואעדכן|\.)/)[0] + '.';
+const REFUND_USED_LINE = REFUND_USED_TEXT.replace(/\s*צריך עוד משהו\?$/, '');
+// The answers, whole (the tester knows an approved wording by its exported text; {תאריך} / [תאריך] = a date the code fills).
+export const REFUND_ANSWER_DATED = `אפשר לקבל החזר מלא עד {תאריך}. ${REFUND_WHEN}\n\n${REFUND_TEXT}`;
+export const REFUND_ANSWER = `${REFUND_WHEN}\n\n${REFUND_TEXT}`;
+export const REFUND_USED_ANSWER = `${REFUND_USED_LINE}\n\n${CANCEL_SCRIPT}`;
+export const REFUND_OVER_ANSWER = `תקופת ההחזר המלא הסתיימה ב-{תאריך}.\n\n${CANCEL_SCRIPT}`;
+// No approved wording for the state: Diva's "not sure" sentence (X2_UNSURE), then the question again.
+export const REFUND_UNSURE_REFUND = `אני לא בטוחה לגבי זה. אבדוק עם דיוה ואחזור אליכם.\n\n${REFUND_TEXT}`;
+export const REFUND_UNSURE_CANCEL = `אני לא בטוחה לגבי זה. אבדוק עם דיוה ואחזור אליכם.\n\n${CANCEL_SCRIPT}`;
+// question: the open question's text; state: the express state now (null = cannot be read).
+export function refundAnswer(question, state, now = Date.now()) {
+  const q = cancelQuestionOf(question);
+  const until = refundUntil(state);
+  if (q.startsWith(QUESTION_START[0])) {
+    // The refund question (asked inside the 30 days). Closed or used since → not covered.
+    if (state && (state.refund_used === true || inRefundWindow(until, now) === false)) return null;
+    const by = until && inRefundWindow(until, now) ? `אפשר לקבל החזר מלא עד ${dateText(until)}. ` : '';
+    return `${by}${REFUND_WHEN}\n\n${q}`;
+  }
+  if (q.startsWith(QUESTION_START[1])) {
+    // The cancel question without a refund: the once-per-client refund already used, or the 30 days over.
+    if (state?.refund_used === true) return `${REFUND_USED_LINE}\n\n${q}`;
+    if (until && inRefundWindow(until, now) === false) return `תקופת ההחזר המלא הסתיימה ב-${dateText(until)}.\n\n${q}`;
+    return null;
+  }
+  return null;
+}

@@ -276,6 +276,21 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     // what is refunded, what is deleted) — Lizi sends it again with the same buttons, never "מה הכוונה?".
     reply = openQ.args.text;
     buttons = openQ.args.buttons;
+  } else if (x2Biz && openQ?.ids?.has('x2x:yes') && (await import('./x2-cancel.js')).asksAboutRefund(message)) {
+    // "כמה אקבל בחזרה?" in the middle of a cancel confirmation (tester x2-74 turn 4): a fixed answer from the approved
+    // facts by the client's real state, then the same question with its buttons. No approved wording for the state →
+    // Diva's "not sure" sentence, the question to her, and the question again.
+    const C = await import('./x2-cancel.js');
+    let state = null;
+    try { state = await (deps.menus ?? await import('./x2-menus.js')).expressState(from); } catch { state = null; }
+    const text = C.refundAnswer(openQ.args.text, state, now);
+    buttons = openQ.args.buttons;
+    if (text) reply = text;
+    else {
+      reply = `${x2Texts.X2_UNSURE}\n\n${C.cancelQuestionOf(openQ.args.text)}`;
+      const { notifyDiva, KIND } = await import('./notify.js');
+      await notifyDiva({ kind: KIND.question, client: who, text: `💸 ${who} (…${String(from).slice(-4)}) שאל/ה באמצע אישור הביטול: "${message.slice(0, 300)}". אין לליזי נוסח מאושר למצב שלו/ה (${state ? 'תקופת ההחזר נסגרה או שההחזר נוצל מאז השאלה' : 'מצב הלקוח לא נקרא מבוסטר'}), ולכן כדאי לענות לו/ה בעצמך. ליזי חזרה על שאלת האישור.` }, { sendTelegram }).catch(() => {});
+    }
   } else if (x2Biz && STATUS_Q.test(message) && (status = await expressStatus(from))) {
     // "מתי זה מוכן?" / "מה עם הסקיצות?" / "מה המצב?" (tester 4b #3): never "no open request" or "not sure".
     // The sketches in the works (stage 3) → the approved "the work on the sketches already started"; any other
