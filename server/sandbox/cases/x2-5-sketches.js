@@ -52,7 +52,10 @@ export default [
     id: 'x2-61', row: 'sketches', name: '"סקיצה נוספת ב-99 ₪": הזמנה וקישור לתשלום, עם דרך חזרה לסקיצות 1 ו-2',
     world: W(), steps: [
       enter(), ready,
-      { tap: ['x2s:extra', 'סקיצה נוספת ב-99 ₪'], notBuilt: FLOW.extraSketch, expect: { answered: true, back: ['x2s:1', 'x2s:2'] } },
+      { tap: ['x2s:extra', 'סקיצה נוספת ב-99 ₪'], expect: { key: 'x2-sketch.SKETCH_EXTRA_ORDERED' } },
+      // Booster pulls the order and sends the payment link, with sketch 1 · 2 as the way back ([חדש 34]).
+      { booster: ['x2_addon_pay', { name: 'דיוה', addon: 'סקיצה נוספת', addon_key: 'extra_sketch', price: 99, link: 'https://pay.example.com/extra' }], expect: { buttons: ['x2s:1', 'x2s:2'] } },
+      { tap: ['x2s:extra', 'סקיצה נוספת ב-99 ₪'], cell: 'double', expect: { key: 'x2-sketch.SKETCH_EXTRA_AGAIN' } },
     ],
   },
   {
@@ -75,7 +78,7 @@ export default [
     id: 'x2-64', row: 'sketches', name: 'בוסטר לא מקבל את הבחירה: "תודה! העברתי לדיוה" ושורה עם מה שנבחר',
     world: W(), steps: [
       enter(), ready,
-      { fail: { booster: 'error' }, tap: ['x2s:1', 'סקיצה 1'], cell: 'down', notBuilt: FLOW.oldBot, expect: { answered: true, key: 'x2-sketch.SKETCH_FAILED', diva: true } },
+      { fail: { booster: 'error' }, tap: ['x2s:1', 'סקיצה 1'], cell: 'down', expect: { answered: true, key: 'x2-sketch.SKETCH_FAILED', diva: true } },
     ],
   },
   {

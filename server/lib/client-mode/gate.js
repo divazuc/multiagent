@@ -313,6 +313,20 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     if (lead && ACTIVE_EXPRESS_STATUSES.has(lead.status)) return false;
   } catch (e) {
     console.error(`[client-gate] booster lead lookup failed — ${x2 ? 'express' : 'leads pipeline'}:`, e.message);
+    // A tap under "הסקיצות מוכנות" comes only from a paying client (x2-64): the sketch answer, which tells the client
+    // "העברתי לדיוה" and Diva what was chosen when Booster cannot take it — never the lead's reminder.
+    if (x2) {
+      try {
+        const sketch = await import('./x2-sketch.js');
+        const tap = sketch.sketchTap(message);
+        if (tap) {
+          await (sketchTapFn ?? sketch.handleSketchTap)({ businessId: biz.id, from, contact, tap, messageId: message.id ?? `${from}:${now}` });
+          return true;
+        }
+      } catch (e2) {
+        console.error('[client-gate] sketch tap failed (Booster unreadable):', e2.message);
+      }
+    }
     return x2 ? routeX2({ businessId: biz.id, from, message, profileName, asClient: true }) : false;
   }
 

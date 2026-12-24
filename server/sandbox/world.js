@@ -185,7 +185,8 @@ export async function createWorld({
   };
   const fetchXState = async (phone) => { portal.push({ fn: 'xState', args: { phone } }); failIf('portal'); return state.xState; };
   // The portal's price list as Booster sends it (approved rows only): the 5-update pack of 17.12, 49 ₪ + VAT, 60 days.
-  const ADDONS = [{ key: 'updates_5', name: 'חבילת 5 עדכונים', price_ils: 49, recurring: 'none', status: 'approved', packages: ['x2_landing', 'x2_site'], builds: ['5 בקשות עדכון נוספות', 'לניצול תוך 60 יום מרגע התשלום'] }];
+  const ADDONS = [{ key: 'updates_5', name: 'חבילת 5 עדכונים', price_ils: 49, recurring: 'none', status: 'approved', packages: ['x2_landing', 'x2_site'], builds: ['5 בקשות עדכון נוספות', 'לניצול תוך 60 יום מרגע התשלום'] },
+    { key: 'extra_sketch', name: 'סקיצה נוספת', price_ils: 99, recurring: 'none', status: 'approved', packages: ['x2_landing', 'x2_site'] }];
   const fake = portalTools ?? m.evalMod.fakePortal({ client: { name: 'עסק בדיקה', sites: ['sandbox.example.com'] }, addons: ADDONS }, now);
   const portalRest = async (method, path, body) => { portal.push({ fn: 'rest', args: { method, path, body } }); failIf('portal'); return { ok: true, updates: [] }; };
 
@@ -252,12 +253,16 @@ export async function createWorld({
         const row = (db.tables.client_messages ?? []).filter((r) => r.business_id === b && r.session_id === f && r.direction === 'out').at(-1);
         return row?.message_type === m.sketch.SKETCH_LIST_TYPE ? row.text : null;
       },
+      async orderedExtra(b, f) {
+        return (db.tables.client_messages ?? []).some((r) => r.business_id === b && r.session_id === f && r.direction === 'out'
+          && r.message_type === m.sketch.SKETCH_EXTRA_TYPE);
+      },
       async sentRounds(b, f) {
         return (db.tables.client_messages ?? []).filter((r) => r.business_id === b && r.session_id === f && r.direction === 'out'
           && r.message_type === m.sketch.SKETCH_SENT_TYPE).length;
       },
     }),
-    sketch: sketchCall, resend,
+    sketch: sketchCall, resend, portal: fake.tools,
   });
   m.choice._setDepsForTest({
     io: io('x2-request-choice', {
