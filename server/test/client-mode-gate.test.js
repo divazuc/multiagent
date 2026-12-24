@@ -246,3 +246,23 @@ test('a tap under "הסקיצות מוכנות" goes to the sketch step with its
   assert.equal(handled.length, 0);
   assert.deepEqual([taps[0].tap, taps[0].messageId], ['x2s:2', 'wamid.S']);
 });
+
+test('express: Booster unreadable, a tap under "הסקיצות מוכנות" → the sketch step (x2-64); Diva in the chat → nothing', async () => {
+  const env = { x2: process.env.LIZI_X2, id: process.env.LIZI_X2_BUSINESS_ID };
+  process.env.LIZI_X2 = 'on'; process.env.LIZI_X2_BUSINESS_ID = BIZ;
+  try {
+    const tap = { id: 'wamid.S3', type: 'interactive', interactive: { type: 'button_reply', button_reply: { id: 'x2s:1', title: 'סקיצה 1' } } };
+    for (const stoodDown of [false, true]) {
+      const { handled } = setup({ boosterErr: new Error('booster 500'), stoodDown });
+      const taps = [];
+      gate._setSketchTapForTest(async (a) => { taps.push(a); });
+      assert.equal(await run(tap), true);
+      gate._setSketchTapForTest(null);
+      assert.equal(handled.length, 0);
+      assert.deepEqual(taps.map((t) => t.tap), stoodDown ? [] : ['x2s:1']);
+    }
+  } finally {
+    if (env.x2 === undefined) delete process.env.LIZI_X2; else process.env.LIZI_X2 = env.x2;
+    if (env.id === undefined) delete process.env.LIZI_X2_BUSINESS_ID; else process.env.LIZI_X2_BUSINESS_ID = env.id;
+  }
+});

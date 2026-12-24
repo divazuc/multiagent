@@ -320,6 +320,7 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
         const sketch = await import('./x2-sketch.js');
         const tap = sketch.sketchTap(message);
         if (tap) {
+          if (await divaInChat(from, biz.id)) return true; // Diva is answering this chat herself
           await (sketchTapFn ?? sketch.handleSketchTap)({ businessId: biz.id, from, contact, tap, messageId: message.id ?? `${from}:${now}` });
           return true;
         }
