@@ -109,7 +109,7 @@ export async function clearSeed({ sync = true } = {}) {
   }
   // …and so is everything in it: a stale row there (an old personal area, a code, a lead) must not leak into the next case.
   // Booster's sent-table keeps its memory, but every seed makes new ids, so the next round sends them fresh.
-  for (const t of PORTAL_TABLES) d1(`DELETE FROM ${t}`);
+  d1(PORTAL_TABLES.map((t) => `DELETE FROM ${t}`).join('; ')); // one wrangler call (each costs ~2 s)
   return { leads: leads.length, clients: ids.length };
 }
 

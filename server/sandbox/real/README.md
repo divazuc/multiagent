@@ -117,3 +117,20 @@ Clear the cache, or seed the state you need.
   אליכם בהודעה הבאה" and then "כבר נשלחו כמה קודים…". The first message promises a code that does not come.
 - Lizi's process has no `unhandledRejection` / `uncaughtException` handler (`index.js`). The harness catches one and
   reports it as a failed check.
+
+## The matrix (`matrix.mjs`, task 250f34ac)
+
+Every express status (and "no lead") × nine messages (היי, שאלון, לשלם, השלמתי את התשלום, הסר, a free question, a voice
+note, the old start button, a request for the personal area's code), each cell seeded fresh, checked against Diva's
+five rules. Run it in batches of 2–3 rows (one Lizi boot per batch, ~13 s a cell), then merge:
+
+```
+node sandbox/real/matrix.mjs --rows none,x2_contacted --out part-1     # … one part per batch, under 10 minutes each
+node sandbox/real/matrix.mjs --report                                   # → out/matrix.json + out/matrix.md (the rules run again on what was recorded)
+```
+
+Per cell: the Booster lead is seeded (paid = `paid_at` + settled), no portal client, one bridge round; Lizi's tables
+that were empty at boot are truncated and her in-memory caches emptied through their test seams (the portal's site
+state is cached 10 minutes in `x2-menus.js`: a fast reseed otherwise answered with the previous cell's stage). The
+client agent's 30 s quiet window is 1.5 s here. Not sent: the portal's own sign-in (`/x/login/request` asks Cloudflare
+Turnstile — an outside call; the self-test's "unmounted" note covers `login.ts`, but `express/area.ts` uses it too).
