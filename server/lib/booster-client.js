@@ -107,6 +107,8 @@ export async function lookupBoosterLeadByPhone(phone) {
     // the questionnaire link and a code (its summary leads to the payment).
     business: typeof data.business === 'string' && data.business.trim() ? data.business.trim() : null,
     price: Number.isFinite(data.price) && data.price > 0 ? data.price : null,
+    // Booster's own paid_at when it sends one: paid even if the status is not a paid one yet (Diva 24.12).
+    paidAt: typeof data.paid_at === 'string' && data.paid_at ? data.paid_at : null,
   };
 }
 
