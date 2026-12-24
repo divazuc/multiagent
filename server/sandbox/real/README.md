@@ -1,0 +1,119 @@
+# The real environment: Lizi + Booster + portal, all local (task 5ed5c5ed)
+
+The tester (`sandbox/run.mjs`) and the full server (`sandbox/fullserver/run.mjs`) answer Booster and the portal with
+fakes. They missed the bug of 24.12 12:42 because the fake assumed the portal knows every client who paid. Here the
+two are the real code instead, from their live branch (`main`), each on its own local database, and Lizi really calls them.
+
+| Part | Runs as | Database | Code |
+|---|---|---|---|
+| Booster | `next dev` on `127.0.0.1:3061` | its local test DB (`npm run test-db:up`: Supabase in Docker, shared by every Booster worktree) | scratch clone of `divazuc/divaz-booster` |
+| Portal | `wrangler dev --local` on `127.0.0.1:3062` | local D1 (the repo's migrations) | scratch clone of `divazuc/portal_divdev` |
+| Lizi | `index.js` of this worktree, in the run's process, on `127.0.0.1:3063` | her own Postgres + PostgREST in Docker (`../fullserver/db.mjs`), new each run | this worktree |
+
+The clones live in `LIZI_REAL_DIR` (default: the OS temp folder + `lizi-real`). Use a scratch folder outside every
+project, never the projects' own folders. On Diva's machine: `LIZI_REAL_DIR=E:/hq/scratch/lizi-real` (same drive as
+the worktrees).
+
+## Start, prove, stop
+
+```
+cd server
+npm ci                                   # a fresh worktree has no node_modules
+set LIZI_REAL_DIR=E:/hq/scratch/lizi-real   (bash: export LIZI_REAL_DIR=…)
+node sandbox/real/up.mjs                 # clones (first time), npm ci, test DB, D1 migrations, starts both (~2 min the first time)
+node sandbox/real/hi.mjs                 # self-test + "היי" end to end (~3 min) → sandbox/out/real-hi.json
+node sandbox/real/down.mjs               # stops what up.mjs started; --db also stops the test DB if no other run uses it
+```
+
+`up.mjs --update` fetches the newest `main` of both repos first. Logs: `<LIZI_REAL_DIR>/booster.log`, `portal.log`.
+`up.mjs` prints `HQ_REAL PASS · booster <commit> · portal <commit>` once both answer (Booster: `/api/diag/db` says
+`127.0.0.1`).
+
+## Secrets
+
+All generated locally on the first `up` (`config.mjs` `secrets()`), kept in `<LIZI_REAL_DIR>/state.json`, and
+written only to the clones' gitignored env files (`divaz-booster/.env.local`, `portal_divdev/.dev.vars`). No real
+secret is read or copied. The pairs that must match (portal `BOT_SECRET` = Lizi `BOT_SECRET`; portal `BRIDGE_SECRET` =
+Booster `PORTAL_BRIDGE_SECRET`; Booster `BOT_LOOKUP_SECRET` = Lizi `BOOSTER_BOT_LOOKUP_SECRET`; Booster
+`BOT_WEBHOOK_SECRET` = Lizi's) are set from the same value. Booster gets no key for Telegram, Morning, the model,
+Google or mail, so it skips those calls ("not configured").
+
+## What is real, and what is mocked
+
+Real: Lizi ↔ portal (`/bot/*`, signed, with the portal's own rate limits and its timestamp window), Lizi ↔ Booster
+(`/api/leads/by-ref`, `/api/bot/*`), Booster → portal (the bridge round, `POST /api/portal-bridge/sync`), Booster →
+Lizi (`/booster-webhook`), and all four databases.
+
+Mocked, and why:
+- **WhatsApp** (graph.facebook.com): answered in Lizi's process and recorded (`lizi.rec.wa`). A real send would reach a phone.
+- **Telegram**: answered in Lizi's process (`lizi.rec.telegram`); Booster has no token and skips it.
+- **The model**: answered with "overloaded" (529), so every path that needs it shows its fail-safe. No real key is
+  used. A case that needs a real model answer cannot be checked here.
+- **Morning**: Booster has no key, so the payment check does not reach it. A payment is seeded as Booster's own
+  result (`paid_at` + `payment_settled`, or only the status for a hand mark). The Morning check itself is not tested here.
+- **The bridge round** runs when a case asks (`seed.mjs` `syncPortal()`), not every 2 minutes by a cron. A "portal
+  lags behind Booster" case is a change in Booster without a round.
+- **Booster's crons** (10-minute round, reminders) do not run by themselves.
+
+## Proof that nothing leaves the machine (in `hi.mjs`, every run)
+
+1. **The socket**: `egress-guard.cjs` is preloaded (`NODE_OPTIONS=--require`) into Booster's `next dev`, the portal's
+   `wrangler dev` and Lizi's process. Any TCP connection or DNS lookup to a host that is not this machine is refused
+   and logged to `<LIZI_REAL_DIR>/egress.log`. Already seen and refused: wrangler's and Next's version checks
+   (`registry.npmjs.org`, `workers.cloudflare.com`). `next/font/google` is answered from `font-mock.cjs`.
+2. **Lizi's fetch**: only loopback, plus the three mocked hosts. The self-test checks that the live Booster, the live
+   portal, Morning and any other host are refused, and that a raw socket and a DNS lookup are refused.
+3. **The OS view** (`netwatch.mjs`): during the whole run, the TCP and UDP tables of Windows for every process of
+   the three trees, including the ones the guard cannot see into (workerd, Turbopack, esbuild). Any connection to an
+   address outside this machine fails the run.
+4. **The portal's source**: its only outside call (Turnstile in `src/login.ts`) sits in a router that is not mounted.
+   The run fails if another `fetch(` or `connect(` appears.
+
+## Seeding (`seed.mjs`)
+
+```
+node sandbox/real/seed.mjs <status|alias> [--format local|dashed|intl|plus|spaced] [--paid auto|hand|none] [--portal] [--no-sync]
+node sandbox/real/seed.mjs --clear
+node sandbox/real/seed.mjs --list
+```
+
+- Statuses: every express 2.0 status of Booster (`x2_contacted` … `x2_purged`). Aliases: contacted, filling,
+  materials, checkout, paid, sketching, sketches, approved (`x2_building`), revisions, live, cancelled, refunded
+  (`x2_refund`), deleted (`x2_purged`). No lead at all = `--clear`.
+- `--paid auto` (default for a paid status): `paid_at` + `payment_settled`. `--paid hand`: only the status, as Diva's
+  hand mark leaves it.
+- `--portal`: a Booster client with Diva's phone as its contact plus a portal row, so the bridge round puts the phone
+  in the portal's directory. Without it the portal knows only what the round sends for the lead (the personal area
+  of a paid lead).
+- `--format`: how the phone is stored in Booster (`0528250088`, `052-825-0088`, `972528250088`, `+972528250088`, `052 825 0088`).
+- Each seed first clears the last one: our PWTEST rows in Booster (by their marks: `client_ref x2:pwtest-lizi-real:*`,
+  clients named `PWTEST lizi-real…`, and the WhatsApp leads the local portal made), and every row of the local portal's
+  D1 (that DB belongs to this harness alone, rate limits included). Nothing else in the shared test DB is touched.
+- Only phone `0528250088`, only `@example.com`, only PWTEST names.
+
+**The shared test DB**: other Booster worktrees' tests also use `0528250088`. Booster answers by the phone's newest
+express lead, and the portal sends no phone that two clients share. `hi.mjs` prints a note when other rows hold the
+phone. A case that seeds right before it acts is safe unless another run writes in between.
+
+## Writing a case (for the matrix and the full-path tasks)
+
+```js
+import { startLizi } from './lizi.mjs';
+import { seedLead, syncPortal, db } from './seed.mjs';
+import { d1, portalBot } from './inspect.mjs';
+const lizi = await startLizi();                   // after up.mjs
+await seedLead({ status: 'x2_sketches_sent', paid: 'hand', portalClient: false });
+await lizi.clearGateCache();                      // the gate keeps "not a contact" for a minute
+const t = await lizi.turn(lizi.text('היי'));      // → { wa, tg, bo, po, model, logs }: what went out, which calls were made
+// the three DBs: db().select('leads', …) · d1('SELECT … FROM x_state') · lizi.psql('select … from x2_sessions')
+```
+
+Never move `Date.now` to skip a wait. The portal refuses a signature with a timestamp from the future (401).
+Clear the cache, or seed the state you need.
+
+## Found while building it (for the next tasks)
+
+- A start tap after 3 codes in an hour: the portal answers 429. Lizi first sends "הנה הקישור לשאלון … קוד הכניסה מגיע
+  אליכם בהודעה הבאה" and then "כבר נשלחו כמה קודים…". The first message promises a code that does not come.
+- Lizi's process has no `unhandledRejection` / `uncaughtException` handler (`index.js`). The harness catches one and
+  reports it as a failed check.

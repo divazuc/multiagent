@@ -1,0 +1,142 @@
+// Lizi in the real environment: index.js of THIS worktree, in this process, on her own local DB (Postgres + PostgREST
+// in Docker, ../fullserver/db.mjs), calling the real Booster and portal that up.mjs started. Only WhatsApp, Telegram
+// and the model are answered here (recorded, never reached); Morning is never called by Lizi. Every other host is
+// refused twice: by the fetch below and, under it, by egress-guard.cjs at the socket.
+//
+//   const lizi = await startLizi();  await lizi.inbound(lizi.text('היי'));  …  await lizi.stop();
+//
+// Import nothing of the bot before startLizi(): some modules read process.env when they load.
+import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+import { EGRESS_LOG, PHONE, PORTS, URLS, isLoopback, readState } from './config.mjs';
+
+const FROM = '972528250088'; // Diva's own number, as Meta sends it
+const PNID = 'real-sandbox-pnid';
+
+export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', verbose = !!process.env.REAL_VERBOSE, env: extraEnv = {} } = {}) {
+  const state = readState();
+  if (!state?.pids?.booster) throw new Error('real environment is not up — run sandbox/real/up.mjs');
+  const S = state.secrets;
+
+  // ── 1. the socket guard of this process, then no real secret in the env ──
+  process.env.EGRESS_LOG = EGRESS_LOG;
+  process.env.EGRESS_WHO = 'lizi';
+  createRequire(import.meta.url)('./egress-guard.cjs');
+  for (const k of Object.keys(process.env)) if (/TOKEN|SECRET|_KEY$|PASSWORD|ANTHROPIC|SUPABASE|TELEGRAM|MORNING|GOOGLE|CF_|CLOUDFLARE|OPENAI|SONIOX/.test(k)) delete process.env[k];
+  process.env.FS_PG_PORT = String(PORTS.liziPg);
+  process.env.FS_REST_PORT = String(PORTS.liziRest);
+
+  const nativeFetch = globalThis.fetch.bind(globalThis);
+  const db = await import('../fullserver/db.mjs');
+  const dbInfo = await db.up({ fetchFn: nativeFetch });
+  process.on('exit', () => db.down({ quiet: true })); // also on a crash: her DB never outlives the run
+  const BIZ = crypto.randomUUID();
+  Object.assign(process.env, {
+    SUPABASE_URL: 'http://db.lizi.invalid', SUPABASE_SERVICE_KEY: dbInfo.serviceKey, SUPABASE_ANON_KEY: dbInfo.serviceKey,
+    PORTAL_URL: URLS.portal, BOT_SECRET: S.botSecret,
+    BOOSTER_BASE_URL: URLS.booster, BOOSTER_BOT_LOOKUP_SECRET: S.lookupSecret, BOT_WEBHOOK_SECRET: S.webhookSecret,
+    PUBLIC_BASE_URL: URLS.lizi, PORT: String(PORTS.lizi),
+    WHATSAPP_APP_SECRET: S.whatsappAppSecret, WHATSAPP_ACCESS_TOKEN: 'local-fake-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: PNID,
+    TELEGRAM_BOT_TOKEN: 'local-fake-telegram-token', TELEGRAM_CHAT_ID: '1',
+    ANTHROPIC_API_KEY: 'local-fake-anthropic-key', // answered below; never reaches the model
+    DIVAZ_BUSINESS_ID: BIZ, STUDIO_AUTH_REQUIRED: 'true', ADMIN_API_KEY: S.adminKey, CRON_SECRET: S.cronSecret,
+    LIZI_X2: 'on', LIZI_X2_BUSINESS_ID: BIZ, LIZI_X2_REMINDERS: 'on', LIZI_X2_MENUS: 'on', LIZI_X2_REQUESTS: 'on',
+    LIZI_X2_ADDONS: 'on', LIZI_X2_CANCEL: 'on', LIZI_X2_TEMPLATES: 'all', LIZI_BOOSTER_NOTIFY: 'on',
+    ...extraEnv,
+  });
+
+  // ── 2. the outside world: three hosts answered here, loopback passed through, the rest refused ──
+  const rec = { wa: [], telegram: [], model: [], booster: [], portal: [], blocked: [] };
+  let waSeq = 0;
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const bodyOf = (init) => { try { return JSON.parse(init?.body ?? 'null'); } catch { return typeof init?.body === 'string' ? init.body : null; } };
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input.url ?? String(input));
+    const method = (init.method ?? input?.method ?? 'GET').toUpperCase();
+    if (url.hostname === 'db.lizi.invalid') return nativeFetch(`${dbInfo.restUrl}${url.pathname.replace(/^\/rest\/v1/, '')}${url.search}`, init);
+    if (url.hostname === 'graph.facebook.com') {
+      const b = bodyOf(init);
+      rec.wa.push({ at: Date.now(), method, path: url.pathname, body: b });
+      if (method === 'POST' && /\/messages$/.test(url.pathname)) return json({ messages: [{ id: `wamid.real-${++waSeq}` }] });
+      return json({ error: { message: 'sandbox: no media' } }, 404);
+    }
+    if (url.hostname === 'api.telegram.org') { rec.telegram.push({ at: Date.now(), body: bodyOf(init) }); return json({ ok: true, result: { message_id: 1 } }); }
+    if (url.hostname === 'api.anthropic.com') {
+      rec.model.push({ at: Date.now(), path: url.pathname });
+      return json({ type: 'error', error: { type: 'overloaded_error', message: 'real-env: the model is mocked' } }, 529);
+    }
+    if (isLoopback(url.hostname)) { // this machine: Booster, the portal, Lizi herself, the test DBs
+      const to = Number(url.port) === PORTS.booster ? rec.booster : Number(url.port) === PORTS.portal ? rec.portal : null;
+      const started = Date.now();
+      const res = await nativeFetch(input, init);
+      to?.push({ at: started, method, path: url.pathname + url.search, status: res.status, ms: Date.now() - started });
+      return res;
+    }
+    rec.blocked.push(`${method} ${url.hostname}${url.pathname}`);
+    throw new TypeError(`real-env: blocked fetch to ${url.hostname}`);
+  };
+
+  // ── 3. Diva's business, as the switches expect it ─────────────────────────
+  const { psql } = dbInfo;
+  psql(`insert into businesses (id, name, status, wa_phone_number_id) values ('${BIZ}', 'דיוה אוסט בניית אתרים', 'active', '${PNID}');
+        insert into business_profiles (business_id, client_mode_enabled, client_shadow) values ('${BIZ}', true, ${shadow});`);
+
+  // ── 4. boot index.js ──────────────────────────────────────────────────────
+  const logs = [];
+  for (const lvl of ['log', 'info', 'warn', 'error']) {
+    const orig = console[lvl].bind(console);
+    console[lvl] = (...a) => {
+      const line = a.map((x) => (typeof x === 'string' ? x : x?.message ?? JSON.stringify(x))).join(' ');
+      logs.push(`[${lvl}] ${line}`);
+      if (verbose || lvl === 'info' && /^\[(real|PASS|FAIL)/.test(line) || /^(PASS|FAIL)\s/.test(line) || /^HQ_/.test(line)) orig(...a);
+    };
+  }
+  await import('../../index.js');
+  const base = URLS.lizi;
+  for (let i = 0; ; i++) {
+    try { if ((await nativeFetch(`${base}/health`)).ok) break; } catch {}
+    if (i > 150) throw new Error('Lizi did not start');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+
+  // ── helpers for the runs ──────────────────────────────────────────────────
+  const settle = (ms = 400) => new Promise((r) => setTimeout(r, ms));
+  const metaBody = (message) => ({ object: 'whatsapp_business_account', entry: [{ id: 'waba', changes: [{ field: 'messages', value: {
+    messaging_product: 'whatsapp', metadata: { display_phone_number: '972559489893', phone_number_id: PNID },
+    contacts: [{ profile: { name: 'דיוה' }, wa_id: FROM }],
+    messages: [{ from: FROM, id: `wamid.in-${crypto.randomUUID()}`, timestamp: String(Math.floor(Date.now() / 1000)), ...message }],
+  } }] }] });
+  async function inbound(message) {
+    const raw = JSON.stringify(metaBody(message));
+    const sig = 'sha256=' + crypto.createHmac('sha256', process.env.WHATSAPP_APP_SECRET).update(raw).digest('hex');
+    const send = () => nativeFetch(`${base}/wa-inbound`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body: raw });
+    // A kept-alive socket the server already closed (Node's 5 s keep-alive) resets before the request is read: once more.
+    const r = await send().catch((e) => (e?.cause?.code === 'ECONNRESET' ? send() : Promise.reject(e)));
+    return { status: r.status, body: await r.json().catch(() => null) };
+  }
+  const mark = () => ({ wa: rec.wa.length, tg: rec.telegram.length, bo: rec.booster.length, po: rec.portal.length, model: rec.model.length, logs: logs.length, blocked: rec.blocked.length });
+  const since = (m) => ({ wa: rec.wa.slice(m.wa), tg: rec.telegram.slice(m.tg), bo: rec.booster.slice(m.bo), po: rec.portal.slice(m.po), model: rec.model.slice(m.model), logs: logs.slice(m.logs), blocked: rec.blocked.slice(m.blocked) });
+  async function waitFor(pred, ms = 8000) { const end = Date.now() + ms; while (Date.now() < end) { if (pred()) return true; await settle(60); } return pred(); }
+  // One customer turn: send, wait until Lizi's answer has gone out and things are quiet, return what happened.
+  async function turn(message, { ms = 12000, quiet = 1200 } = {}) {
+    const m = mark();
+    const ack = await inbound(message);
+    await waitFor(() => rec.wa.length > m.wa || rec.telegram.length > m.tg, ms);
+    let last = rec.wa.length + rec.telegram.length;
+    for (;;) { await settle(quiet); const now = rec.wa.length + rec.telegram.length; if (now === last) break; last = now; }
+    return { ack, ...since(m) };
+  }
+
+  return {
+    BIZ, PHONE, FROM, rec, logs, psql, dbInfo, nativeFetch, inbound, turn, mark, since, waitFor, settle,
+    text: (body) => ({ type: 'text', text: { body } }),
+    tap: (id, title, contextId = `wamid.real-${waSeq}`) => ({ type: 'interactive', interactive: { type: 'button_reply', button_reply: { id, title } }, context: { id: contextId } }),
+    voice: (id = `media-${crypto.randomUUID()}`) => ({ type: 'audio', audio: { id, mime_type: 'audio/ogg; codecs=opus', voice: true } }),
+    waText: (m) => m?.body?.text?.body ?? m?.body?.interactive?.body?.text ?? (m?.body?.template ? `[template ${m.body.template.name}]` : JSON.stringify(m?.body ?? '').slice(0, 120)),
+    waButtons: (m) => (m?.body?.interactive?.action?.buttons ?? []).map((b) => ({ id: b.reply?.id, title: b.reply?.title })),
+    errors: (lines) => lines.filter((l) => /^\[error\]/.test(l)),
+    // The gate keeps "not a contact" a minute. Never move the clock instead: the portal refuses a signature from the future.
+    async clearGateCache() { (await import('../../lib/client-mode/gate.js'))._clearCacheForTest(); },
+    async stop() { db.down({ quiet: true }); },
+  };
+}
