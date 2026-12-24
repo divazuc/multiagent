@@ -208,6 +208,15 @@ async function paidOrUnknown(from) {
   }
 }
 
+// Booster has this phone as an express lead that has not paid yet. Unreadable → false (as before).
+async function prepaidLead(from) {
+  try {
+    const lookupLead = boosterLookupFn ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone;
+    const lead = await lookupLead(from);
+    return !!lead && (await import('./x2-entry.js')).X2_PREPAID_STATUSES.has(lead.status);
+  } catch { return false; }
+}
+
 async function divaInChat(from, businessId) {
   try {
     const isStoodDown = standdownFn ?? (await import('../coexistence.js')).standdownActive;
@@ -255,7 +264,9 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
       const taps = await import('./x2-taps.js');
       const tap = taps.x2Tap(message);
       if (tap) {
-        if (await (x2TapFn ?? taps.handleX2Tap)({
+        // A lead before the payment tapping a client's button ("כן, לפרסם", x2-85): not an answer of a client — on to
+        // Lizi of the express, which reminds where the lead stopped, with that stage's buttons.
+        if (await prepaidLead(from)) { /* falls through to routeX2 */ } else if (await (x2TapFn ?? taps.handleX2Tap)({
           businessId: biz.id, from, phone, tap, name: profileName, contextId: message?.context?.id ?? null, messageId: message?.id ?? null,
         })) return true;
       } else if (await (notesFn ?? taps.handleChangeNotes)({ businessId: biz.id, from, phone, message, name: profileName })) {

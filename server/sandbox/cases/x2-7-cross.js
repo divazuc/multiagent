@@ -27,8 +27,8 @@ export default [
     id: 'x2-85', row: 'filling', name: 'ליד לוחץ על כפתור של לקוח ("כן, לפרסם", "מאושר, נצא לדרך"): מענה וחזרה לשלב',
     world: W(), steps: [
       enter(),
-      { stage: 'questionnaire', tick: HOUR, tap: ['x2c:publish', 'כן, לפרסם'], notBuilt: FLOW.midFlow, expect: { answered: true, back: BACK_PRE } },
-      { tick: HOUR, tap: ['x2p:go', 'מאושר, נצא לדרך'], notBuilt: FLOW.midFlow, expect: { answered: true, back: BACK_PRE } },
+      { stage: 'questionnaire', tick: HOUR, tap: ['x2c:publish', 'כן, לפרסם'], expect: { answered: true, back: BACK_PRE } },
+      { tick: HOUR, tap: ['x2p:go', 'מאושר, נצא לדרך'], expect: { answered: true, back: BACK_PRE } },
     ],
   },
   {
