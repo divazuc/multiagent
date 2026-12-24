@@ -150,6 +150,15 @@ export default [
     ],
   },
   {
+    id: 'x2-102b', row: 'confirm', name: '"הסר" בזמן ההמתנה לאישור: לא נרשם כתוספת, ואין תזכורת [חדש 12]',
+    world: W(), steps: [
+      enter(), summary,
+      { tick: HOUR, say: 'הסר', expect: { answered: true, noBooster: 'sketchX2Lead' } },
+      // After the payment "הסר" goes to the client agent and nothing marks it: a question for Diva (24.12).
+      { tick: DAY, sweep: true, notBuilt: F('שלב 7 [חדש 12]', '"הסר" אחרי התשלום עוצר את התזכורת (לא הוגדר)'), expect: { silent: true, diva: false } },
+    ],
+  },
+  {
     id: 'x2-103', row: 'confirm', name: 'שאלה בזמן ההמתנה לאישור ("מתי בדיוק יגיעו הסקיצות?"): לא נרשמת כתוספת',
     world: W(), steps: [
       enter(), summary,

@@ -221,6 +221,8 @@ async function handleLocked({ businessId, from, phone, message, name = null }, n
     return false;
   }
   if (!session?.confirm_wait_at) return false;
+  // "הסר" is not an addition to the summary: the normal flow keeps it (opted_out_at), and [חדש 12] then stays quiet.
+  if ((await import('./x2-entry.js')).isOptOut(message)) return false;
 
   const out = await io();
   try {

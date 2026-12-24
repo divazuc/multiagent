@@ -140,6 +140,8 @@ function messageText(message) {
     ?? message?.interactive?.list_reply?.title ?? message?.button?.text ?? message?.[message?.type]?.caption ?? '';
 }
 const tapId = (message) => message?.interactive?.button_reply?.id ?? message?.button?.payload ?? null;
+// "הסר" by a tap (a free button or a template's) or as the whole text, read as step 1 below reads it.
+export const isOptOut = (message) => tapId(message) === 'x2:optout' || wantsOptOut(messageText(message));
 
 // ── test seams ──────────────────────────────────────────────────────────────
 let db = null;

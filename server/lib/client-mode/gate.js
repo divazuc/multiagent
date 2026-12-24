@@ -277,8 +277,7 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     // and the message is tried again after 1, 5 and 15 minutes (x2-glitch.js). A lead before payment: Lizi of the
     // express, as before (its flow needs no portal).
     // "הסר" never waits: the opt-out needs no portal and must not be lost with a wait.
-    const { wantsOptOut } = await import('./x2-entry.js');
-    const optOut = message?.interactive?.button_reply?.id === 'x2:optout' || wantsOptOut(message?.text?.body);
+    const optOut = (await import('./x2-entry.js')).isOptOut(message);
     if (!optOut && await paidOrUnknown(from)) {
       try {
         await (glitchFn ?? (await import('./x2-glitch.js')).holdGlitch)({ phoneNumberId, from, message, profileName, businessId: biz.id, reason: e.message }, now);
@@ -287,7 +286,7 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
         console.error('[client-gate] glitch hold failed — express:', e2.message);
       }
     }
-    return routeX2({ businessId: biz.id, from, message, profileName, asClient: true });
+    return routeX2({ businessId: biz.id, from, message, profileName, asClient: !optOut }); // "הסר" is kept, Diva in the chat or not
   }
   if (!contact) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
   // A client, but client mode is off: leads, as before — on the express business, Lizi of the express.
