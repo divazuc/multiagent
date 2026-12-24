@@ -142,6 +142,9 @@ async function fullPath(v) {
   // The sketch site answers (x2-sketch-site.ts sets x2_sketch_live_at), then Diva's "אישור ושליחה ללקוח".
   await setLead({ status: 'x2_sketch_review', x2_sketch_host: '127.0.0.1:3099', x2_sketch_live_at: new Date().toISOString() }); // a local sketch address (sketchOrigin: loopback on a local DB)
   await step('8. דיוה מאשרת את הסקיצות → "הסקיצות מוכנות"', () => boosterStep(() => action('sketches_approve')), { paid: true, expect: has(/סקיצ/, 'לא נשלח "הסקיצות מוכנות"') });
+  // The sketch is published to the client: Booster's work-status round (x2-work-status.ts, a published deliverable)
+  // moves the lead to x2_sketches_sent — no such round here, so the row is written (Booster refuses a choice before it).
+  await setLead({ status: 'x2_sketches_sent' });
   await round(); await resetMemory();
   await step('9. בוחרים בסקיצה 1', () => say(tap('x2s:1', 'סקיצה 1')), { paid: true, expect: has(/סקיצה 1/, 'אין אישור לבחירה') });
   await step('10. "יש לי תיקונים"', () => say(tap('x2s:fix', 'יש לי תיקונים')), { paid: true });
@@ -153,7 +156,11 @@ async function fullPath(v) {
   await step('14. "כן, להעלות"', () => say(tap('x2w:up', 'כן, להעלות')), { paid: true });
   // "באוויר": Booster's own flow (the domain step) leaves x2_live; here the status, then a round.
   await setLead({ status: 'x2_live', ...(v === 'after' ? { paid_at: days(40) } : {}) });
-  await round(); await resetMemory();
+  await round();
+  // After 30 days: the portal's own dates too (its x_state keeps the refund date it computed at the payment; the round
+  // does not move it) — otherwise the portal still says "inside the 30 days" and Lizi rightly follows it.
+  if (v === 'after') d1(`UPDATE x_state SET state = json_set(state, '$.paid_at', '${days(40)}', '$.refund_until', '${days(10)}')`);
+  await resetMemory();
   await step('15. האתר באוויר, "היי"', () => say(lizi.text('היי')), { paid: true, expect: has(/6 מתוך 6|באוויר/, 'לא נאמר שהאתר באוויר') });
   await step('16. בקשת שינוי', () => say(lizi.text('אפשר לשנות את הכותרת בדף הבית ל"ברוכים הבאים"?')), { paid: true });
   await step('17. תוספת: "כמה עולה דומיין?"', () => say(lizi.text('כמה עולה להוסיף דומיין?')), { paid: true, expect: has(/₪|דומיין/, 'אין תשובה על התוספת') });

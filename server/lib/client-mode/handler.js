@@ -382,9 +382,20 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     // question (or the request) goes to Diva with its words, kept on the lead in Booster with "עניתי" when it can be.
     const { notifyDiva, KIND } = await import('./notify.js');
     const { normalizePlaybook } = await import('./playbook.js');
+    // "כן, לבטל" under the cancel / refund question (path 24.12): no portal client to record the cancel on — nothing is
+    // recorded and no refund is promised (fail closed); Diva gets the cancel itself, not a bare "כן, לבטל".
+    const lastQ = (deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from);
+    const C = await import('./x2-cancel.js');
+    const cancelYes = lastQ?.ids?.has('x2x:yes') && C.confirmsRefund(message);
     let kept = null;
-    try { kept = await (deps.question ?? (await import('../booster-client.js')).questionX2Lead)({ phone: normalizeIlPhone(from), text: message.slice(0, 1000), messageId: burst.at(-1)?.wa_message_id ?? null }); } catch (e) { kept = { ok: false, error: e.message }; }
-    if (!kept?.ok) {
+    if (cancelYes) {
+      kept = { ok: false };
+      await notifyDiva({
+        kind: KIND.question, client: who,
+        text: `💸 ${who} (…${String(from).slice(-4)}) אישר/ה ביטול מנוי ("${message.slice(0, 100)}") אחרי השאלה של ליזי. שילם/ה לפי בוסטר (${contact.booster.status}), הפורטל לא מכיר את הטלפון, ולכן ליזי לא רשמה ביטול ולא הבטיחה החזר. כדאי לבדוק אם מגיע החזר ולבטל בעצמך.`,
+      }, { sendTelegram }).catch(() => {});
+    } else try { kept = await (deps.question ?? (await import('../booster-client.js')).questionX2Lead)({ phone: normalizeIlPhone(from), text: message.slice(0, 1000), messageId: burst.at(-1)?.wa_message_id ?? null }); } catch (e) { kept = { ok: false, error: e.message }; }
+    if (!kept?.ok && !cancelYes) {
       await notifyDiva({
         kind: KIND.question, client: who,
         text: `🙋 ${who} (…${String(from).slice(-4)}) שילם/ה לפי בוסטר (${contact.booster.status}), הפורטל לא מכיר את הטלפון, וכתב/ה לליזי: "${message.slice(0, 1000)}". ליזי ענתה שהעברת לך. כדאי לענות לו/ה ולבדוק שהפורטל מכיר את הטלפון.`,

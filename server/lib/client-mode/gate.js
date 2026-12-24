@@ -311,7 +311,11 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
         // Lizi of the express, which reminds where the lead stopped, with that stage's buttons.
         if (await prepaidLead(from)) { /* falls through to routeX2 */ } else if (await (x2TapFn ?? taps.handleX2Tap)({
           businessId: biz.id, from, phone, tap, name: profileName, contextId: message?.context?.id ?? null, messageId: message?.id ?? null,
-        })) return true;
+        })) {
+          // The tap answered its question (path 24.12: "כן, להעלות", then "היי" got "להעלות אותו לאוויר?" again).
+          try { (await import('./x2-last-question.js')).oldTap(biz.id, from, message, now); } catch { /* as before */ }
+          return true;
+        }
       } else if (await (notesFn ?? taps.handleChangeNotes)({ businessId: biz.id, from, phone, message, name: profileName })) {
         return true; // the text after "יש הערות": Booster took it as the change's notes
       }

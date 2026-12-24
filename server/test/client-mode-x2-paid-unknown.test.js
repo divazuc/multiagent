@@ -174,7 +174,7 @@ test('a client the portal does not know: "תפריט", "מה מצב האתר" an
 
 // ── the turn: materials to Booster, a question to Diva ──────────────────────
 const at = (msAgo) => new Date(Date.now() - msAgo).toISOString();
-function turnWorld({ rows, materials = async () => ({ ok: true }), question = async () => ({ ok: true }), stage = 3 }) {
+function turnWorld({ rows, materials = async () => ({ ok: true }), question = async () => ({ ok: true }), stage = 3, lastQ = null }) {
   process.env.LIZI_X2 = 'on';
   process.env.LIZI_X2_BUSINESS_ID = BIZ;
   const sent = [];
@@ -190,7 +190,7 @@ function turnWorld({ rows, materials = async () => ({ ok: true }), question = as
     sendTelegram: async (t) => { tg.push(t); return true; },
     media: { token: async () => 'tok', download: async () => ({ bytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), size: 7, mime: 'image/jpeg' }) },
     menus: { menusOn: () => true, expressState: async () => ({ status: stage === 3 ? 'x2_sketch_review' : 'x2_live', stage, source: 'booster' }) },
-    lastQuestion: { openQuestionOf: () => null, answeredByText: () => false },
+    lastQuestion: { openQuestionOf: () => null, answeredByText: () => false, lastQuestionOf: () => lastQ },
     materials: async (a) => { toBooster.push(a); return materials(a); },
     question: async (a) => { questions.push(a); return question(a); },
     agent: async () => { throw new Error('the agent must not answer here'); },
@@ -200,6 +200,22 @@ function turnWorld({ rows, materials = async () => ({ ok: true }), question = as
 const outPrompt = (msAgo) => ({ direction: 'out', message_type: texts.MATERIALS_TYPE, sent_text: texts.X2_MATERIALS_SKETCHING, text: texts.X2_MATERIALS_SKETCHING, created_at: at(msAgo) });
 const inImage = (msAgo, extra = {}) => ({ id: 7, direction: 'in', handled: 'client_mode', message_type: 'image', text: null, wa_message_id: 'wamid.IMG', media: [{ type: 'image', id: 'm-1', mime: 'image/jpeg' }], created_at: at(msAgo), ...extra });
 const bc = { name: 'דיוה', clients: [], booster: { status: 'x2_sketch_review' } };
+
+// Path 24.12: a client the portal does not know taps "כן, לבטל" under the cancel question.
+test('"כן, לבטל" from a client the portal does not know: Diva gets the cancel itself; nothing recorded, no refund promised', async () => {
+  const yes = [{ direction: 'in', handled: 'client_mode', message_type: 'text', text: 'כן, לבטל ולקבל החזר', created_at: at(1_000) }];
+  let w = turnWorld({ rows: yes, stage: 6, lastQ: { ids: new Set(['x2x:yes', 'x2x:no']) } });
+  const reply = await h.answerTurn({ businessId: BIZ, from: FROM, contact: { ...bc, booster: { status: 'x2_live' } } });
+  assert.equal(w.questions.length, 0);
+  assert.equal(w.tg.length, 1);
+  assert.match(w.tg[0], /אישר\/ה ביטול מנוי/);
+  assert.match(w.tg[0], /לא הבטיחה החזר/);
+  assert.doesNotMatch(String(reply), /תקבלו החזר|ההחזר יבוצע/);
+  // No cancel question before it: a plain question, as before.
+  w = turnWorld({ rows: yes, stage: 6, lastQ: null });
+  await h.answerTurn({ businessId: BIZ, from: FROM, contact: { ...bc, booster: { status: 'x2_live' } } });
+  assert.equal(w.questions.length, 1);
+});
 
 test('Diva\'s case: "שליחת חומרים" → a photo → kept in the client\'s materials in Booster, the approved "העברתי לדיוה"', async () => {
   const w = turnWorld({ rows: [outPrompt(5_000), inImage(1_000)] });
