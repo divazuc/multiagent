@@ -480,8 +480,9 @@ test('conversation: the portal is down → the welcome alone, and only on a code
   assert.deepEqual(w.sent.map((s) => s.kind), ['buttons']);
   assert.equal(w.notes.length, 0);
   await w.say(tap('x2:start', 'יאללה, מתחילים'));
-  assert.deepEqual(w.sent.map((s) => s.kind), ['buttons', 'buttons', 'text']);
-  assert.equal(w.sent[2].text, texts.X2_UNSURE);
+  // no link that says "the code comes in the next message" when no code will come (real environment 24.12)
+  assert.deepEqual(w.sent.map((s) => s.kind), ['buttons', 'text']);
+  assert.equal(w.sent[1].text, texts.X2_UNSURE);
   assert.match(w.notes[0].text, /קוד כניסה/);
 });
 

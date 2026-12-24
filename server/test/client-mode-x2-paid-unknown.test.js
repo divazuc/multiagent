@@ -265,6 +265,8 @@ test('"לא, להמשיך" (an old lead message) from a paying client → back t
 });
 
 // ── the code: promised only when the portal gives one ───────────────────────
+let lastX2Deps = null;
+const x2Deps = () => lastX2Deps;
 function codeWorld({ limited }) {
   const sessions = new Map();
   const sent = [];
@@ -273,7 +275,7 @@ function codeWorld({ limited }) {
     async saveSession(row) { sessions.set(`${row.business_id}|${row.phone}`, { ...(sessions.get(`${row.business_id}|${row.phone}`) ?? {}), ...row }); },
   });
   let now = Date.parse('2026-12-24T10:00:00Z');
-  x2._setDepsForTest({
+  x2._setDepsForTest(lastX2Deps = {
     now: () => now,
     env: { X2_QUESTIONNAIRE_URL: 'https://divazuc.com/express/questionnaire' },
     lookupLead: async () => ({ status: 'x2_filling' }),
@@ -314,4 +316,37 @@ test('a second "לשלוח קוד חדש" inside the minute → the link with "t
   await x2.handleX2Message({ businessId: BIZ, from: FROM, message: tap('x2:code'), claim: claim2 });
   assert.equal(w.sent.at(-1).text, texts.x2Resume({ link: 'https://divazuc.com/express/questionnaire', newCode: false }));
   assert.equal(w.sent.filter((m) => m.code).length, 1);
+});
+
+// ── mismatch 24.12: the lead Booster has mid-way, Booster down, the portal behind Booster ───────────────────────────
+test('a lead Booster has in the questionnaire writes for the first time here (no session) → where the lead stopped, not the welcome', async () => {
+  for (const status of ['x2_filling', 'x2_checkout']) {
+    const w = codeWorld({ limited: false });
+    x2._setDepsForTest({ ...x2Deps(w), lookupLead: async () => ({ status, requiredMissing: ['what'] }) });
+    await x2.handleX2Message({ businessId: BIZ, from: FROM, message: txt('היי'), claim: { phone: '0528250088', x2: null, session: null, lead: { status, requiredMissing: ['what'] } } });
+    assert.ok(w.sent.length >= 1);
+    assert.doesNotMatch(w.sent[0].text, /נעים מאוד/, status);
+    assert.match(w.sent[0].text, new RegExp(texts.REMIND_OPENING.slice(0, 12)), status);
+  }
+});
+
+test('the portal lags behind Booster (stage 4 there, x2_live in Booster) → Booster\'s later stage', async () => {
+  menuWorld({ portalState: { status: 'x2_sketches_sent', stage: 4, business_name: 'עסק בדיקה PWTEST' }, lead: { status: 'x2_live' } });
+  const st = await menus.expressState(FROM);
+  assert.equal(st.status, 'x2_live');
+  assert.equal(st.stage, 6);
+  assert.equal(st.business_name, 'עסק בדיקה PWTEST');
+  menuWorld({ portalState: { status: 'x2_live', stage: 6 }, lead: { status: 'x2_sketches_sent' } });
+  assert.equal((await menus.expressState(FROM)).stage, 6); // Booster behind: the portal's
+});
+
+test('Booster cannot be read, no session, the portal has a paying stage → the site\'s status, never the welcome', async () => {
+  const w = codeWorld({ limited: false });
+  const state = { status: 'x2_sketches_sent', stage: 4, business_name: 'עסק בדיקה PWTEST' };
+  x2._setDepsForTest({
+    ...x2Deps(), lookupLead: async () => { throw new Error('booster down'); },
+    menus: { menusOn: () => false, menuTap: () => null, expressState: async () => state },
+  });
+  await x2.handleX2Message({ businessId: BIZ, from: FROM, message: txt('היי'), claim: { phone: '0528250088', x2: null, session: null } });
+  assert.equal(w.sent.at(-1).text, texts.paidStatusText(state, { business: 'עסק בדיקה PWTEST' }));
 });

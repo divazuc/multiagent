@@ -318,7 +318,6 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     row.last_code_at = iso;
     await save(); // before the portal call: a parallel message sees the gap at once
     const r = await sendCode({ businessId, from, phone, name, pkg: row.pkg, campaign: row.campaign }, out, before);
-    if (r === 'failed' && before) await before(); // the link still goes out; the code is Diva's (her line below)
     if (r === 'limited') await out.sendButtons({ to: from, text: X2_CODE_WAIT, buttons: RESEND_BUTTONS, businessId });
     if (r === 'failed') {
       await out.sendText({ to: from, text: X2_UNSURE, businessId });
@@ -453,7 +452,15 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       }
       if (readable) { leadRead = true; leadNow = paidLead; }
     }
-    const isPaid = payingLead(paidLead);
+    let isPaid = payingLead(paidLead);
+    // Booster cannot be read and Lizi has no session (mismatch 24.12, bdown-sketches-nosess): the portal's own state of
+    // the personal area — a paying stage there is a paying client (the site's status), never the welcome.
+    if (!readable && !isPaid && !claim.session) {
+      try {
+        const st = await menus.expressState(from, now);
+        if (st && st.source !== 'booster' && (st.stage ?? stageOf(st.status)) >= 3) { paidLead = { status: st.status, business: st.business_name ?? null }; isPaid = true; }
+      } catch (e) { console.error('[x2] express state failed (Booster unreadable):', e.message); }
+    }
     if (isPaid) {
       let state = null;
       try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }
@@ -485,6 +492,16 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   //    "יאללה, מתחילים" ([חדש 30]).
   //    A tap of "יאללה, מתחילים" / "לשלוח קוד חדש" on an old welcome (a deleted draft) is the start itself: below.
   if (!row.welcome_sent_at && tap !== 'x2:start' && tap !== 'x2:code') {
+    // Booster already has this lead in the questionnaire or after it (mismatch 24.12: a session lost or never kept, a
+    // lead who stopped mid-way writing for the first time here): where the lead stopped, with that stage's buttons —
+    // never the welcome again. A plain new contact (x2_contacted, no answers yet) gets the welcome.
+    const known = !x2 && !asksForDiva(text) ? await readLead() : null;
+    if (known && ['x2_filling', 'x2_materials_done', 'x2_checkout'].includes(known.status)) {
+      row.welcome_sent_at = iso;
+      await save();
+      await backToStage(true);
+      return 'remind';
+    }
     row.welcome_sent_at = iso;
     await save();
     await out.sendButtons({ to: from, text: x2Welcome({ name }), buttons: WELCOME_BUTTONS, businessId });

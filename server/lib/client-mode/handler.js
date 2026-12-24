@@ -302,8 +302,11 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
       materials = asked ? (status?.stage === 3 || !clients.length) : status?.stage === 3;
     }
   }
+  // Fixed, approved wording (as the menus): it goes out at once, also in the shadow week.
+  let fixed = false;
   if (materials) {
     reply = await keepMaterials({ burst, cache, from, who, sendTelegram, sketch });
+    fixed = true;
   } else if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
     reply = x2Texts.X2_HANDOFF_DIVA;
     silence = true;
@@ -373,6 +376,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     // "שאלון", "לשלם", "להמשיך" from a client who already paid (a91d5c37): the site's status, never the questionnaire.
     reply = x2Texts.paidStatusText(status.state, { business: contact.booster.business ?? null });
     buttons = [x2Texts.MENU_BUTTONS.request, x2Texts.MENU_BUTTONS.materials];
+    fixed = true;
   } else if (!clients.length && contact?.booster) {
     // A client who paid by Booster and the portal does not know (24.12 14:58): no portal request can be opened — the
     // question (or the request) goes to Diva with its words, kept on the lead in Booster with "עניתי" when it can be.
@@ -387,6 +391,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
       }, { sendTelegram }).catch(() => {});
     }
     reply = normalizePlaybook(null).voice.hold_phrase;
+    fixed = true;
   } else if (clients.length !== 1) {
     // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).
     const { notifyDiva, KIND } = await import('./notify.js');
@@ -433,7 +438,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     const arm = deps.armStanddown ?? (await import('../coexistence.js')).armStanddown;
     await arm(from, businessId, WANTS_DIVA_MINUTES).catch((e) => console.error('[client-mode] standdown for "wants Diva" failed:', e.message));
   };
-  if (await shadow.isShadow(businessId)) {
+  if (!fixed && await shadow.isShadow(businessId)) {
     await shadow.createDraft({ businessId, sessionId: from, message, history, draft: reply, requestId, clients, who });
     await quiet();
     return reply;

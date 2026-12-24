@@ -94,6 +94,12 @@ async function boosterState(from) {
   }
 }
 
+async function newerFromBooster(from, state) {
+  const b = await boosterState(from);
+  const later = b && (stageOf(b.status) ?? 0) > (state.stage ?? stageOf(state.status) ?? 0);
+  return later ? { ...state, status: b.status, stage: stageOf(b.status) } : state;
+}
+
 export async function expressState(from, now = Date.now()) {
   const phone = normalizeIlPhone(from);
   if (!phone) return null;
@@ -104,6 +110,9 @@ export async function expressState(from, now = Date.now()) {
   // 14:58): the state is Booster's status, marked source 'booster' — every menu works, and a fact only the portal's
   // state holds (the next charge, the refund date) goes to Diva as an unknown.
   if (!state) state = await boosterState(from);
+  // The portal lags behind Booster (no bridge round yet, mismatch 24.12 lag-sketches-live: stage 4 told, Booster at 6):
+  // Booster's later stage wins; the portal's other facts stay.
+  else if (deps.lookupLead || !deps.fetchXState) state = await newerFromBooster(from, state);
   stateCache.set(phone, { at: now, state });
   if (stateCache.size > 5000) stateCache.delete(stateCache.keys().next().value);
   return state;
