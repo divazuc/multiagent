@@ -44,7 +44,7 @@ import {
   isQuestion, X2_TALK_DIVA, X2_TALK_DIVA_BUTTONS, TALK_DIVA_HOURS, X2_DIVA_QUESTION, X2_DIVA_QUESTION_BUTTONS, X2_DIVA_WAIT,
   REMIND_OPENING, whereStopped, X2_STUCK, X2_STUCK_DIVA,
   WELCOME_BUTTONS, RESEND_BUTTONS, X2_PAY_READY_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER, X2_ALL_GOOD,
-  X2_FREE_TEXT, MENU_BUTTONS, stageOf, paidStatusText, X2_PAY_CHECKING, claimsPaid,
+  X2_FREE_TEXT, MENU_BUTTONS, stageOf, paidStatusText, X2_PAY_CHECKING, claimsPaid, X2_PAY_ALREADY_PAID, X2_PAY_CHECK_SLOW,
 } from './x2-texts.js';
 
 export const CODE_GAP_MS = 60 * 1000;           // at most one code request a minute
@@ -55,7 +55,7 @@ export const EXTEND_DAYS = 3;                   // the one extension before the 
 export const DEFAULT_QUESTIONNAIRE_URL = 'https://divazuc.com/express/questionnaire';
 // The x2_sessions columns of 2026-12-24-x2-flow-state.sql (the flowchart of 23.12).
 export const FLOW_COLUMNS = ['talk_diva_at', 'talk_diva_sent_at', 'diva_question_at', 'diva_wait_at', 'unclear_count', 'ask_at',
-  'diva_question', 'diva_go_at', 'diva_still_at'];
+  'diva_question', 'diva_go_at', 'diva_still_at', 'pay_link_at'];
 
 // Booster statuses of an express lead before payment: still Lizi's X2 flow.
 // From x2_paid on the lead is a portal contact and reaches client mode.
@@ -472,14 +472,17 @@ export async function handleX2Message({ businessId, from, message, profileName, 
 
   // 3c. "השלמתי את התשלום" / "שילמתי" (Diva 22.12): Booster decides, never the client's words. Paid there → the
   //     site's status, as for a returning paid lead. Not yet → Diva's "אני בודקת" sentence, and x2-paycheck.js checks
-  //     again every 2 minutes (pay_claim_at): paid → Booster's "התשלום התקבל"; still not after 10 minutes → the link again.
+  //     again quietly at 1 and 3 minutes (pay_claim_at): paid → Booster's "התשלום התקבל"; still not at 5 minutes →
+  //     [חדש 8]. Booster could not be read at all → [חדש 10] "הבדיקה מתעכבת" instead (never "לא נקלט"), same checks.
   if (!tap && claimsPaid(text)) {
     let paid = placeOf(claim.lead ?? null) === 'paid';
+    let unreadable = false;
     try {
       const bc = await import('../booster-client.js');
       paid = (await checkPaidNow(from, { payCheck: deps.payCheck ?? bc.payCheckX2Lead, lookupLead: deps.lookupLead ?? bc.lookupBoosterLeadByPhone })).paid;
     } catch (e) {
       console.error('[x2] lead lookup failed:', e.message);
+      unreadable = !paid;
     }
     if (paid) {
       await save();
@@ -493,8 +496,17 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     // Not paid in Booster (or no state to show): the check, once per claim; a second message keeps the first clock.
     row.pay_claim_at = session?.pay_claim_at ?? iso;
     await save();
-    await out.sendText({ to: from, text: X2_PAY_CHECKING, businessId });
-    return 'pay_checking';
+    await out.sendText({ to: from, text: unreadable ? X2_PAY_CHECK_SLOW : X2_PAY_CHECKING, businessId });
+    return unreadable ? 'pay_check_slow' : 'pay_checking';
+  }
+
+  // 3d. "כבר שילמתי" under [חדש 8] / [חדש 11] → [חדש 9]: no second payment; Diva checks it. Never marked paid here —
+  //     the summary comes with Booster's "התשלום התקבל" once the payment is in.
+  if (tap === 'x2:paidclaim') {
+    await save();
+    await out.sendText({ to: from, text: X2_PAY_ALREADY_PAID, businessId });
+    await out.notify('question', `${who} לחץ/ה "כבר שילמתי": ליזי לא מצאה את התשלום בבוסטר אחרי כמה בדיקות. ללקוח נאמר שאין צורך לשלם שוב ושהעברת לבדיקה. כדאי לבדוק במורנינג, ואם התשלום שם, לסמן אותו בליד (הסיכום יוצא לבד).`);
+    return 'paid_claim';
   }
 
   // 4. The code again: an X2 code, "קוד", "לשלוח קוד חדש", "כן, לשלוח קישור", "מתחילים" after the code expired, or a
@@ -543,6 +555,8 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     // "כן, לשלוח קישור" → [חדש 3] (the link opens the summary, and from there the payment); anything else → [חדש 30].
     const t = tap === 'x2:paylink' ? x2PayLink({ link }) : x2Resume({ link, newCode: true });
     row.unclear_count = 0;
+    // [חדש 11]: the payment link went out — half an hour without a payment, one reminder (x2-paycheck.js). Once only.
+    if (tap === 'x2:paylink' && !session?.pay_left_at) row.pay_link_at = iso;
     await out.sendButtons({ to: from, text: t, buttons: RESEND_BUTTONS, businessId });
     const r = await codeFlow();
     return r === 'sent' ? 'code' : r;

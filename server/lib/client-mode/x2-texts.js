@@ -574,11 +574,17 @@ export const X2_WAIT_OK = 'בסדר גמור. אני כאן אם תצטרכו מ
 
 // "השלמתי את התשלום" / "שילמתי" before Booster has the payment (Diva 22.12 15:55, approved in the chat).
 export const X2_PAY_CHECKING = 'תודה! אני בודקת שהתשלום נקלט, וזה יכול לקחת כמה דקות. ברגע שהוא יאושר אשלח לכם כאן את סיכום הפרטים, ונמשיך משם לסקיצות.';
-// After the checks (x2-paycheck.js), the payment still not in Booster. PROPOSED — waiting for Diva's approval
-// (22.12: "להגיד לו התשלום לא נקלט, ננסה שנית ולהפנות אותו שוב לדף התשלום"). "כן, לשלוח קישור" sends the link and a
-// code, which open the questionnaire's summary and from there the payment page.
-export const X2_PAY_NOT_FOUND = 'התשלום עוד לא נקלט אצלנו, אז ננסה שנית. לשלוח לכם שוב את הקישור? משם ממשיכים לדף התשלום.';
-export const X2_PAY_NOT_FOUND_BUTTONS = [X2_BUTTONS.sendPayLink, X2_BUTTONS.question];
+// Back from the payment, the flowchart of 23.12 (wordings approved 23.12 22:12). [חדש 8]: after the quiet checks at 1
+// and 3 minutes (x2-paycheck.js), still not in Booster at 5. "לתשלום" sends the link and a code (as "כן, לשלוח
+// קישור": the questionnaire's summary, and from there the payment page); "כבר שילמתי" → [חדש 9].
+export const X2_PAY_NOT_FOUND = 'בדקתי כמה פעמים, והתשלום עדיין לא נקלט. ננסה שוב? אם כבר קיבלתם אישור או חשבונית, אל תשלמו שוב. לחצו "כבר שילמתי" ואבדוק את זה.';
+export const X2_PAY_NOT_FOUND_BUTTONS = [{ id: 'x2:paylink', title: 'לתשלום' }, { id: 'x2:paidclaim', title: 'כבר שילמתי' }, X2_BUTTONS.question];
+// [חדש 9] "כבר שילמתי": Diva gets a line to check it; the summary comes with Booster's "התשלום התקבל".
+export const X2_PAY_ALREADY_PAID = 'תודה, אין צורך לשלם שוב. העברתי את זה לדיוה לבדיקה, וברגע שהתשלום יאושר אשלח לכם כאן את סיכום הפרטים.';
+// [חדש 10] the check could not be made (Booster / Morning did not answer) — never "לא נקלט".
+export const X2_PAY_CHECK_SLOW = 'הבדיקה מתעכבת אצלי. אין צורך לשלם שוב, ואעדכן אתכם כאן ברגע שאדע.';
+// [חדש 11] the payment link went out and half an hour later nothing was paid: once, with the buttons of [חדש 8].
+export const X2_PAY_LEFT = 'ראיתי שהתשלום עוד לא הושלם. להמשיך מאיפה שעצרתם?';
 // "מוכן לתשלום" (stage 5 of the flowchart): send the link · fix an answer · a question.
 export const X2_PAY_READY_BUTTONS = [X2_BUTTONS.sendPayLink, X2_BUTTONS.fixAnswer, X2_BUTTONS.question];
 // The client says they paid while Booster waits for the confirm: the closing lines of x2PaidConfirm, Diva's 16.12 wording.

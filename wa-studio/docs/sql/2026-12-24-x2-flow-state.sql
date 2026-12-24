@@ -11,6 +11,8 @@
 --                                      nothing, [חדש 42]); cleared by "עניתי" (x2-outbox.js)
 --   diva_still_at                    — [חדש 43] sent, once: a business day without "עניתי" (x2-followups.js)
 --   confirm_reminded_at              — [חדש 12] sent, once: a day after the summary without the confirm (x2-followups.js)
+--   pay_link_at / pay_left_at        — the payment link went out ("כן, לשלוח קישור" / "לתשלום"), and [חדש 11] sent,
+--                                      once: half an hour later without a payment (x2-paycheck.js)
 -- Before this runs: the session save fails and is logged; the lead still gets the answers of each message.
 -- Run after 2026-12-01-x2-sessions.sql.
 --
@@ -27,5 +29,7 @@ alter table x2_sessions add column if not exists diva_question text;
 alter table x2_sessions add column if not exists diva_go_at timestamptz;
 alter table x2_sessions add column if not exists diva_still_at timestamptz;
 alter table x2_sessions add column if not exists confirm_reminded_at timestamptz;
+alter table x2_sessions add column if not exists pay_link_at timestamptz;
+alter table x2_sessions add column if not exists pay_left_at timestamptz;
 
 commit;

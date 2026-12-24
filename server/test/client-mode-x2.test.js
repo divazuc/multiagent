@@ -816,12 +816,28 @@ test('paid claim: Booster pay-check says paid (by-ref still behind) → the site
   } finally { menusMod._setDepsForTest(null); }
 });
 
-test('paid claim: Booster cannot be read → still "אני בודקת" (the sweep checks again)', async () => {
+test('paid claim: Booster cannot be read → [חדש 10] "הבדיקה מתעכבת", never "לא נקלט" (the sweep checks again)', async () => {
   const w = world({ leadLookupErr: new Error('booster down') });
   await welcomedYesterday(w);
   await w.say(txt('העברתי תשלום'));
-  assert.equal(w.sent.at(-1).text, texts.X2_PAY_CHECKING);
+  assert.equal(w.sent.at(-1).text, texts.X2_PAY_CHECK_SLOW);
+  assert.doesNotMatch(w.sent.at(-1).text, /לא נקלט/);
   assert.ok(w.session().pay_claim_at);
+});
+
+test('"כבר שילמתי" [חדש 9] → "אין צורך לשלם שוב" and a line to Diva; never marked paid by Lizi', async () => {
+  const w = world();
+  await welcomedYesterday(w);
+  await w.say(tap('x2:paidclaim', 'כבר שילמתי'));
+  assert.equal(w.sent.at(-1).text, texts.X2_PAY_ALREADY_PAID);
+  assert.ok(w.notes.some((n) => n.kind === 'question' && /כבר שילמתי/.test(n.text)));
+});
+
+test('"לתשלום" / "כן, לשלוח קישור" starts the [חדש 11] clock once', async () => {
+  const w = world();
+  await welcomedYesterday(w);
+  await w.say(tap('x2:paylink', 'לתשלום'));
+  assert.ok(w.session().pay_link_at);
 });
 
 test('session save: before the flow-state migration, the row is saved again without the new columns', async () => {

@@ -118,15 +118,15 @@ export default [
     world: W(), steps: [
       enter(),
       { ...pay, tick: HOUR, say: 'השלמתי את התשלום', expect: { match: 'אני בודקת', answered: true, booster: 'payCheckX2Lead' } },
-      { tick: 5 * MIN, sweep: true, notBuilt: F('חזרו מהתשלום [חדש 8]', 'אחרי 5 דקות, עם "כבר שילמתי"'), expect: { match: 'בדקתי כמה פעמים, והתשלום עדיין לא נקלט', titles: NOT_PAID } },
-      { tap: ['fl:paid:claim', 'כבר שילמתי'], notBuilt: F('חזרו מהתשלום [חדש 9]', '"כבר שילמתי" עובר לדיוה'), expect: { match: 'תודה, אין צורך לשלם שוב', diva: true } },
+      { tick: 5 * MIN, sweep: true, expect: { match: 'בדקתי כמה פעמים, והתשלום עדיין לא נקלט', titles: NOT_PAID } },
+      { tap: ['x2:paidclaim', 'כבר שילמתי'], expect: { match: 'תודה, אין צורך לשלם שוב', diva: true } },
     ],
   },
   {
     id: 'x2-100', row: 'unclear', name: 'חזרו מהתשלום ומורנינג לא עונה: [חדש 10] "הבדיקה מתעכבת", לא "לא נקלט"',
     world: W(), steps: [
       enter(),
-      { ...pay, tick: HOUR, fail: { booster: 'down' }, say: 'שילמתי', cell: 'down', notBuilt: F('חזרו מהתשלום [חדש 10]', 'מורנינג לא ענה'), expect: { match: 'הבדיקה מתעכבת אצלי. אין צורך לשלם שוב', notMatch: 'לא נקלט' } },
+      { ...pay, tick: HOUR, fail: { booster: 'down' }, say: 'שילמתי', cell: 'down', expect: { match: 'הבדיקה מתעכבת אצלי. אין צורך לשלם שוב', notMatch: 'לא נקלט' } },
     ],
   },
   {
@@ -135,8 +135,8 @@ export default [
       enter(),
       { ...pay, tick: HOUR, booster: EV.materials_done, expect: { answered: true } },
       { tick: 2 * MIN, tap: ['x2:paylink', 'כן, לשלוח קישור'], expect: { answered: true } },
-      { tick: 30 * MIN, sweep: true, notBuilt: F('חזרו מהתשלום [חדש 11]', 'אחרי חצי שעה בלי תשלום'), expect: { match: 'ראיתי שהתשלום עוד לא הושלם. להמשיך מאיפה שעצרתם?', titles: NOT_PAID } },
-      { tick: 30 * MIN, sweep: true, notBuilt: F('חזרו מהתשלום', 'פעם אחת בלבד'), expect: { silent: true } },
+      { tick: 30 * MIN, sweep: true, expect: { match: 'ראיתי שהתשלום עוד לא הושלם. להמשיך מאיפה שעצרתם?', titles: NOT_PAID } },
+      { tick: 30 * MIN, sweep: true, expect: { silent: true } },
     ],
   },
   // ── after the subscription ──
