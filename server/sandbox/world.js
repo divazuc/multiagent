@@ -248,6 +248,14 @@ export async function createWorld({
         return (db.tables.client_messages ?? []).some((r) => r.business_id === b && r.session_id === f && r.direction === 'out'
           && r.message_type === m.sketch.SKETCH_NOTES_TYPE && String(r.text ?? '').startsWith('מעולה, סקיצה '));
       },
+      async lastList(b, f) {
+        const row = (db.tables.client_messages ?? []).filter((r) => r.business_id === b && r.session_id === f && r.direction === 'out').at(-1);
+        return row?.message_type === m.sketch.SKETCH_LIST_TYPE ? row.text : null;
+      },
+      async sentRounds(b, f) {
+        return (db.tables.client_messages ?? []).filter((r) => r.business_id === b && r.session_id === f && r.direction === 'out'
+          && r.message_type === m.sketch.SKETCH_SENT_TYPE).length;
+      },
     }),
     sketch: sketchCall, resend,
   });

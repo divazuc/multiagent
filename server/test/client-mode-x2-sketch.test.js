@@ -26,9 +26,16 @@ function setup(answers = {}) {
       sendButtons: async (m) => { sent.push(m); return { messages: [{ id: 'wamid.B' }] }; },
       notify: async (t) => { notes.push(t); },
       saveOut: async (r) => { saved.push(r); },
+      lastList: async () => saved.at(-1)?.message_type === S.SKETCH_LIST_TYPE ? saved.at(-1).text : null,
+      sentRounds: async () => saved.filter((r) => r.message_type === S.SKETCH_SENT_TYPE).length,
     },
   });
   return { calls, sent, saved, notes };
+}
+// The notes as the client gives them: the message (→ the list), then "כן, לשלוח" under it.
+async function notesAndSend(note, messageId) {
+  assert.equal(await S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note, messageId: `${messageId}.in` }), 'listed');
+  return S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:send', messageId });
 }
 const tapOf = (id) => ({ type: 'interactive', interactive: { button_reply: { id } } });
 
@@ -91,10 +98,30 @@ test('"הכל מושלם" (tap or words) → Booster approve; a note in words �
   assert.equal(s.calls[0].action, 'approve');
 
   s = setup();
-  assert.equal(await S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note: 'הלוגו קטן מדי, ואפשר כחול יותר?', messageId: 'wamid.IN5' }), 'notes');
+  assert.equal(await notesAndSend('הלוגו קטן מדי, ואפשר כחול יותר?', 'wamid.IN5'), 'notes');
   assert.deepEqual(s.calls, [{ phone: '0528250088', action: 'notes', text: 'הלוגו קטן מדי, ואפשר כחול יותר?', messageId: 'wamid.IN5' }]);
-  assert.equal(s.sent[0].text, S.SKETCH_NOTES_DONE);
-  assert.equal(s.saved[0].message_type, 'text'); // the next message is not notes again
+  assert.equal(s.sent[1].text, S.SKETCH_NOTES_DONE);
+  assert.equal(s.saved[1].message_type, S.SKETCH_SENT_TYPE); // the next message is not notes again
+});
+
+test('flowchart stage 10: the notes come back as a list with the round number; only "כן, לשלוח" sends them', async () => {
+  const s = setup();
+  assert.equal(await S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note: 'כותרת קטנה יותר\n- טלפון נכון בתחתית', messageId: 'a' }), 'listed');
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.sent[0].text, 'סבב תיקונים 1 מתוך 3. הנה מה שהבנתי:\n1. כותרת קטנה יותר\n2. טלפון נכון בתחתית\nלשלוח את התיקונים?');
+  assert.deepEqual(s.sent[0].buttons.map((b) => [b.id, b.title]), [['x2s:send', 'כן, לשלוח'], ['x2s:relist', 'לתקן את הרשימה']]);
+  // "לתקן את הרשימה" → the changes question again; the next message makes a new list
+  assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:relist', messageId: 'b' }), 'asked');
+  assert.equal(s.saved.at(-1).message_type, S.SKETCH_NOTES_TYPE);
+  assert.equal(await notesAndSend('רק הכותרת', 'c'), 'notes');
+  assert.deepEqual(s.calls, [{ phone: '0528250088', action: 'notes', text: 'רק הכותרת', messageId: 'c' }]);
+  // the second round says 2
+  await S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note: 'עוד שינוי', messageId: 'd' });
+  assert.match(s.sent.at(-1).text, /^סבב תיקונים 2 מתוך 3\./);
+  // "כן, לשלוח" with no list as the last message → the question, nothing to Booster
+  await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:relist', messageId: 'e' });
+  assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:send', messageId: 'f' }), 'asked');
+  assert.equal(s.calls.length, 1);
 });
 
 test('notes before any choice (also after the old "רוצים תיקונים") → the notes to Diva, the choice again with three buttons', async () => {
@@ -102,11 +129,11 @@ test('notes before any choice (also after the old "רוצים תיקונים") �
   assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:notes', messageId: 'wamid.OLD' }), 'asked');
   assert.equal(s.calls.length, 0);
   s = setup({ notes: { ok: false, error: 'no_sketch_chosen' } });
-  assert.equal(await S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note: 'צבעים בהירים יותר', messageId: 'wamid.IN6' }), 'pick');
+  assert.equal(await notesAndSend('צבעים בהירים יותר', 'wamid.IN6'), 'pick');
   assert.match(s.notes[0], /צבעים בהירים יותר/);
-  assert.equal(s.sent[0].text, S.SKETCH_PICK);
-  assert.deepEqual(s.sent[0].buttons.map((b) => [b.id, b.title]), [['x2s:1', 'סקיצה 1'], ['x2s:2', 'סקיצה 2'], ['x2s:extra', 'סקיצה נוספת ב-99 ₪']]);
-  assert.notEqual(s.saved[0].message_type, S.SKETCH_NOTES_TYPE); // the next message is not notes again
+  assert.equal(s.sent[1].text, S.SKETCH_PICK);
+  assert.deepEqual(s.sent[1].buttons.map((b) => [b.id, b.title]), [['x2s:1', 'סקיצה 1'], ['x2s:2', 'סקיצה 2'], ['x2s:extra', 'סקיצה נוספת ב-99 ₪']]);
+  assert.notEqual(s.saved[1].message_type, S.SKETCH_NOTES_TYPE); // the next message is not notes again
 });
 
 const LIST = [
@@ -171,12 +198,12 @@ test('Booster refused or down → a short "passed to Diva", and Diva gets what t
   for (const [run, words] of [
     [() => S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:1', messageId: 'm' }), /סקיצה 1/],
     [() => S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:ok', messageId: 'm' }), /הכל מושלם/],
-    [() => S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note: 'כותרת גדולה יותר', messageId: 'm' }), /כותרת גדולה יותר/],
+    [() => notesAndSend('כותרת גדולה יותר', 'm'), /כותרת גדולה יותר/],
   ]) {
     const s = setup({ choice: { ok: false, error: 'timeout' }, approve: { ok: false, error: 'not_sketch_step' }, notes: { ok: false, error: 'retry' } });
     assert.equal(await run(), 'failed');
     assert.match(s.notes[0], words);
-    assert.equal(s.sent[0].text, S.SKETCH_FAILED);
+    assert.equal(s.sent.at(-1).text, S.SKETCH_FAILED);
   }
 });
 

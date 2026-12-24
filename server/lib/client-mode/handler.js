@@ -37,6 +37,8 @@ export function _setDbForTest(fake) { db = fake; }
 // Free answers of the agent in between leave it open; a typed answer to it ("כן", "לא", a button's title) closes it.
 const MEDIA_ONLY = new Set(['image', 'document', 'video']);
 const ASKS_TO_DO = /לבצע\?|לפתוח\?/;
+// A question, not a change: price, time, how — the agent answers it (x2-65), also while the sketch choice waits.
+const ASKS_NOT_NOTES = /כמה|מחיר|עולה|₪|מתי|איך|למה|האם|^\s*מה\s|^\s*מי\s|איפה|דיוה|לבטל|ביטול|החזר/;
 // "היי", "שלום?", "הי ליזי", "בוקר טוב" — nothing but a greeting (tester 24.12, x2-65 / 74 / 81 / 82).
 const GREETING_ONLY = /^\s*(?:היי+|הי|שלום|אהלן|הלו+|בוקר טוב|צהריים טובים|ערב טוב)[\s,]*(?:ליזי)?[\s.,!?]*$/;
 async function openQuestion(businessId, from, message) {
@@ -276,6 +278,13 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
       reply = x2Texts.paidStatusText(status.state, { business: clients[0]?.client_name ?? null });
       buttons = [x2Texts.MENU_BUTTONS.request, x2Texts.MENU_BUTTONS.materials];
     }
+  } else if (x2Biz && openQ?.ids?.has('x2s:1') && message && !ASKS_NOT_NOTES.test(message)) {
+    // Changes written before a sketch was chosen (22.12 16:42, x2-60): the notes to Diva, and the choice again with its
+    // buttons — the approved SKETCH_PICK. A question (price, when, how) still goes to the agent.
+    reply = sketch.SKETCH_PICK;
+    buttons = sketch.SKETCH_PICK_BUTTONS;
+    const { notifyDiva, KIND } = await import('./notify.js');
+    await notifyDiva({ kind: KIND.question, client: who, text: `✏️ ${who} (…${String(from).slice(-4)}) כתב/ה תיקונים לסקיצות לפני שבחר/ה סקיצה, והם לא נרשמו בבוסטר:\n${message.slice(0, 1000)}` }, { sendTelegram }).catch(() => {});
   } else if (x2Biz && burst.every((r) => r.message_type === 'sticker')) {
     reply = x2Texts.X2_WAIT_OK;
     buttons = [x2Texts.MENU_BUTTONS.menu];

@@ -30,6 +30,28 @@ export const sketchChosenText = (n) => `מעולה, סקיצה ${n} נבחרה. 
 export const SKETCH_CHOSEN_BUTTONS = [B.sketchOk, B.sketchFix];
 // [חדש 15] (flowchart stage 10, approved 23.12 22:12).
 export const SKETCH_NOTES_ASK = X2_FIX_ASK;
+// Flowchart stage 10: the notes as a list with the round number, "כן, לשלוח" · "לתקן את הרשימה"; only "כן, לשלוח"
+// sends them to Booster. The wording around the list is a proposal (not in the flowchart), waiting for Diva.
+export const SKETCH_LIST_TYPE = 'sketch_notes_list';
+export const SKETCH_SENT_TYPE = 'sketch_notes_sent';
+export const SKETCH_LIST_BUTTONS = [B.sketchSend, B.sketchRelist];
+export const SKETCH_ROUNDS = 3;
+const LIST_HEAD = (n) => `סבב תיקונים ${n}${n <= SKETCH_ROUNDS ? ` מתוך ${SKETCH_ROUNDS}` : ''}. הנה מה שהבנתי:`;
+const LIST_ASK = 'לשלוח את התיקונים?';
+export const notesItems = (note) => String(note ?? '').split('\n')
+  .map((l) => l.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+export const sketchListText = (n, note) => [LIST_HEAD(n), ...notesItems(note).map((c, i) => `${i + 1}. ${c}`), LIST_ASK].join('\n');
+// The notes of a list Lizi sent (what the client saw is what goes to Booster), or null.
+export function parseSketchList(text) {
+  const lines = String(text ?? '').split('\n');
+  if (!/^סבב תיקונים \d+/.test(lines[0] ?? '')) return null;
+  const items = [];
+  for (const line of lines.slice(1)) {
+    const m = /^\s*\d+[.)]\s+(.+)$/.exec(line);
+    if (m) items.push(m[1].trim());
+  }
+  return items.length ? items.join('\n') : null;
+}
 export const SKETCH_NOTES_DONE = 'תודה, רשמתי את התיקונים. אעדכן אתכם כאן כשהסקיצה המעודכנת מוכנה.';
 export const SKETCH_APPROVED = 'מעולה, שמחה שאהבתם! רשמתי שהסקיצה מאושרת, ואעדכן אתכם כאן בהמשך.';
 // Stage 12: after the approval, the address — Diva's [domain] script with its three buttons (x2-taps.js answers them).
@@ -44,7 +66,7 @@ export const SKETCH_EXTRA_ORDERED = 'מעולה! הקישור לתשלום יג�
 export const SKETCH_DIRECTION_TYPE = 'sketch_direction_question';
 export const SKETCH_EXTRA_AGAIN = 'כבר הזמנתם סקיצה נוספת, הקישור לתשלום נמצא למעלה בשיחה.';
 
-const TAPS = new Set(['x2s:1', 'x2s:2', 'x2s:3', 'x2s:extra', 'x2s:notes', 'x2s:fix', 'x2s:ok']);
+const TAPS = new Set(['x2s:1', 'x2s:2', 'x2s:3', 'x2s:extra', 'x2s:notes', 'x2s:fix', 'x2s:ok', 'x2s:send', 'x2s:relist']);
 export function sketchTap(message) {
   const id = String(message?.interactive?.button_reply?.id ?? message?.button?.payload ?? '');
   return TAPS.has(id) ? id : null;
@@ -83,6 +105,21 @@ async function io() {
       if (error) throw error;
       return (count ?? 0) > 0;
     },
+    // The last list of notes Lizi sent in this chat, and how many rounds were sent to Booster before it.
+    async lastList(businessId, from) {
+      const { data, error } = await supabase.from('client_messages').select('text, message_type')
+        .eq('business_id', businessId).eq('session_id', from).eq('direction', 'out')
+        .order('created_at', { ascending: false }).limit(1);
+      if (error) throw error;
+      const row = data?.[0];
+      return row?.message_type === SKETCH_LIST_TYPE ? row.text : null;
+    },
+    async sentRounds(businessId, from) {
+      const { count, error } = await supabase.from('client_messages').select('id', { count: 'exact', head: true })
+        .eq('business_id', businessId).eq('session_id', from).eq('direction', 'out').eq('message_type', SKETCH_SENT_TYPE);
+      if (error) throw error;
+      return count ?? 0;
+    },
     // A third sketch was already ordered in this chat: Lizi's "הקישור בדרך" is in its history.
     async orderedExtra(businessId, from) {
       const { count, error } = await supabase.from('client_messages').select('id', { count: 'exact', head: true })
@@ -118,12 +155,13 @@ export async function handleSketchTap({ businessId, from, contact, tap, messageI
   // The old "רוצים תיקונים" (the template of before 22.12) before a sketch was chosen (tester 4b #15, Diva 22.12
   // 16:42): back to the current stage — the "הסקיצות מוכנות" question again, the same message. Unknown → as before.
   if (tap === 'x2s:notes' && await backToChoice(out, { businessId, from, contact })) return 'pick';
-  if (tap === 'x2s:notes' || tap === 'x2s:fix') {
+  if (tap === 'x2s:notes' || tap === 'x2s:fix' || tap === 'x2s:relist') {
     await reply(out, { businessId, from, contact, text: SKETCH_NOTES_ASK, type: SKETCH_NOTES_TYPE });
     return 'asked';
   }
   if (tap === 'x2s:ok') return approve(out, { businessId, from, contact, phone, messageId });
   if (tap === 'x2s:extra') return orderExtra(out, { businessId, from, contact, phone });
+  if (tap === 'x2s:send') return sendList(out, { businessId, from, contact, phone, messageId });
   const n = Number(tap.slice(4));
   const r = await toBooster({ phone, action: 'choice', n, messageId });
   if (!r.ok) {
@@ -205,14 +243,36 @@ async function approve(out, { businessId, from, contact, phone, messageId }) {
   return 'approved';
 }
 
-// The client's message right after a changes question (handler.js): the notes, or the approval in words.
+// The client's message right after a changes question (handler.js): the list for "כן, לשלוח", or the approval in words.
 export async function recordSketchNotes({ businessId, from, contact, note, messageId }) {
   const out = await io();
   const phone = normalizeIlPhone(from);
   if (approvesInWords(note)) return approve(out, { businessId, from, contact, phone, messageId });
+  if (!notesItems(note).length) {
+    await reply(out, { businessId, from, contact, text: SKETCH_NOTES_ASK, type: SKETCH_NOTES_TYPE });
+    return 'asked';
+  }
+  let rounds = 0;
+  try { rounds = await out.sentRounds(businessId, from); } catch (e) {
+    console.error('[x2-sketch] reading the rounds failed — round 1:', e.message);
+  }
+  await reply(out, { businessId, from, contact, text: sketchListText(rounds + 1, note), buttons: SKETCH_LIST_BUTTONS, type: SKETCH_LIST_TYPE });
+  return 'listed';
+}
+
+// "כן, לשלוח" under the list: the notes of the list (the last message of the chat) to Booster. No list → the question.
+async function sendList(out, { businessId, from, contact, phone, messageId }) {
+  let note = null;
+  try { note = parseSketchList(await out.lastList(businessId, from)); } catch (e) {
+    console.error('[x2-sketch] reading the list failed:', e.message);
+  }
+  if (!note) {
+    await reply(out, { businessId, from, contact, text: SKETCH_NOTES_ASK, type: SKETCH_NOTES_TYPE });
+    return 'asked';
+  }
   const r = await toBooster({ phone, action: 'notes', text: note, messageId });
   if (r.ok) {
-    await reply(out, { businessId, from, contact, text: SKETCH_NOTES_DONE });
+    await reply(out, { businessId, from, contact, text: SKETCH_NOTES_DONE, type: SKETCH_SENT_TYPE });
     return 'notes';
   }
   // No sketch chosen yet ("רוצים תיקונים" straight from the ready message): the notes go to Diva, the choice is asked.

@@ -282,6 +282,9 @@ export const X2_BUTTONS = {
   // After the choice (spec 2026-12-16 §6): Diva's "הכל מושלם, אוהבים ככה" without its comma — 20 characters at most.
   sketchOk: { id: 'x2s:ok', title: 'הכל מושלם אוהבים ככה' },
   sketchFix: { id: 'x2s:fix', title: 'יש לי תיקונים' },
+  // Flowchart stage 10: the notes come back as a list with the round number before they go to Booster.
+  sketchSend: { id: 'x2s:send', title: 'כן, לשלוח' },
+  sketchRelist: { id: 'x2s:relist', title: 'לתקן את הרשימה' },
   publish: { id: 'x2c:publish', title: 'כן, לפרסם' },
   changeNotes: { id: 'x2c:notes', title: 'יש הערות' },
   liveOk: { id: 'x2c:ok', title: 'מאושר' },

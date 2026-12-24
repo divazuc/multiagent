@@ -184,11 +184,11 @@ export default [
     world: W(), steps: [
       enter(), ready,
       { tap: ['x2s:1', 'סקיצה 1'], expect: { match: '^מעולה, סקיצה 1 נבחרה' } },
-      { tap: ['x2s:fix', 'יש לי תיקונים'], notBuilt: F('שלב 10 [חדש 15]', 'בקשת התיקונים'), expect: { text: 'מה לשנות? כתבו לי כאן הכל בהודעה אחת.' } },
-      { say: 'הכותרת גדולה מדי, והטלפון בתחתית לא נכון', cell: 'free', notBuilt: F('שלב 10', 'רשימה עם מספר הסבב לאישור'), expect: { match: 'סבב', titles: ['כן, לשלוח', 'לתקן את הרשימה'], noBooster: 'sketchX2Lead' } },
-      { tap: ['fl:fix:edit', 'לתקן את הרשימה'], notBuilt: F('שלב 10', '"לתקן את הרשימה"'), expect: { answered: true, noBooster: 'sketchX2Lead' } },
-      { say: 'רק הכותרת, הטלפון בסדר', notBuilt: F('שלב 10', 'רשימה מתוקנת לאישור'), expect: { titles: ['כן, לשלוח', 'לתקן את הרשימה'] } },
-      { tap: ['fl:fix:send', 'כן, לשלוח'], notBuilt: F('שלב 10', '"כן, לשלוח" רושם בבוסטר'), expect: { answered: true, booster: 'sketchX2Lead' } },
+      { tap: ['x2s:fix', 'יש לי תיקונים'], expect: { text: 'מה לשנות? כתבו לי כאן הכל בהודעה אחת.' } },
+      { say: 'הכותרת גדולה מדי, והטלפון בתחתית לא נכון', cell: 'free', expect: { match: 'סבב', titles: ['כן, לשלוח', 'לתקן את הרשימה'], noBooster: 'sketchX2Lead' } },
+      { tap: ['x2s:relist', 'לתקן את הרשימה'], expect: { answered: true, noBooster: 'sketchX2Lead' } },
+      { say: 'רק הכותרת, הטלפון בסדר', expect: { titles: ['כן, לשלוח', 'לתקן את הרשימה'] } },
+      { tap: ['x2s:send', 'כן, לשלוח'], expect: { answered: true, booster: 'sketchX2Lead' } },
     ],
   },
   {

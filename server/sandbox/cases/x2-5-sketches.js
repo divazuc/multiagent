@@ -26,8 +26,8 @@ export default [
       enter(), ready,
       { tap: ['x2s:2', 'סקיצה 2'], expect: { match: '^מעולה, סקיצה 2 נבחרה' } },
       { tap: ['x2s:fix', 'יש לי תיקונים'], expect: { key: 'x2-sketch.SKETCH_NOTES_ASK' } },
-      { say: 'הכותרת גדולה מדי והצבע כהה', cell: 'free', notBuilt: FLOW.fixList, expect: { titles: ['כן, לשלוח', 'לתקן את הרשימה'], noBooster: 'sketchX2Lead' } },
-      { tap: ['fl:fix:send', 'כן, לשלוח'], notBuilt: FLOW.fixList, expect: { booster: 'sketchX2Lead' } },
+      { say: 'הכותרת גדולה מדי והצבע כהה', cell: 'free', expect: { titles: ['כן, לשלוח', 'לתקן את הרשימה'], noBooster: 'sketchX2Lead' } },
+      { tap: ['x2s:send', 'כן, לשלוח'], expect: { booster: 'sketchX2Lead' } },
     ],
   },
   {
@@ -36,8 +36,8 @@ export default [
       enter(), ready,
       { tap: ['x2s:1', 'סקיצה 1'], expect: { answered: true } },
       { tap: ['x2s:fix', 'יש לי תיקונים'], expect: { answered: true } },
-      { voice: 'בסקיצה שבחרתי אני רוצה את הלוגו יותר גדול, ושהצבע של הכפתורים יהיה ירוק', cell: 'voice', notBuilt: FLOW.fixList, expect: { titles: ['כן, לשלוח', 'לתקן את הרשימה'], noBooster: 'sketchX2Lead' } },
-      { tap: ['fl:fix:send', 'כן, לשלוח'], notBuilt: FLOW.fixList, expect: { booster: 'sketchX2Lead' } },
+      { voice: 'בסקיצה שבחרתי אני רוצה את הלוגו יותר גדול, ושהצבע של הכפתורים יהיה ירוק', cell: 'voice', expect: { titles: ['כן, לשלוח', 'לתקן את הרשימה'], noBooster: 'sketchX2Lead' } },
+      { tap: ['x2s:send', 'כן, לשלוח'], expect: { booster: 'sketchX2Lead' } },
     ],
   },
   {
@@ -45,7 +45,7 @@ export default [
     world: W(), steps: [
       enter(), ready,
       { tap: ['x2s:notes', 'רוצים תיקונים'], cell: 'old', expect: { back: ['x2s:1', 'x2s:2'], noBooster: 'sketchX2Lead' } }, // tester 4b #15
-      { say: 'אפשר רקע בהיר יותר?', notBuilt: FLOW.pickFirst, expect: { back: ['x2s:1', 'x2s:2'] } },
+      { say: 'אפשר רקע בהיר יותר?', expect: { back: ['x2s:1', 'x2s:2'] } },
     ],
   },
   {
