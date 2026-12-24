@@ -55,7 +55,7 @@ export const EXTEND_DAYS = 3;                   // the one extension before the 
 export const DEFAULT_QUESTIONNAIRE_URL = 'https://divazuc.com/express/questionnaire';
 // The x2_sessions columns of 2026-12-24-x2-flow-state.sql (the flowchart of 23.12).
 export const FLOW_COLUMNS = ['talk_diva_at', 'talk_diva_sent_at', 'diva_question_at', 'diva_wait_at', 'unclear_count', 'ask_at',
-  'diva_question', 'diva_go_at', 'diva_still_at', 'pay_link_at'];
+  'diva_question', 'diva_go_at', 'diva_still_at', 'pay_link_at', 'pay_left_at'];
 
 // Booster statuses of an express lead before payment: still Lizi's X2 flow.
 // From x2_paid on the lead is a portal contact and reaches client mode.
@@ -495,6 +495,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     }
     // Not paid in Booster (or no state to show): the check, once per claim; a second message keeps the first clock.
     row.pay_claim_at = session?.pay_claim_at ?? iso;
+    if (session?.pay_link_at) row.pay_link_at = null; // the claim answers from here: no [חדש 11] on top of [חדש 8]
     await save();
     await out.sendText({ to: from, text: unreadable ? X2_PAY_CHECK_SLOW : X2_PAY_CHECKING, businessId });
     return unreadable ? 'pay_check_slow' : 'pay_checking';
@@ -503,6 +504,9 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   // 3d. "כבר שילמתי" under [חדש 8] / [חדש 11] → [חדש 9]: no second payment; Diva checks it. Never marked paid here —
   //     the summary comes with Booster's "התשלום התקבל" once the payment is in.
   if (tap === 'x2:paidclaim') {
+    // No [חדש 11] after it, ever: a reminder to pay would invite a second payment while Diva checks.
+    row.pay_link_at = null;
+    row.pay_left_at = session?.pay_left_at ?? iso;
     await save();
     await out.sendText({ to: from, text: X2_PAY_ALREADY_PAID, businessId });
     await out.notify('question', `${who} לחץ/ה "כבר שילמתי": ליזי לא מצאה את התשלום בבוסטר אחרי כמה בדיקות. ללקוח נאמר שאין צורך לשלם שוב ושהעברת לבדיקה. כדאי לבדוק במורנינג, ואם התשלום שם, לסמן אותו בליד (הסיכום יוצא לבד).`);

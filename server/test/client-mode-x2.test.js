@@ -833,6 +833,19 @@ test('"כבר שילמתי" [חדש 9] → "אין צורך לשלם שוב" and
   assert.ok(w.notes.some((n) => n.kind === 'question' && /כבר שילמתי/.test(n.text)));
 });
 
+test('"לתשלום" then "שילמתי" or "כבר שילמתי" → the [חדש 11] clock ends; after "כבר שילמתי" a new link does not restart it', async () => {
+  const w = world({ lead: { status: 'x2_checkout' } });
+  await welcomedYesterday(w);
+  await w.say(tap('x2:paylink', 'לתשלום'));
+  assert.ok(w.session().pay_link_at);
+  await w.say(txt('שילמתי'));
+  assert.equal(w.session().pay_link_at, null);
+  await w.say(tap('x2:paidclaim', 'כבר שילמתי'));
+  assert.ok(w.session().pay_left_at);
+  await w.say(tap('x2:paylink', 'לתשלום'));
+  assert.ok(!w.session().pay_link_at);
+});
+
 test('"לתשלום" / "כן, לשלוח קישור" starts the [חדש 11] clock once', async () => {
   const w = world();
   await welcomedYesterday(w);
