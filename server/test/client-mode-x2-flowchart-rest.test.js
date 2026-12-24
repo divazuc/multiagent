@@ -102,7 +102,7 @@ test('"ההחזר בוצע" forgets the open question, so an old button no longe
 });
 
 // ── x2-followups ──
-function followups({ confirm = [], questions = [], starts = [], sketches = [], picked = false, lastInbound = iso(T0 - HOUR), approved = '', standdown = false, lead = { business: 'סטודיו בדיקה' } } = {}) {
+function followups({ confirm = [], questions = [], starts = [], sketches = [], picked = false, optedOut = false, lastInbound = iso(T0 - HOUR), approved = '', standdown = false, lead = { business: 'סטודיו בדיקה' } } = {}) {
   const marks = [], sent = [], notes = [];
   let now = T0;
   fu._setDepsForTest({
@@ -114,6 +114,7 @@ function followups({ confirm = [], questions = [], starts = [], sketches = [], p
       async notStarted() { return starts.filter((r) => !r.start_reminded_at); },
       async sketchesWaiting() { return sketches.filter((r) => !r.sketch_reminded_at); },
       async pickedSince() { return picked; },
+      async optedOutSince() { return optedOut; },
       async markOnce(row, col, at) { if (row[col]) return false; row[col] = at; marks.push(col); return true; },
       async lastInbound() { return lastInbound; },
     },
@@ -292,7 +293,8 @@ test('[חדש 39] "הסקיצות מוכנות" two days without a choice: once,
   await out.run();
   assert.deepEqual([out.sent.length, out.notes.length], [0, 1]);
   assert.match(out.notes[0], /מחכות לבחירה שלכם/);
-  const chose = followups({ sketches: [row()], picked: true });
-  await chose.run();
-  assert.equal(chose.sent.length + chose.notes.length, 0);
+  for (const x of [followups({ sketches: [row()], picked: true }), followups({ sketches: [row()], optedOut: true })]) {
+    await x.run(); // a choice since, or "הסר" written since: nothing
+    assert.equal(x.sent.length + x.notes.length, 0);
+  }
 });

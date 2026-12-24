@@ -184,6 +184,14 @@ export default [
     ],
   },
   {
+    id: 'x2-105c', row: 'sketches', name: '"הסר" אחרי "הסקיצות מוכנות": אין תזכורת אחרי יומיים',
+    world: W(), steps: [
+      enter(), ready,
+      { tick: HOUR, say: 'הסר', expect: { answered: true } },
+      { tick: 2 * DAY, sweep: true, expect: { silent: true, diva: false } },
+    ],
+  },
+  {
     id: 'x2-105b', row: 'sketches', name: 'הסקיצות מוכנות, הלקוח כתב בינתיים ולא בחר: התזכורת אחרי יומיים עם הקישורים והבחירה',
     world: W(), steps: [
       enter(), ready,

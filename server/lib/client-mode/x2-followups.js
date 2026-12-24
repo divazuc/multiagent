@@ -74,6 +74,14 @@ export function _realDbWith(supabase) {
       if (error) throw error;
       return (data ?? []).some((r) => r.message_type === 'sketch_extra_ordered' || String(r.text ?? '').startsWith('מעולה, סקיצה '));
     },
+    // "הסר" / "לא מעוניינים" written in this chat since (a paid client's goes to the agent and is not kept on the session).
+    async optedOutSince(businessId, phone, since) {
+      const { data, error } = await supabase.from('client_messages').select('text').eq('business_id', businessId)
+        .eq('session_id', waPhone(phone)).eq('direction', 'in').gte('created_at', since).limit(50);
+      if (error) throw error;
+      const { wantsOptOut } = await import('./x2-entry.js');
+      return (data ?? []).some((r) => wantsOptOut(r.text));
+    },
     async setSession(businessId, phone, patch) {
       const { data, error } = await supabase.from('x2_sessions').update(patch).eq('business_id', businessId).eq('phone', phone).select('phone');
       if (error) throw error;
@@ -191,7 +199,7 @@ async function sketchReminders({ db, out, businessId, now }) {
   let sent = 0;
   for (const row of await db.sketchesWaiting(businessId)) {
     if (now - Date.parse(row.sketches_ready_at) < SKETCH_REMIND_MS || quietRow(row)) continue;
-    if (await db.pickedSince(businessId, row.phone, row.sketches_ready_at)) {
+    if (await db.pickedSince(businessId, row.phone, row.sketches_ready_at) || await db.optedOutSince(businessId, row.phone, row.sketches_ready_at)) {
       await db.markOnce(row, 'sketch_reminded_at', new Date(now).toISOString(), 'sketches_ready_at');
       continue;
     }
