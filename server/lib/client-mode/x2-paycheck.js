@@ -48,7 +48,7 @@ export function _realDbWith(supabase) {
     // [חדש 11]: the payment links not yet followed up.
     async listLeft() {
       const { data, error } = await supabase.from('x2_sessions')
-        .select('business_id, phone, name, pay_link_at, pay_claim_at, opted_out_at').not('pay_link_at', 'is', null).is('pay_left_at', null).limit(200);
+        .select('business_id, phone, name, pay_link_at, pay_claim_at, opted_out_at, optout_ask_at, cancelled_at').not('pay_link_at', 'is', null).is('pay_left_at', null).limit(200);
       if (error) throw error;
       return data ?? [];
     },
@@ -151,7 +151,8 @@ async function runLeftChecks(db, out, now, res) {
     if (age < PAY_LEFT_MS) continue;
     try {
       // "השלמתי את התשלום" or "הסר" since the link: that flow answers; this clock ends.
-      if (row.pay_claim_at || row.opted_out_at) { await db.endLeft(row, { sent: false }); continue; }
+      // "הסר" asked and not answered yet stops it too (Diva 24.12: the reminders stop at once), and so does a cancel.
+      if (row.pay_claim_at || row.opted_out_at || row.optout_ask_at || row.cancelled_at) { await db.endLeft(row, { sent: false }); continue; }
       const to = waPhone(row.phone);
       let paid;
       try { ({ paid } = await checkPaidNow(to, { payCheck: out.payCheck, lookupLead: out.lookupLead })); } catch (e) {

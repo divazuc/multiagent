@@ -150,13 +150,15 @@ test('paycheck: quiet checks only at 1 and 3 minutes, then every round from 5', 
 });
 
 // ── [חדש 11]: the payment link went out, half an hour without a payment ───────────────────────────────────────
-function leftWorld({ paid = false, claim = null, optedOut = null, standdown = false, lookupErr = null } = {}) {
+function leftWorld({ paid = false, claim = null, optedOut = null, asked = null, cancelled = null, standdown = false, lookupErr = null } = {}) {
   const w = world({ lead: { status: paid ? 'x2_paid' : 'x2_checkout' }, standdown, lookupErr });
   const r = w.rows.get(PHONE);
   r.pay_claim_at = claim;
   r.pay_link_at = new Date(T0).toISOString();
   r.pay_left_at = null;
   r.opted_out_at = optedOut;
+  r.optout_ask_at = asked; // "הסר" asked, not answered (Diva 24.12)
+  r.cancelled_at = cancelled;
   const db = {
     async listPending() { return [...w.rows.values()].filter((x) => x.pay_claim_at).map((x) => ({ ...x })); },
     async clear() { return false; },
@@ -187,7 +189,7 @@ test('paycheck [חדש 11]: half an hour after the link, not paid → once "רא
 });
 
 test('paycheck [חדש 11]: paid, claimed, opted out or Booster unreadable → nothing to the client', async () => {
-  for (const opts of [{ paid: true }, { claim: new Date(T0 + MIN).toISOString() }, { optedOut: new Date(T0).toISOString() }, { lookupErr: new Error('booster 502') }]) {
+  for (const opts of [{ paid: true }, { claim: new Date(T0 + MIN).toISOString() }, { optedOut: new Date(T0).toISOString() }, { asked: new Date(T0).toISOString() }, { cancelled: new Date(T0).toISOString() }, { lookupErr: new Error('booster 502') }]) {
     const w = leftWorld(opts);
     await pc.runPayChecks(T0 + 31 * MIN);
     assert.equal(w.sent.filter((m) => m.text === texts.X2_PAY_LEFT).length, 0, JSON.stringify(opts));

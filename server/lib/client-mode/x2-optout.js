@@ -91,6 +91,8 @@ export async function handlePaidOptOut({ businessId, from, message, name = null,
   const waitingAt = writing.get(k);
   const waiting = waitingAt && now - waitingAt < WRITE_MS;
   if (!waiting) writing.delete(k);
+  // The lead's question (x2-entry.js) is answered there, also from a portal contact who is not paying any more.
+  if (tap === 'x2:optyes' || tap === 'x2:optno') return 'lead';
   const optOut = isOptOut(message);
   if (!optOut && !waiting && tap !== 'x2o:diva' && tap !== 'x2o:back') return false;
 

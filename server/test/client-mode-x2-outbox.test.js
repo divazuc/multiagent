@@ -298,12 +298,18 @@ test('"הסר" asked, not answered: reminders skipped opt_out_asked (not opted_o
   }
 });
 
-test('"ההחזר בוצע": the client is marked cancelled (kept on the list, no more reminders)', async () => {
+test('"ההחזר בוצע": the client is marked cancelled (kept on the list, no more reminders), also when the message waits for Diva or fails', async () => {
   const w = world({ lastInbound: new Date(T0 - 2 * HOUR).toISOString() });
   await w.push('x2_refund_done');
   assert.equal(w.cancelled.length, 1);
   assert.equal(w.cancelled[0].phone, PHONE);
   assert.equal(w.cancelled[0].businessId, BIZ);
+  const held = world({ lastInbound: new Date(T0 - 3 * 24 * HOUR).toISOString() }); // outside the window, not approved
+  assert.equal((await held.push('x2_refund_done')).body.status, 'held');
+  assert.equal(held.cancelled.length, 1);
+  const failed = world({ lastInbound: new Date(T0 - 2 * HOUR).toISOString(), sendOk: false });
+  assert.equal((await failed.push('x2_refund_done')).body.status, 'failed');
+  assert.equal(failed.cancelled.length, 1);
 });
 
 // ── "להאריך ב-3 ימים" (decisions 02.12: once per lead) ──────────────────────

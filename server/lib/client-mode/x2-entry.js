@@ -293,6 +293,8 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       console.error('[x2] session save failed:', e.message);
       if (!FLOW_COLUMNS.some((c) => String(e.message ?? '').includes(c))) return;
       const base = Object.fromEntries(Object.entries(row).filter(([k]) => !FLOW_COLUMNS.includes(k)));
+      // "הסר" asked must not be lost with its column: the stop is kept in opted_out_at ("לא, להמשיך" clears both).
+      if (row.optout_ask_at && !base.opted_out_at) base.opted_out_at = row.optout_ask_at;
       try { await store.saveSession(base); } catch (e2) { console.error('[x2] session save (without the flow columns) failed:', e2.message); }
     }
   };
@@ -377,6 +379,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   }
   if (tap === 'x2:optno') {
     row.optout_ask_at = null;
+    row.opted_out_at = null; // "לא, להמשיך": the lead wants the messages (also when the stop was kept in opted_out_at)
     await save();
     await backToStage();
     return 'opt_out_kept';

@@ -639,6 +639,31 @@ test('conversation: a client who cancelled ("ההחזר בוצע") is not paying
   await w.say(txt('הסר'));
   assert.equal(w.sent.at(-1).text, texts.X2_OPTOUT_ASK);
   assert.equal(w.clientTurns.length, 0);
+  // its answer reaches the lead's flow too, though the portal still has the contact
+  await w.say(tap('x2:optyes', 'כן, להפסיק'));
+  assert.equal(w.sent.at(-1).text, texts.X2_OPTED_OUT);
+  assert.ok(w.session().opted_out_at);
+  assert.equal(w.optOutCalls.length, 1);
+  assert.equal(w.clientTurns.length, 0);
+});
+
+test('conversation: before the 24.12 columns exist, the lead\'s "הסר" still stops the reminders (kept in opted_out_at); "לא, להמשיך" clears it', async () => {
+  const w = world({ lead: { status: 'x2_filling' } });
+  await w.say(txt('X2-L'));
+  const real = w.sessions;
+  x2._setDbForTest({
+    async getSession(b, p) { return real.get(`${b}|${p}`) ?? null; },
+    async saveSession(row) {
+      if ('optout_ask_at' in row) throw new Error('column "optout_ask_at" of relation "x2_sessions" does not exist');
+      real.set(`${row.business_id}|${row.phone}`, { ...row });
+    },
+  });
+  await w.say(txt('הסר'));
+  assert.equal(w.sent.at(-1).text, texts.X2_OPTOUT_ASK);
+  assert.ok(w.session().opted_out_at);
+  assert.equal(w.optOutCalls.length, 0); // nothing marked in Booster without "כן, להפסיק"
+  await w.say(tap('x2:optno', 'לא, להמשיך'));
+  assert.equal(w.session().opted_out_at, null);
 });
 
 // ── "להאריך ב-3 ימים" on the last purge warning (decisions 02.12) ───────────

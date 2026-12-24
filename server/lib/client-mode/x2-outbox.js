@@ -212,10 +212,11 @@ Object.assign(X2_MESSAGES, {
     need: [],
     buttons: [],
     template: () => ({ name: 'x2_refund_done', params: [], buttons: [] }),
-    // The client cancelled: kept on the list, but no more of Lizi's reminders about the site (Diva 24.12).
-    after: async ({ businessId, phone, to }) => {
-      forgetQuestion(businessId, to);
-      await (deps.markCancelled ?? (await import('./x2-followups.js')).markCancelled)({ businessId, phone, at: new Date().toISOString() });
+    after: ({ businessId, to }) => forgetQuestion(businessId, to),
+    // The client cancelled: kept on the list, but no more of Lizi's reminders about the site (Diva 24.12). Marked as
+    // soon as the event is taken, whatever happens to the message itself (held for Diva, failed, sent).
+    accepted: async ({ businessId, phone, now }) => {
+      await (deps.markCancelled ?? (await import('./x2-followups.js')).markCancelled)({ businessId, phone, at: new Date(now).toISOString() });
     },
   },
   // Stage 18: Diva's "החיוב נכשל — לעדכן את הלקוח". "לעדכן עכשיו" goes to Diva (x2-taps.js); outside the window the
@@ -473,6 +474,7 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   }
 
   const mark = (patch) => db.mark(eventId, patch).catch((e) => console.error('[x2-outbox] log write failed:', e.message));
+  try { await def.accepted?.({ businessId, phone, now }); } catch (e) { console.error('[x2-outbox] accepted failed:', e.message); }
   const after = async () => {
     try { await def.after?.({ db, businessId, phone, to }); } catch (e) { console.error('[x2-outbox] after failed:', e.message); }
   };
