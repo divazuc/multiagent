@@ -951,6 +951,25 @@ test('paid claim: Booster does not have the payment → Diva\'s "אני בודק
   assert.equal(w.session().pay_claim_at, first);
 });
 
+test('paid claim: a lead that never reached the payment (questionnaire not complete, no link) → back where it stopped, no check (x2-48~3)', async () => {
+  for (const lead of [{ status: 'x2_filling', requiredMissing: ['logo'], price: null }, { status: 'x2_checkout_abandoned', requiredMissing: [], price: 1490 }]) {
+    const w = world({ lead });
+    await welcomedYesterday(w);
+    const codes = w.codeCalls.length;
+    await w.say(txt('שילמתי ולא עבר לי כלום'));
+    assert.notEqual(w.sent.at(-1).text, texts.X2_PAY_CHECKING, lead.status);
+    assert.ok(w.sent.some((m) => /divazuc\.com\/express\/questionnaire/.test(m.text ?? '')), lead.status);
+    assert.equal(w.session().pay_claim_at, undefined, lead.status);
+    assert.ok(w.codeCalls.length > codes, `${lead.status}: the link and a code, as "לא הצלחתי לשלם"`);
+  }
+  // Booster does not know the lead yet: the stage, no check
+  const w = world({ lead: null });
+  await welcomedYesterday(w);
+  await w.say(txt('שילמתי'));
+  assert.notEqual(w.sent.at(-1).text, texts.X2_PAY_CHECKING);
+  assert.equal(w.session().pay_claim_at, undefined);
+});
+
 test('paid claim: Booster has the payment → the site status, nothing pending', async () => {
   const w = world({ lead: { status: 'x2_paid' } });
   menusMod._setDepsForTest({ fetchXState: async () => ({ status: 'x2_paid', stage: 3, business_name: 'סטודיו בדיקה' }) });

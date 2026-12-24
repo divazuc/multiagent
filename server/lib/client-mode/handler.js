@@ -41,6 +41,8 @@ const ASKS_TO_DO = /לבצע\?|לפתוח\?/;
 const ASKS_NOT_NOTES = /כמה|מחיר|עולה|₪|מתי|איך|למה|האם|^\s*מה\s|^\s*מי\s|איפה|דיוה|לבטל|ביטול|החזר/;
 // "היי", "שלום?", "הי ליזי", "בוקר טוב" — nothing but a greeting (tester 24.12, x2-65 / 74 / 81 / 82).
 const GREETING_ONLY = /^\s*(?:היי+|הי|שלום|אהלן|הלו+|בוקר טוב|צהריים טובים|ערב טוב)[\s,]*(?:ליזי)?[\s.,!?]*$/;
+// A bare "why" ("למה", "רגע, למה?", "למה בדיוק"): in a cancel confirmation the question itself says what happens.
+const WHY_ONLY = /^\s*(?:רגע[\s,]*)?(?:אבל\s+)?למה(?:\s+(?:בדיוק|זה|ככה))?[\s.,!?]*$/;
 async function openQuestion(businessId, from, message) {
   try {
     const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
@@ -267,6 +269,11 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     await notifyDiva({ kind: KIND.contact, client: who, text: `${who} (…${String(from).slice(-4)}) מחכה שתיצרי איתו/ה קשר. ההודעה: "${message.slice(0, 300)}"` }, { sendTelegram }).catch(() => {});
   } else if (greeting && openQ) {
     // A bare greeting while a question waits (Diva 23.12 22:07–22:10, x2-65 / x2-74): the question again, its buttons too.
+    reply = openQ.args.text;
+    buttons = openQ.args.buttons;
+  } else if (x2Biz && openQ?.ids?.has('x2x:yes') && WHY_ONLY.test(message)) {
+    // "למה" in the middle of a cancel confirmation (tester x2-74~2): the approved question answers it (what is cancelled,
+    // what is refunded, what is deleted) — Lizi sends it again with the same buttons, never "מה הכוונה?".
     reply = openQ.args.text;
     buttons = openQ.args.buttons;
   } else if (x2Biz && STATUS_Q.test(message) && (status = await expressStatus(from))) {

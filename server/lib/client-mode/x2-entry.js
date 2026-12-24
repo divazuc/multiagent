@@ -501,12 +501,14 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   //     site's status, as for a returning paid lead. Not yet → Diva's "אני בודקת" sentence, and x2-paycheck.js checks
   //     again quietly at 1 and 3 minutes (pay_claim_at): paid → Booster's "התשלום התקבל"; still not at 5 minutes →
   //     [חדש 8]. Booster could not be read at all → [חדש 10] "הבדיקה מתעכבת" instead (never "לא נקלט"), same checks.
+  let claimBack = false; // "שילמתי" from a lead still in the questionnaire: the way back below (section 4)
   if (!tap && claimsPaid(text)) {
     let paid = placeOf(claim.lead ?? null) === 'paid';
     let unreadable = false;
+    let seen = null;
     try {
       const bc = await import('../booster-client.js');
-      paid = (await checkPaidNow(from, { payCheck: deps.payCheck ?? bc.payCheckX2Lead, lookupLead: deps.lookupLead ?? bc.lookupBoosterLeadByPhone })).paid;
+      ({ paid, lead: seen } = await checkPaidNow(from, { payCheck: deps.payCheck ?? bc.payCheckX2Lead, lookupLead: deps.lookupLead ?? bc.lookupBoosterLeadByPhone }));
     } catch (e) {
       console.error('[x2] lead lookup failed:', e.message);
       unreadable = !paid;
@@ -520,12 +522,31 @@ export async function handleX2Message({ businessId, from, message, profileName, 
         return 'paid_status';
       }
     }
-    // Not paid in Booster (or no state to show): the check, once per claim; a second message keeps the first clock.
-    row.pay_claim_at = session?.pay_claim_at ?? iso;
-    if (session?.pay_link_at) row.pay_link_at = null; // the claim answers from here: no [חדש 11] on top of [חדש 8]
-    await save();
-    await out.sendText({ to: from, text: unreadable ? X2_PAY_CHECK_SLOW : X2_PAY_CHECKING, businessId });
-    return unreadable ? 'pay_check_slow' : 'pay_checking';
+    // Not paid, and the lead never reached the payment (no payment link, no claim yet, the questionnaire not complete
+    // in Booster — tester x2-48~3): no payment check — back where the lead stopped, in the approved wording. A lead
+    // Booster knows → the questionnaire link and a code, as "לא הצלחתי לשלם" (it opens on the screen the lead stopped
+    // at, and its summary leads to the payment); a lead Booster does not know yet → the stage ("עצרנו לפני השאלון").
+    if (!paid && !unreadable && !session?.pay_link_at && !session?.pay_left_at && !session?.pay_claim_at
+      && !COMPLETE_STATUSES.has(seen?.status) && !COMPLETE_STATUSES.has(claim.lead?.status)) {
+      const lead = claim.lead ?? await readLead();
+      if (!COMPLETE_STATUSES.has(lead?.status) && placeOf(lead) !== 'pay') {
+        if (lead?.status) claimBack = true;
+        else {
+          row.unclear_count = 0;
+          await save();
+          await backToStage();
+          return 'back';
+        }
+      }
+    }
+    if (!claimBack) {
+      // Not paid in Booster (or no state to show): the check, once per claim; a second message keeps the first clock.
+      row.pay_claim_at = session?.pay_claim_at ?? iso;
+      if (session?.pay_link_at) row.pay_link_at = null; // the claim answers from here: no [חדש 11] on top of [חדש 8]
+      await save();
+      await out.sendText({ to: from, text: unreadable ? X2_PAY_CHECK_SLOW : X2_PAY_CHECKING, businessId });
+      return unreadable ? 'pay_check_slow' : 'pay_checking';
+    }
   }
 
   // 3d. "כבר שילמתי" under [חדש 8] / [חדש 11] → [חדש 9]: no second payment; Diva checks it. Never marked paid here —
@@ -544,7 +565,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   //    lead coming back ("אשמח להתחיל את השאלון", "להמשיך", "לשלם"…) — by where the lead stopped (placeOf).
   const lastCodeLive = row.last_code_at && now - Date.parse(row.last_code_at) < CODE_TTL_MS;
   const explicitCode = tap === 'x2:code' || tap === 'x2:paylink' || tap === X2_BUTTONS.fixAnswer.id || asksForCode(text);
-  const comesBack = menuId === 'x2m:resume' || x2 || wantsStart(text) || (!tap && wantsResume(text));
+  const comesBack = menuId === 'x2m:resume' || x2 || wantsStart(text) || (!tap && wantsResume(text)) || claimBack;
   const wantsCode = explicitCode || comesBack || (tap === 'x2:start' && !lastCodeLive);
   if (tap === 'x2:start' && lastCodeLive) {
     await save();
