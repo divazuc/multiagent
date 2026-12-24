@@ -233,13 +233,14 @@ export async function createWorld({
       standdown: (...a) => m.coex.standdownActive(...a),
       sendChange,
       sendSite,
+      async transcribe() { return state.transcript ?? null; },
       async readyRequest(businessId, phone, waMessageId) {
         const { data } = await db.from('x2_outbox_log').select('event_id, key')
           .eq('business_id', businessId).eq('phone', phone).eq('wa_message_id', waMessageId).maybeSingle();
         return data?.key === 'x2_change_ready' ? (/^x2:[^:]+:x2_change_ready:([^:]+)$/.exec(String(data.event_id ?? ''))?.[1] ?? null) : null;
       },
       async lastRow(businessId, from) {
-        const { data } = await db.from('client_messages').select('direction, handled, created_at')
+        const { data } = await db.from('client_messages').select('direction, handled, created_at, text')
           .eq('business_id', businessId).eq('session_id', from).order('created_at', { ascending: false }).limit(1).maybeSingle();
         return data ?? null;
       },

@@ -247,3 +247,99 @@ test('the address after "יש לנו כתובת" still goes to Diva only, never 
   assert.equal(w.sites.length, 0);
   assert.equal(w.notes.length, 1);
 });
+
+// ── a voice note after "יש הערות" / "יש לי תיקונים" (Diva 24.12): transcript → the list for approval → Booster ──────
+function setupVoice({ last, transcript = 'להחליף את התמונה הראשית', change = () => ({ ok: true }), site = () => ({ ok: true }) } = {}) {
+  const w = { sent: [], buttons: [], saved: [], notes: [], skipped: [], changes: [], sites: [] };
+  T._setDepsForTest({ now: () => Date.parse('2026-12-22T12:00:00Z'), io: {
+    standdown: async () => false,
+    sendText: async (m) => { w.sent.push(m); return { messages: [{ id: 'wamid.out' }] }; },
+    sendButtons: async (m) => { w.buttons.push(m); return { messages: [{ id: 'wamid.list' }] }; },
+    transcribe: async () => transcript,
+    saveOut: async (r) => { w.saved.push(r); },
+    notify: async (t) => { w.notes.push(t); },
+    skipUnsure: async (...a) => { w.skipped.push(a); },
+    readyRequest: async () => null,
+    sendChange: async (b) => { w.changes.push(b); return change(b); },
+    sendSite: async (b) => { w.sites.push(b); return site(b); },
+    lastRow: async () => last,
+  } });
+  return w;
+}
+const voiceMsg = { id: 'wamid.voice', type: 'audio', audio: { id: 'media-1' } };
+const LIST = T.voiceListText('להחליף את התמונה הראשית');
+
+test('voice list text: the head of update-ask, the numbered list, the ask; parsed back to the notes', () => {
+  assert.equal(LIST, 'הנה מה שהבנתי מהבקשה שלכם:\n1. להחליף את התמונה הראשית\nלשלוח את התיקונים?');
+  assert.equal(T.parseVoiceList(LIST), 'להחליף את התמונה הראשית');
+  assert.equal(T.parseVoiceList('משהו אחר'), null);
+  for (const id of ['x2c:send', 'x2c:relist', 'x2w:send', 'x2w:relist']) assert.equal(T.x2Tap(tapOf(id)), id);
+});
+
+test('script — "יש הערות" + voice: the list with "כן, לשלוח" · "לתקן את הרשימה", nothing to Booster yet', async () => {
+  const w = setupVoice({ last: { direction: 'out', handled: 'x2_change_notes:req-1', created_at: NOW_ISO } });
+  assert.equal(await T.handleChangeNotes({ businessId: BIZ, from: FROM, phone: PHONE, message: voiceMsg }), true);
+  assert.equal(w.changes.length, 0);
+  assert.equal(w.sent.length, 0);
+  assert.deepEqual(w.buttons, [{ to: FROM, text: LIST, buttons: T.VOICE_LIST_BUTTONS.change, businessId: BIZ }]);
+  assert.deepEqual(w.saved.map((r) => [r.direction, r.message_type, r.handled]), [['in', 'audio', 'client_mode'], ['out', 'text', 'x2_change_list:req-1']]);
+  assert.equal(w.saved[0].text, 'להחליף את התמונה הראשית');
+});
+
+test('script — "יש הערות" + voice + "כן, לשלוח": the list to Booster as the change\'s notes, the short thanks', async () => {
+  const w = setupVoice({ last: { direction: 'out', handled: 'x2_change_list:req-1', created_at: NOW_ISO, text: LIST } });
+  assert.equal(await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2c:send', messageId: 'wamid.tap' }), 'x2c:send');
+  assert.deepEqual(w.changes, [{ phone: PHONE, requestId: 'req-1', action: 'notes', text: 'להחליף את התמונה הראשית', messageId: 'wamid.tap' }]);
+  assert.equal(w.sent[0].text, SKETCH_FAILED);
+  assert.equal(w.notes.length, 0);
+  // Booster did not take it → the same thanks and a line to Diva with the list.
+  const d = setupVoice({ last: { direction: 'out', handled: 'x2_change_list:', created_at: NOW_ISO, text: LIST }, change: () => ({ ok: false, error: 'timeout' }) });
+  await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2c:send', name: 'נועה' });
+  assert.equal(d.changes[0].requestId, null);
+  assert.equal(d.sent[0].text, SKETCH_FAILED);
+  assert.match(d.notes[0], /נועה.*יש הערות[\s\S]*להחליף את התמונה הראשית/);
+});
+
+test('script — "לתקן את הרשימה" (or "כן, לשלוח" with no list): the question again, the next message is the notes', async () => {
+  const w = setupVoice({ last: { direction: 'out', handled: 'x2_change_list:req-1', created_at: NOW_ISO, text: LIST } });
+  await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2c:relist' });
+  assert.equal(w.changes.length, 0);
+  assert.equal(w.sent[0].text, X2_REQUEST_PROMPT);
+  assert.equal(w.saved[0].handled, 'x2_change_notes:req-1');
+  assert.equal(w.skipped.length, 1);
+  const s = setupVoice({ last: { direction: 'out', handled: 'client_mode', created_at: NOW_ISO, text: 'היי' } });
+  await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2w:send' });
+  assert.equal(s.sites.length, 0);
+  assert.equal(s.saved[0].handled, 'x2_site_fix:');
+});
+
+test('script — "יש לי תיקונים" (האתר מוכן) + voice + "כן, לשלוח": the list to Booster\'s /site notes', async () => {
+  const w = setupVoice({ last: { direction: 'out', handled: 'x2_site_fix:', created_at: NOW_ISO }, transcript: 'להגדיל את הלוגו' });
+  assert.equal(await T.handleChangeNotes({ businessId: BIZ, from: FROM, phone: PHONE, message: voiceMsg }), true);
+  assert.deepEqual(w.buttons[0].buttons, T.VOICE_LIST_BUTTONS.site);
+  assert.equal(w.saved.at(-1).handled, 'x2_site_list:');
+  assert.equal(w.sites.length, 0);
+  const list = w.saved.at(-1).text;
+  const t = setupVoice({ last: { direction: 'out', handled: 'x2_site_list:', created_at: NOW_ISO, text: list } });
+  await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2w:send', messageId: 'wamid.tap' });
+  assert.deepEqual(t.sites, [{ phone: PHONE, action: 'notes', text: 'להגדיל את הלוגו', messageId: 'wamid.tap' }]);
+  assert.equal(t.sent[0].text, SKETCH_FAILED);
+  assert.equal(t.notes.length, 0);
+  const d = setupVoice({ last: { direction: 'out', handled: 'x2_site_list:', created_at: NOW_ISO, text: list }, site: () => ({ ok: false, error: 'already_answered' }) });
+  await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2w:send', name: 'נועה' });
+  assert.match(d.notes[0], /נועה.*תיקונים לאתר.*בהקלטה[\s\S]*להגדיל את הלוגו/);
+});
+
+test('voice: no transcript, the address question, or another last message → on as before (false)', async () => {
+  for (const [last, transcript] of [
+    [{ direction: 'out', handled: 'x2_change_notes:', created_at: NOW_ISO }, null],
+    [{ direction: 'out', handled: 'x2_site_fix:', created_at: NOW_ISO }, '  '],
+    [{ direction: 'out', handled: 'x2_address:', created_at: NOW_ISO }, 'example.com'],
+    [{ direction: 'out', handled: 'client_mode', created_at: NOW_ISO }, 'שלום'],
+    [{ direction: 'out', handled: 'x2_change_notes:', created_at: '2026-12-20T11:00:00Z' }, 'שלום'],
+  ]) {
+    const w = setupVoice({ last, transcript });
+    assert.equal(await T.handleChangeNotes({ businessId: BIZ, from: FROM, phone: PHONE, message: voiceMsg }), false);
+    assert.equal(w.buttons.length + w.sent.length + w.changes.length + w.sites.length + w.notes.length, 0);
+  }
+});

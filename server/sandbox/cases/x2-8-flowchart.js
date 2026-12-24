@@ -248,6 +248,16 @@ export default [
     ],
   },
   {
+    id: 'x2-152', row: 'live', name: '"האתר מוכן", "יש לי תיקונים" ואז הקלטה: תמלול ורשימה לאישור, ורק "כן, לשלוח" לבוסטר',
+    world: W(), steps: [
+      enter(),
+      { stage: 'building', tick: HOUR, booster: ['x2_site_ready', { name: 'דיוה', business: 'עסק בדיקה', url: SKETCH_URL }], expect: { titles: ['כן, להעלות', 'יש לי תיקונים'] } },
+      { tap: ['x2w:fix', 'יש לי תיקונים'], expect: { match: 'מה לשנות' } },
+      { voice: 'להגדיל את הלוגו בראש הדף ולשנות את הטלפון בתחתית', cell: 'voice', expect: { match: '^הנה מה שהבנתי מהבקשה שלכם:', titles: ['כן, לשלוח', 'לתקן את הרשימה'], noBooster: 'sendX2Site' } },
+      { tap: ['x2w:send', 'כן, לשלוח'], expect: { text: 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.', booster: 'sendX2Site', diva: false } },
+    ],
+  },
+  {
     id: 'x2-143', row: 'live', name: '"כן, להעלות" כשבוסטר למטה: אותה תשובה ושורה אלייך',
     world: W(), steps: [
       enter(),

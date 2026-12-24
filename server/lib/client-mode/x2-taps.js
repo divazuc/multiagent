@@ -17,6 +17,9 @@
 //                                      "העברתי לדיוה"; Booster did not take it → the same answer and Lizi's line to Diva
 //     "יש לי תיקונים"  (x2w:fix)      → [חדש 15] "מה לשנות?"; the next text goes to Booster as the notes (one fix task
 //                                      there) with the approved short thanks; Booster did not take it → Lizi's line to Diva
+//   a voice note right after either question (Diva 24.12, "אחרי המנוי: תמלול ורשימה לאישור") → transcribed, and the
+//   transcript comes back as the numbered list with "כן, לשלוח" · "לתקן את הרשימה" (x2c:send/relist, x2w:send/relist);
+//   only "כן, לשלוח" sends it to Booster, like the text; "לתקן את הרשימה" asks the question again. No transcript → as before
 //   the address, after the sketch is approved (x2-sketch.js, stage 12):
 //     "יש לנו כתובת"   (x2n:own)      → [חדש 17] "מה הכתובת?"; the next text goes to Diva, as above
 //     "כתובת חדשה" / "כתובת חינם"     → "העברתי לדיוה" and Diva a line with the choice
@@ -58,6 +61,27 @@ const CLIENT_ANSWERS = {
 const NOTES_MARK = 'x2_change_notes:';
 const NOTES_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+// A voice note after the question: its transcript as a list for approval first (the head of update-ask, the ask and
+// the buttons of the sketch notes' list). The list row's mark: x2_change_list:<request> / x2_site_list:.
+const CHANGE_LIST_MARK = 'x2_change_list:';
+const SITE_LIST_MARK = 'x2_site_list:';
+const LIST_HEAD = 'הנה מה שהבנתי מהבקשה שלכם:';
+const LIST_ASK = 'לשלוח את התיקונים?';
+export const VOICE_LIST_BUTTONS = {
+  change: [{ id: 'x2c:send', title: 'כן, לשלוח' }, { id: 'x2c:relist', title: 'לתקן את הרשימה' }],
+  site: [{ id: 'x2w:send', title: 'כן, לשלוח' }, { id: 'x2w:relist', title: 'לתקן את הרשימה' }],
+};
+const LIST_TAPS = { 'x2c:send': 'change', 'x2c:relist': 'change', 'x2w:send': 'site', 'x2w:relist': 'site' };
+const listItems = (t) => String(t ?? '').split('\n').map((l) => l.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+export const voiceListText = (transcript) => [LIST_HEAD, ...listItems(transcript).map((c, i) => `${i + 1}. ${c}`), LIST_ASK].join('\n');
+// The notes of a list Lizi sent (what the client saw is what goes to Booster), or null.
+export function parseVoiceList(text) {
+  const lines = String(text ?? '').split('\n');
+  if (lines[0] !== LIST_HEAD) return null;
+  const items = lines.slice(1).map((l) => /^\s*\d+[.)]\s+(.+)$/.exec(l)?.[1]?.trim()).filter(Boolean);
+  return items.length ? items.join('\n') : null;
+}
+
 // x2:<lead>:x2_change_ready:<request> → the request id (Booster's requestEventId).
 export function requestOfReadyEvent(eventId) {
   const m = /^x2:[^:]+:x2_change_ready:([^:]+)$/.exec(String(eventId ?? ''));
@@ -66,7 +90,7 @@ export function requestOfReadyEvent(eventId) {
 
 export function x2Tap(message, { client = false } = {}) {
   const id = String(message?.interactive?.button_reply?.id ?? message?.button?.payload ?? '');
-  if (Object.hasOwn(ANSWERS, id)) return id;
+  if (Object.hasOwn(ANSWERS, id) || Object.hasOwn(LIST_TAPS, id)) return id;
   return client && Object.hasOwn(CLIENT_ANSWERS, id) ? id : null;
 }
 
@@ -92,13 +116,22 @@ async function io() {
       return data?.key === 'x2_change_ready' ? requestOfReadyEvent(data.event_id) : null;
     },
     async lastRow(businessId, from) {
-      const { data, error } = await supabase.from('client_messages').select('direction, handled, created_at')
+      const { data, error } = await supabase.from('client_messages').select('direction, handled, created_at, text')
         .eq('business_id', businessId).eq('session_id', from).order('created_at', { ascending: false }).limit(1).maybeSingle();
       if (error) throw error;
       return data ?? null;
     },
     standdown: standdownActive,
     sendText: wa.sendWhatsAppMessage,
+    sendButtons: wa.sendWhatsAppButtons,
+    // → the transcript of a voice note, or null (no transcription configured, a failed download).
+    async transcribe(mediaId, businessId) {
+      const media = await import('./media.js');
+      const token = await media.waTokenReal(businessId);
+      if (!token) return null;
+      const got = await media.downloadMetaMediaReal(mediaId, token);
+      return got?.bytes ? media.transcribeReal(got.bytes) : null;
+    },
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
     async saveOut(row) {
       const { error } = await supabase.from('client_messages').insert(row);
@@ -114,11 +147,12 @@ async function io() {
 
 // → the tap when answered here, null when Diva is in the chat.
 export async function handleX2Tap({ businessId, from, phone, tap, name = null, contextId = null, messageId = null }, now = deps.now?.() ?? Date.now()) {
-  const a = ANSWERS[tap] ?? CLIENT_ANSWERS[tap];
   const out = await io();
   try {
     if (await out.standdown(from, { businessId })) return null; // Diva is in this chat: on as before
   } catch { /* fails soft: go on */ }
+  if (LIST_TAPS[tap]) return listTap(out, { businessId, from, phone, tap, name, messageId }, now);
+  const a = ANSWERS[tap] ?? CLIENT_ANSWERS[tap];
   let tell = a.tell;
   let requestId = null;
   if ((tap === B.publish.id || a.notes) && out.readyRequest && contextId) {
@@ -145,13 +179,62 @@ export async function handleX2Tap({ businessId, from, phone, tap, name = null, c
   return tap;
 }
 
+// "כן, לשלוח" / "לתקן את הרשימה" under the list of a voice note. Send: the list (the last message of the chat) to
+// Booster, as the text would go; not taken → the short thanks and a line to Diva with the list. "לתקן את הרשימה", or no
+// list to send → the question again, so the next text or voice is the notes.
+async function listTap(out, { businessId, from, phone, tap, name, messageId }, now) {
+  const kind = LIST_TAPS[tap];
+  const last = out.lastRow ? await out.lastRow(businessId, from).catch(() => null) : null;
+  const listMark = kind === 'change' ? CHANGE_LIST_MARK : SITE_LIST_MARK;
+  const isList = last?.direction === 'out' && String(last.handled ?? '').startsWith(listMark);
+  const requestId = kind === 'change' && isList ? (last.handled.slice(listMark.length) || null) : null;
+  const note = isList && tap.endsWith(':send') ? parseVoiceList(last.text) : null;
+  const row = { business_id: businessId, session_id: from, direction: 'out', message_type: 'text', client_refs: null };
+  if (!note) {
+    const text = kind === 'change' ? X2_REQUEST_PROMPT : X2_FIX_ASK;
+    const sent = await out.sendText({ to: from, text, businessId });
+    await out.saveOut({ ...row, wa_message_id: sent?.messages?.[0]?.id ?? null, text, sent_text: text,
+      handled: kind === 'change' ? `${NOTES_MARK}${requestId ?? ''}` : 'x2_site_fix:' }).catch((e) => console.error('[x2-taps] saving the question failed:', e.message));
+    await out.skipUnsure(businessId, phone, new Date(now).toISOString()).catch(() => {});
+    return tap;
+  }
+  const r = kind === 'change'
+    ? await out.sendChange({ phone, requestId, action: 'notes', text: note, messageId }).catch(() => ({ ok: false }))
+    : await out.sendSite({ phone, action: 'notes', text: note, messageId }).catch(() => ({ ok: false }));
+  if (!r?.ok) {
+    const what = kind === 'change' ? 'הקליט/ה הערות על השינוי שמוכן (אחרי "יש הערות"), והן לא נרשמו בבוסטר' : `${MARKS['x2_site_fix:']}, בהקלטה`;
+    await out.notify(`${name ?? 'לקוח/ה'} (…${String(from).slice(-4)}) ${what}:\n${note.slice(0, 1000)}`).catch(() => {});
+  }
+  const sent = await out.sendText({ to: from, text: SKETCH_FAILED, businessId });
+  await out.saveOut({ ...row, wa_message_id: sent?.messages?.[0]?.id ?? null, text: SKETCH_FAILED, sent_text: SKETCH_FAILED, handled: 'client_mode' }).catch(() => {});
+  return tap;
+}
+
+// A voice note right after the question: transcribed, and the list goes back for approval. No transcript → false.
+async function voiceList(out, { businessId, from, message, kind, requestId }) {
+  if (!out.transcribe || !out.sendButtons) return false;
+  const transcript = String(await out.transcribe(message.audio.id, businessId).catch((e) => {
+    console.error('[x2-taps] transcription failed:', e.message);
+    return null;
+  }) ?? '').trim();
+  if (!listItems(transcript).length) return false;
+  const text = voiceListText(transcript.slice(0, 2000));
+  const row = { business_id: businessId, session_id: from, client_refs: null };
+  await out.saveOut({ ...row, direction: 'in', wa_message_id: message.id ?? null, message_type: 'audio', text: transcript, handled: 'client_mode' }).catch(() => {});
+  const sent = await out.sendButtons({ to: from, text, buttons: VOICE_LIST_BUTTONS[kind], businessId });
+  await out.saveOut({ ...row, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null, message_type: 'text', text, sent_text: text,
+    handled: kind === 'change' ? `${CHANGE_LIST_MARK}${requestId ?? ''}` : SITE_LIST_MARK }).catch((e) => console.error('[x2-taps] saving the list failed:', e.message));
+  return true;
+}
+
 // The text right after "יש הערות" → Booster, as the notes of that change (one fix task there). Taken → the approved
 // "העברתי לדיוה"; Booster did not take it (or anything else) → false: the message goes on as any message, as before.
 // Called from the client gate on the X2 business. Never throws.
 export async function handleChangeNotes({ businessId, from, phone, message, name = null }, now = deps.now?.() ?? Date.now()) {
   try {
     const text = String(message?.text?.body ?? '').trim();
-    if (message?.type !== 'text' || !text) return false;
+    const voice = message?.type === 'audio' && Boolean(message.audio?.id);
+    if (!voice && (message?.type !== 'text' || !text)) return false;
     const out = await io();
     if (!out.lastRow) return false;
     const last = await out.lastRow(businessId, from);
@@ -159,6 +242,12 @@ export async function handleChangeNotes({ businessId, from, phone, message, name
     if (last?.direction !== 'out' || (!mark && !String(last.handled ?? '').startsWith(NOTES_MARK))) return false;
     if (now - Date.parse(last.created_at) > NOTES_WINDOW_MS) return false;
     if (await out.standdown(from, { businessId }).catch(() => false)) return false;
+    if (voice) {
+      // Only the two notes questions; the address ("מה הכתובת?") by voice goes on as before.
+      if (mark === 'x2_site_fix:' && out.sendSite) return voiceList(out, { businessId, from, message, kind: 'site' });
+      if (!mark && out.sendChange) return voiceList(out, { businessId, from, message, kind: 'change', requestId: last.handled.slice(NOTES_MARK.length) || null });
+      return false;
+    }
     if (mark) {
       // [חדש 15] under "האתר מוכן": the words go to Booster as the notes (one fix task, Diva's line is Booster's).
       // Not taken, and [חדש 17] (Booster does not take the address yet): the words go to Diva. The client: the short thanks.

@@ -38,6 +38,16 @@ export default [
     ],
   },
   {
+    id: 'x2-153', row: 'live', name: '"השינוי מוכן", "יש הערות" ואז הקלטה: תמלול ורשימה לאישור, ורק "כן, לשלוח" לבוסטר',
+    world: client(), steps: [
+      enter(),
+      { stage: 'revisions', tick: HOUR, booster: EV.change_ready, expect: { answered: true } },
+      { tap: ['x2c:notes', 'יש הערות'], expect: { match: '^מה לשנות באתר\\?' } },
+      { voice: 'הכפתור למטה צריך להיות ירוק', cell: 'voice', expect: { match: '^הנה מה שהבנתי מהבקשה שלכם:', titles: ['כן, לשלוח', 'לתקן את הרשימה'], noBooster: 'sendX2Change' } },
+      { tap: ['x2c:send', 'כן, לשלוח'], expect: { key: 'x2-sketch.SKETCH_FAILED', booster: 'sendX2Change' } },
+    ],
+  },
+  {
     id: 'x2-70', row: 'live', name: '"השינוי באוויר": "מאושר" סוגר, "יש הערה" שואל מה לשנות',
     world: client(), steps: [
       enter(),
