@@ -130,7 +130,10 @@ async function io() {
       const token = await media.waTokenReal(businessId);
       if (!token) return null;
       const got = await media.downloadMetaMediaReal(mediaId, token);
-      return got?.bytes ? media.transcribeReal(got.bytes) : null;
+      // The checks of prepareMedia: audio only, 5 minutes at most (a longer one goes on as before: "ההקלטה קצת ארוכה").
+      const mime = got?.bytes ? media.sniff(got.bytes) : null;
+      if (!mime?.startsWith('audio/') || media.isLongVoice(got.bytes, mime)) return null;
+      return media.transcribeReal(got.bytes);
     },
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
     async saveOut(row) {
