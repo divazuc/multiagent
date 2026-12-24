@@ -128,6 +128,16 @@ export const isQuestion = (text) => {
 // is quiet until "לחזור לתהליך".
 export const X2_TALK_DIVA = 'אין שום בעיה, אני מעבירה את זה לדיוה, והיא תיצור איתכם קשר בקרוב. כתבו לי כאן על מה מדובר, והיא תראה הכל.';
 export const X2_TALK_DIVA_BUTTONS = [{ id: 'x2d:back', title: 'לחזור לתהליך' }];
+// A client back after the subscription ended in a cancel or a refund (Diva in the chat 24.12.2026 16:19 "כן, לאשר את
+// הנוסח", word for word; the sketch line approved 18:30 — only for whom it applies, before "איך תרצו להמשיך?").
+export const X2_REJOIN_SKETCH_LINE = 'כבר קיבלתם סקיצות בשנה האחרונה, ולכן סקיצה חדשה לאתר עולה 99 ₪ + מע"מ, בתשלום חד-פעמי.';
+export const x2Rejoin = ({ sketchLine = false } = {}) => [
+  'היי, טוב לראות אתכם שוב! המנוי הקודם הסתיים, ואפשר להתחיל מנוי חדש מהיום. זה תשלום על מנוי חדש, וההחזר המלא של 30 יום לא חל עליו, כי הוא ניתן פעם אחת לכל לקוח.',
+  ...(sketchLine ? [X2_REJOIN_SKETCH_LINE] : []),
+  'איך תרצו להמשיך?',
+].join(' ');
+export const X2_REJOIN_BUTTONS = [{ id: 'x2j:restart', title: 'להתחיל מחדש' }, { id: 'x2j:diva', title: 'לדבר עם דיוה' }];
+export const X2_REJOIN_RESTART = 'מעולה! הפרטים שלכם שמורים. אם תרצו לשנות או לדייק משהו, אפשר לערוך אותם בשאלון.';
 export const TALK_DIVA_HOURS = 24; // the free talk ends by itself after a day
 
 // [חדש 40] a specific question goes to Diva; [חדש 41] "לא, קודם תשובה מדיוה"; [חדש 43] a business day with no answer.

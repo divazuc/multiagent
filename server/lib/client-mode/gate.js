@@ -373,6 +373,11 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
       ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone;
     const lead = await lookupLead(from);
     if (lead && ACTIVE_EXPRESS_STATUSES.has(lead.status)) return false;
+    // A portal contact whose subscription ended in a refund or a closed cancel (Diva 24.12 16:18): Lizi of the express
+    // offers the new start ("להתחיל מחדש" · "לדבר עם דיוה"), never the client agent of a paying client.
+    if (x2 && lead && (await import('./x2-entry.js')).REJOIN_STATUSES.has(lead.status)) {
+      return routeX2({ businessId: biz.id, from, message, profileName, asClient: true });
+    }
   } catch (e) {
     console.error(`[client-gate] booster lead lookup failed — ${x2 ? 'express' : 'leads pipeline'}:`, e.message);
     // A tap under "הסקיצות מוכנות" comes only from a paying client (x2-64): the sketch answer, which tells the client

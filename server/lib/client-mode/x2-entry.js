@@ -45,6 +45,7 @@ import {
   REMIND_OPENING, whereStopped, X2_STUCK, X2_STUCK_DIVA,
   WELCOME_BUTTONS, RESEND_BUTTONS, X2_PAY_READY_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER, X2_ALL_GOOD,
   X2_FREE_TEXT, MENU_BUTTONS, stageOf, paidStatusText, X2_PAY_CHECKING, claimsPaid, X2_PAY_ALREADY_PAID, X2_PAY_CHECK_SLOW,
+  x2Rejoin, X2_REJOIN_BUTTONS, X2_REJOIN_RESTART,
 } from './x2-texts.js';
 
 export const CODE_GAP_MS = 60 * 1000;           // at most one code request a minute
@@ -56,7 +57,7 @@ export const EXTEND_DAYS = 3;                   // the one extension before the 
 export const DEFAULT_QUESTIONNAIRE_URL = 'https://divazuc.com/express/questionnaire';
 // The x2_sessions columns of 2026-12-24-x2-flow-state.sql (the flowchart of 23.12).
 export const FLOW_COLUMNS = ['talk_diva_at', 'talk_diva_sent_at', 'diva_question_at', 'diva_wait_at', 'unclear_count', 'ask_at',
-  'diva_question', 'diva_go_at', 'diva_still_at', 'pay_link_at', 'pay_left_at', 'optout_ask_at'];
+  'diva_question', 'diva_go_at', 'diva_still_at', 'pay_link_at', 'pay_left_at', 'optout_ask_at', 'rejoin_at'];
 
 // Booster statuses of an express lead before payment: still Lizi's X2 flow.
 // From x2_paid on the lead is a portal contact and reaches client mode.
@@ -99,7 +100,23 @@ export const wantsEdit = (text) => EDIT_RE.test(String(text ?? '')) && !NOT_RESU
 export const PAID_STATUSES = new Set(['x2_paid', 'x2_sketching', 'x2_sketch_review', 'x2_sketches_sent', 'x2_revisions', 'x2_building', 'x2_live']);
 // A client still served after paying (Booster's X2_CANCELLABLE): the paid stages, plus a failed monthly charge and a
 // site that went down (matrix 24.12: both got the welcome and the questionnaire like a new lead).
-export const PAYING_STATUSES = new Set([...PAID_STATUSES, 'x2_payment_failed', 'x2_down']);
+// x2_cancelled is "בוטל, פעיל עד סוף התקופה": still served until its period ends (Diva 24.12 16:18: not a return).
+export const PAYING_STATUSES = new Set([...PAID_STATUSES, 'x2_payment_failed', 'x2_down', 'x2_cancelled']);
+// The subscription ended in a refund, or in a cancel whose period is over (Booster closes it): the client may come
+// back with a new subscription (Diva 24.12.2026 16:18). x2_cancelled is still served to the end of its period — not this.
+export const REJOIN_STATUSES = new Set(['x2_refund', 'x2_closed']);
+// The sketch line of Diva 18:29–18:30: back within 12 months of the end, after the sketches were sent → true; back
+// later, or no sketches → false; Booster did not say (or the site is still kept, terms §7.6) → null = Diva decides.
+export const REJOIN_SKETCH_DAYS = 365;
+export function rejoinSketchLine(lead, now = Date.now()) {
+  if (!lead || lead.siteKept === true) return null;
+  if (!lead.endedAt || Number.isNaN(Date.parse(lead.endedAt))) return null;
+  const within = now - Date.parse(lead.endedAt) < REJOIN_SKETCH_DAYS * 24 * 3600 * 1000;
+  if (!within) return false;                      // back after 12 months: the regular path
+  if (lead.sketchesAt === false) return false;    // no sketches were sent
+  if (typeof lead.sketchesAt !== 'string' || Number.isNaN(Date.parse(lead.sketchesAt))) return null;
+  return true;
+}
 // Booster says this lead is a paying client: a paying status, or Booster's paid_at on a status that has not ended.
 // x2_cancelled is still served to the end of its period ("בוטל, פעיל עד סוף התקופה"); a refund, a closed site and the
 // purge are not paying any more.
@@ -296,6 +313,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     unclear_count: session?.unclear_count ?? 0,
     ask_at: session?.ask_at ?? null, // "יש לי שאלה": a voice or a photo right after it is the question
     optout_ask_at: session?.optout_ask_at ?? null, // "הסר" asked, not answered yet: no reminders (24.12)
+    rejoin_at: session?.rejoin_at ?? null, // back after a cancel or a refund: "להתחיל מחדש" tapped (24.12 16:18)
   };
   // Before 2026-12-24-x2-flow-state.sql runs, the new columns are missing and the whole upsert would fail: then the
   // row is saved again without them, so the opt-out, the code clock and the rest are always kept.
@@ -462,6 +480,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       } catch (e) { console.error('[x2] express state failed (Booster unreadable):', e.message); }
     }
     if (isPaid) {
+      row.rejoin_at = null; // paying again: a later end is a new return
       let state = null;
       try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }
       // The portal has no state for this phone (not a contact, or down): the answer comes from Booster's status, and Diva
@@ -485,6 +504,49 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       await out.sendText({ to: from, text: X2_UNSURE, businessId });
       if (!recentUnsure) await out.notify('question', `${who} שילם/ה (${isPaid ? `בבוסטר: ${paidLead.status}` : 'לפי הסיכום שליזי שמרה, ובוסטר לא נקרא'}) וכתב/ה לליזי ("${(text || message?.type || '').slice(0, 120)}"), וליזי לא מצאה את מצב האתר. ליזי לא שלחה שאלון או תשלום. כדאי לענות לו/ה בעצמך.`);
       return 'unsure';
+    }
+  }
+
+  // 0e. Back after a cancel or a refund (Diva 24.12.2026 16:18): the subscription ended (REJOIN_STATUSES). Her message
+  //     with "להתחיל מחדש" · "לדבר עם דיוה" — not the welcome, not the questionnaire. "להתחיל מחדש" → her second line,
+  //     then the questionnaire link and a code (the answers are kept; the payment is for a NEW subscription, its date
+  //     from today, no 30-day refund — Booster's part). Nothing of the old subscription counts as paid for the new one:
+  //     the session's confirmed payment and cancel marks are cleared. "לדבר עם דיוה" → the handoff (section 2).
+  //     The sketch line (Diva 18:29–18:30) only when Booster says it applies; Booster did not say → no line, Diva told.
+  if (tap === 'x2j:restart') {
+    const lead = await readLead();
+    if (REJOIN_STATUSES.has(lead?.status) || row.rejoin_at) {
+      row.rejoin_at = iso;
+      row.confirmed_at = null;
+      row.cancelled_at = null;
+      row.created_at = iso;
+      row.extended_at = null;
+      row.welcome_sent_at = iso;
+      row.unclear_count = 0;
+      await save();
+      await out.sendText({ to: from, text: X2_REJOIN_RESTART, businessId });
+      if (!codeGapOk) {
+        await out.sendButtons({ to: from, text: x2Resume({ link, newCode: false }), buttons: RESEND_BUTTONS, businessId });
+        return 'rejoin_restart';
+      }
+      const r = await codeFlow(() => out.sendButtons({ to: from, text: x2Resume({ link, newCode: true }), buttons: RESEND_BUTTONS, businessId }));
+      return r === 'sent' ? 'rejoin_restart' : r;
+    }
+  }
+  if (tap !== 'x2j:diva' && !row.rejoin_at && !asksForDiva(text)) {
+    const lead = await readLead();
+    if (REJOIN_STATUSES.has(lead?.status)) {
+      const line = rejoinSketchLine(lead, now);
+      row.welcome_sent_at ??= iso;
+      row.unclear_count = 0;
+      await save();
+      await out.sendButtons({ to: from, text: x2Rejoin({ sketchLine: line === true }), buttons: X2_REJOIN_BUTTONS, businessId });
+      if (line === null && !(row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS)) {
+        row.last_unsure_at = iso;
+        await save();
+        await out.notify('question', `${who} חזר/ה אחרי ${lead.status === 'x2_refund' ? 'החזר' : 'ביטול'} וקיבל/ה את הודעת החזרה (מנוי חדש, בלי החזר 30 יום). ליזי לא יודעת אם קיבל/ה סקיצות בשנה האחרונה${lead.siteKept ? ' — והאתר עוד שמור (סעיף 7.6)' : ''}, ולכן לא נכתבה שורת הסקיצה ב-99 ₪ + מע"מ. כדאי לבדוק ולעדכן אותו/ה.`);
+      }
+      return 'rejoin_ask';
     }
   }
 
@@ -535,7 +597,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
 
   // 2. An explicit wish to talk to Diva, or "לדבר עם דיוה" from the list ([חדש 6]): the first message after it goes to
   //    her, then Lizi is quiet until "לחזור לתהליך" (or a day later).
-  if (asksForDiva(text) || tap === 'x2q:diva' || menuId === 'x2q:diva') {
+  if (asksForDiva(text) || tap === 'x2q:diva' || menuId === 'x2q:diva' || tap === 'x2j:diva') {
     row.talk_diva_at = iso;
     row.talk_diva_sent_at = null;
     row.unclear_count = 0;

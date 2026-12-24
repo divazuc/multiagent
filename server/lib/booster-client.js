@@ -109,6 +109,12 @@ export async function lookupBoosterLeadByPhone(phone) {
     price: Number.isFinite(data.price) && data.price > 0 ? data.price : null,
     // Booster's own paid_at when it sends one: paid even if the status is not a paid one yet (Diva 24.12).
     paidAt: typeof data.paid_at === 'string' && data.paid_at ? data.paid_at : null,
+    // A client back after a cancel or a refund (Diva 24.12 16:18 / 18:29; the Booster part of task 315f7bcd). Optional:
+    // the day the subscription ended, the day the sketches were sent, and whether the site is still kept (terms §7.6).
+    endedAt: typeof data.ended_at === 'string' && data.ended_at ? data.ended_at : null,
+    // a date = sent · false = Booster says none were sent (null on the wire) · undefined = Booster did not say
+    sketchesAt: !('sketches_sent_at' in data) ? undefined : (typeof data.sketches_sent_at === 'string' && data.sketches_sent_at ? data.sketches_sent_at : false),
+    siteKept: typeof data.site_kept === 'boolean' ? data.site_kept : null,
   };
 }
 

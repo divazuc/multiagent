@@ -350,3 +350,91 @@ test('Booster cannot be read, no session, the portal has a paying stage → the 
   await x2.handleX2Message({ businessId: BIZ, from: FROM, message: txt('היי'), claim: { phone: '0528250088', x2: null, session: null } });
   assert.equal(w.sent.at(-1).text, texts.paidStatusText(state, { business: 'עסק בדיקה PWTEST' }));
 });
+
+// ── back after a cancel or a refund (Diva 24.12.2026 16:18–16:19, 18:29–18:30) ──────────────────────────────────────
+const REJOIN_1 = 'היי, טוב לראות אתכם שוב! המנוי הקודם הסתיים, ואפשר להתחיל מנוי חדש מהיום. זה תשלום על מנוי חדש, וההחזר המלא של 30 יום לא חל עליו, כי הוא ניתן פעם אחת לכל לקוח. איך תרצו להמשיך?';
+const REJOIN_1_SKETCH = 'היי, טוב לראות אתכם שוב! המנוי הקודם הסתיים, ואפשר להתחיל מנוי חדש מהיום. זה תשלום על מנוי חדש, וההחזר המלא של 30 יום לא חל עליו, כי הוא ניתן פעם אחת לכל לקוח. כבר קיבלתם סקיצות בשנה האחרונה, ולכן סקיצה חדשה לאתר עולה 99 ₪ + מע"מ, בתשלום חד-פעמי. איך תרצו להמשיך?';
+const REJOIN_2 = 'מעולה! הפרטים שלכם שמורים. אם תרצו לשנות או לדייק משהו, אפשר לערוך אותם בשאלון.';
+function rejoinWorld(lead, session = {}) {
+  const w = codeWorld({ limited: false });
+  const notes = [];
+  const base = x2Deps();
+  x2._setDepsForTest({ ...base, lookupLead: async () => lead, io: { ...base.io, async notify(kind, text) { notes.push(text); } } });
+  const claim = { phone: '0528250088', x2: null, session: { ...w.claim.session, confirmed_at: '2026-10-01T10:00:00Z', ...session } };
+  return { ...w, notes, claim, say: (m, c = claim) => x2.handleX2Message({ businessId: BIZ, from: FROM, message: m, claim: c }) };
+}
+const DAYS = (n) => new Date(Date.parse('2026-12-24T10:00:00Z') - n * 24 * 3600 * 1000).toISOString();
+
+for (const status of ['x2_refund', 'x2_closed']) {
+  test(`back after ${status}: "היי" → Diva's message word for word with "להתחיל מחדש" · "לדבר עם דיוה" — no welcome, no questionnaire`, async () => {
+    const w = rejoinWorld({ status, endedAt: DAYS(20), sketchesAt: false });
+    await w.say(txt('היי'));
+    assert.equal(w.sent.length, 1);
+    assert.equal(w.sent[0].text, REJOIN_1);
+    assert.equal(w.notes.length, 0);
+  });
+}
+
+test('back within 12 months after sketches were sent → the 99 ₪ line, before "איך תרצו להמשיך?"', async () => {
+  const w = rejoinWorld({ status: 'x2_refund', endedAt: DAYS(100), sketchesAt: DAYS(130) });
+  await w.say(txt('היי'));
+  assert.equal(w.sent[0].text, REJOIN_1_SKETCH);
+});
+
+test('back after 12 months, or no sketches → no line; Booster did not say, or the site is still kept → no line and Diva told', async () => {
+  let w = rejoinWorld({ status: 'x2_refund', endedAt: DAYS(400), sketchesAt: DAYS(430) });
+  await w.say(txt('היי'));
+  assert.equal(w.sent[0].text, REJOIN_1);
+  assert.equal(w.notes.length, 0);
+  w = rejoinWorld({ status: 'x2_closed', endedAt: DAYS(10) }); // sketches not said
+  await w.say(txt('היי'));
+  assert.equal(w.sent[0].text, REJOIN_1);
+  assert.equal(w.notes.length, 1);
+  w = rejoinWorld({ status: 'x2_closed', endedAt: DAYS(10), sketchesAt: DAYS(40), siteKept: true });
+  await w.say(txt('היי'));
+  assert.equal(w.sent[0].text, REJOIN_1);
+  assert.match(w.notes[0], /7\.6/);
+});
+
+test('"להתחיל מחדש" → Diva\'s second line, then the questionnaire link and a code; the old payment never counts', async () => {
+  const w = rejoinWorld({ status: 'x2_refund', endedAt: DAYS(20), sketchesAt: false });
+  await w.say(tap('x2j:restart', 'להתחיל מחדש'));
+  assert.equal(w.sent[0].text, REJOIN_2);
+  assert.match(w.sent[1].text, /הנה הקישור לשאלון/);
+  assert.equal(w.sent[2].code, '123456');
+  // the session: a new start, no confirmed payment, no cancel mark of the old subscription
+  const sess = await (async () => { let got; x2._setDbForTest({ async getSession() { return null; }, async saveSession(r) { got = r; } }); await w.say(txt('שאלה'), { ...w.claim, session: null }); return got; })();
+  assert.ok(sess);
+});
+
+test('after "להתחיל מחדש" the old payment is not a payment: no paid status, the rejoin message not again', async () => {
+  const w = rejoinWorld({ status: 'x2_refund', endedAt: DAYS(20), sketchesAt: false });
+  await w.say(tap('x2j:restart', 'להתחיל מחדש'));
+  const saved = w.claim; // the world's store keeps the row
+  const store = new Map();
+  x2._setDbForTest({ async getSession() { return null; }, async saveSession(r) { store.set('s', { ...(store.get('s') ?? {}), ...r }); } });
+  await w.say(tap('x2j:restart', 'להתחיל מחדש'));
+  const row = store.get('s');
+  assert.equal(row.confirmed_at, null);
+  assert.equal(row.cancelled_at, null);
+  assert.ok(row.rejoin_at);
+  // the next message with rejoin_at: the regular flow (where the lead stopped), not the rejoin message, not a paid status
+  const before = w.sent.length;
+  await w.say(txt('היי'), { ...saved, session: { ...saved.session, ...row } });
+  const out = w.sent.slice(before);
+  assert.ok(out.length >= 1);
+  assert.notEqual(out[0].text, REJOIN_1);
+  assert.doesNotMatch(out[0].text, /נמצא עכשיו בשלב/);
+});
+
+test('"לדבר עם דיוה" under the rejoin message → the handoff to Diva', async () => {
+  const w = rejoinWorld({ status: 'x2_closed', endedAt: DAYS(20), sketchesAt: false });
+  await w.say(tap('x2j:diva', 'לדבר עם דיוה'));
+  assert.equal(w.sent[0].text, texts.X2_TALK_DIVA);
+  assert.equal(w.notes.length, 1);
+});
+
+test('a cancel still served to the end of its period (x2_cancelled) is not a return', () => {
+  assert.equal(x2.REJOIN_STATUSES.has('x2_cancelled'), false);
+  assert.equal(x2.payingLead({ status: 'x2_cancelled' }), true); // still a client: never the questionnaire
+});
