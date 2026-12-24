@@ -194,7 +194,7 @@ async function forExpress(from, playbook) {
 // The materials of one turn to Booster (booster-client.js materialsX2Lead), each message once (its WhatsApp id). What
 // Booster did not keep → one line to Diva with what was sent (the files stay in the WhatsApp chat). The client gets the
 // approved "העברתי לדיוה" either way.
-async function keepMaterials({ burst, cache, from, who, sendTelegram, sketch }) {
+async function keepMaterials({ burst, cache, from, who, sendTelegram, sketch, sketching = false }) {
   const toBooster = deps.materials ?? (await import('../booster-client.js')).materialsX2Lead;
   const phone = normalizeIlPhone(from);
   const failed = [];
@@ -217,7 +217,8 @@ async function keepMaterials({ burst, cache, from, who, sendTelegram, sketch }) 
       text: `📎 ${who} (…${String(from).slice(-4)}) שלח/ה חומרים לאתר, והם לא נשמרו בחומרים של הלקוח בבוסטר (${[...new Set(failed.map((f) => f.error))].join(', ')}): ${failed.map((f) => f.label).join(' ')}. הקבצים בשיחה בוואטסאפ; כדאי לשמור אותם בחומרים שלו/ה, כדי שייכנסו לאתר אחרי בחירת הסקיצה.`,
     }, { sendTelegram }).catch(() => {});
   }
-  return sketch.SKETCH_FAILED;
+  // Kept, all of it, while the sketches are in the works → Diva's 23:50 line; anything else → the "העברתי לדיוה" as before.
+  return !failed.length && sketching ? (await import('./x2-texts.js')).X2_MATERIALS_KEPT : sketch.SKETCH_FAILED;
 }
 
 export async function answerTurn({ businessId, from, contact, quotedWaId = null }, now = Date.now()) {
@@ -305,7 +306,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   // Fixed, approved wording (as the menus): it goes out at once, also in the shadow week.
   let fixed = false;
   if (materials) {
-    reply = await keepMaterials({ burst, cache, from, who, sendTelegram, sketch });
+    reply = await keepMaterials({ burst, cache, from, who, sendTelegram, sketch, sketching: status?.stage === 3 });
     fixed = true;
   } else if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
     reply = x2Texts.X2_HANDOFF_DIVA;

@@ -217,10 +217,11 @@ test('"כן, לבטל" from a client the portal does not know: Diva gets the can
   assert.equal(w.questions.length, 1);
 });
 
-test('Diva\'s case: "שליחת חומרים" → a photo → kept in the client\'s materials in Booster, the approved "העברתי לדיוה"', async () => {
+test('Diva\'s case: "שליחת חומרים" → a photo → kept in the client\'s materials in Booster, Diva\'s 23:50 line word for word', async () => {
   const w = turnWorld({ rows: [outPrompt(5_000), inImage(1_000)] });
   const reply = await h.answerTurn({ businessId: BIZ, from: FROM, contact: bc });
-  assert.equal(reply, sketch.SKETCH_FAILED);
+  assert.equal(reply, 'קיבלתי ושמרתי את החומרים. הם ייכנסו לאתר אחרי שתבחרו סקיצה.');
+  assert.equal(texts.X2_MATERIALS_KEPT, reply);
   assert.equal(w.toBooster.length, 1);
   assert.equal(w.toBooster[0].kind, 'image');
   assert.equal(w.toBooster[0].messageId, 'wamid.IMG');
@@ -235,6 +236,18 @@ test('materials Booster could not keep (the route is missing) → one line to Di
   assert.equal(w.tg.length, 1);
   assert.match(w.tg[0], /חומרים/);
   assert.match(w.tg[0], /תמונה/);
+});
+
+test('the 23:50 line only when kept and the sketches are in the works: a site already live → "העברתי לדיוה"; one of two not kept → "העברתי לדיוה"', async () => {
+  let w = turnWorld({ rows: [outPrompt(5_000), inImage(1_000)], stage: 6 });
+  let reply = await h.answerTurn({ businessId: BIZ, from: FROM, contact: { ...bc, booster: { status: 'x2_live' } } });
+  assert.equal(w.toBooster.length, 1);
+  assert.equal(reply, sketch.SKETCH_FAILED);
+  let n = 0;
+  w = turnWorld({ rows: [outPrompt(5_000), inImage(2_000), inImage(1_000, { id: 8, wa_message_id: 'wamid.IMG2' })], materials: async () => (n++ ? { ok: false, error: 'http_500' } : { ok: true }) });
+  reply = await h.answerTurn({ businessId: BIZ, from: FROM, contact: bc });
+  assert.equal(reply, sketch.SKETCH_FAILED);
+  assert.equal(w.tg.length, 1);
 });
 
 test('a photo alone while the sketches are in the works (no prompt) is materials too; a text after the prompt as well', async () => {

@@ -729,6 +729,9 @@ export const X2_MATERIALS_PROMPT = {
 export const X2_MATERIALS_SKETCHING = 'אפשר לשלוח לי כאן לוגו, תמונות או טקסטים. הסקיצות כבר בעבודה, ולכן החומרים ייכנסו לאתר אחרי שתבחרו סקיצה.';
 // The out row of a materials prompt: the client's next message (a file, a photo, a text) is materials (handler.js).
 export const MATERIALS_TYPE = 'x2_materials_ask';
+// Diva 24.12 23:50, word for word: materials really kept in Booster while the sketches are in the works (stage 3) —
+// in place of SKETCH_FAILED, in that case only.
+export const X2_MATERIALS_KEPT = 'קיבלתי ושמרתי את החומרים. הם ייכנסו לאתר אחרי שתבחרו סקיצה.';
 export const X2_REQUEST_PROMPT = ['מה לשנות באתר?', VOICE_LINE].join('\n');
 // [חדש 20] "בקשת עדכון" (flowchart stage 15, approved 23.12 22:12). X2_REQUEST_PROMPT stays for "יש הערות" / "יש הערה".
 export const X2_UPDATE_ASK = 'מה לשנות באתר? כתבו לי כאן, עד 5 שינויים בבקשה.';
