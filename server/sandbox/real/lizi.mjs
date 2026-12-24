@@ -8,7 +8,9 @@
 // Import nothing of the bot before startLizi(): some modules read process.env when they load.
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
-import { EGRESS_LOG, PHONE, PORTS, SECRET_NAME, URLS, isLoopback, readState } from './config.mjs';
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+import { EGRESS_LOG, LIZI_CODE, PHONE, PORTS, SECRET_NAME, URLS, isLoopback, readState } from './config.mjs';
 
 const FROM = '972528250088'; // Diva's own number, as Meta sends it
 const PNID = 'real-sandbox-pnid';
@@ -91,7 +93,7 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
       if (verbose || lvl === 'info' && /^\[(real|PASS|FAIL)/.test(line) || /^(PASS|FAIL)\s/.test(line) || /^HQ_/.test(line)) orig(...a);
     };
   }
-  await import('../../index.js');
+  await import(pathToFileURL(path.join(LIZI_CODE, 'index.js')).href);
   const base = URLS.lizi;
   for (let i = 0; ; i++) {
     try { if ((await nativeFetch(`${base}/health`)).ok) break; } catch {}
@@ -136,7 +138,7 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
     waButtons: (m) => (m?.body?.interactive?.action?.buttons ?? []).map((b) => ({ id: b.reply?.id, title: b.reply?.title })),
     errors: (lines) => lines.filter((l) => /^\[error\]/.test(l)),
     // The gate keeps "not a contact" a minute. Never move the clock instead: the portal refuses a signature from the future.
-    async clearGateCache() { (await import('../../lib/client-mode/gate.js'))._clearCacheForTest(); },
+    async clearGateCache() { (await import(pathToFileURL(path.join(LIZI_CODE, 'lib/client-mode/gate.js')).href))._clearCacheForTest(); },
     async stop() { db.down({ quiet: true }); },
   };
 }

@@ -156,3 +156,16 @@ node sandbox/real/path.mjs --variant both                               # first 
   Booster's "שולם" opens a client card named after the business (x2-project.ts); `clearSeed` removes it too.
 - The shared Booster test DB can be stopped by another worktree in the middle of a run (seen 24.12): the run then ends
   with `fetch failed` on 127.0.0.1:54421. `node scripts/test-db.mjs up` in the Booster clone starts it again (empty).
+
+## The bug of 24.12 12:42, as a permanent test (`paid-by-hand.mjs`, task 26723320)
+
+A lead marked as paid by hand in Booster (status only), the portal does not know the phone: "היי" must not get the welcome,
+the old start button must not get a code or the questionnaire. Preconditions are checked first (exit 3 = the harness is not
+real enough). `LIZI_SERVER_DIR` (config.mjs `LIZI_CODE`) boots another checkout's `server/` — a scratch worktree of the
+commit before the fix (`git worktree add --detach <dir> c1fd019^`, plus a junction of `server/node_modules`):
+
+```
+node sandbox/real/paid-by-hand.mjs                                          # current code: 6/6 pass, exit 0
+LIZI_SERVER_DIR=<old>/server node sandbox/real/paid-by-hand.mjs --expect-fail   # before c1fd019: 6/6 fail (welcome on "היי", questionnaire link + code on the button), exit 0
+```
+Only this script honours `LIZI_SERVER_DIR`; matrix / mismatch / path still load the handler's test seams from this worktree.

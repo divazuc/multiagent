@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SERVER = path.resolve(HERE, '../..');
+// The Lizi code the run boots: this worktree's server, or (LIZI_SERVER_DIR) another checkout's server/ folder — e.g. a scratch
+// worktree of the commit before a fix, to prove a test fails there. Needs its own node_modules (a junction to ours is enough).
+export const LIZI_CODE = path.resolve(process.env.LIZI_SERVER_DIR ?? SERVER);
 export const DIR = path.resolve(process.env.LIZI_REAL_DIR ?? path.join(os.tmpdir(), 'lizi-real'));
 export const BOOSTER_DIR = path.join(DIR, 'divaz-booster');
 export const PORTAL_DIR = path.join(DIR, 'portal_divdev');
