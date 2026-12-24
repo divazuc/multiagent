@@ -611,8 +611,10 @@ export function prepaidStatusText({ status, missing = null, business = null, lin
   return statusLines({ business, stage, now }).join('\n');
 }
 
-// After payment, from Booster's state for the personal area (x_state).
-export function paidStatusText(state) {
+// After payment, from Booster's state for the personal area (x_state). business: the client's name in the portal,
+// when the state has no business name (tester 24.12, x2-65: never "האתר שלכם" when the name is known).
+const SKETCHES_NOW = 'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.';
+export function paidStatusText(state, { business = null } = {}) {
   const stage = state.stage ?? stageOf(state.status);
   const due = state.due_at ? dayText(state.due_at) : null;
   const q = state.quota;
@@ -620,11 +622,13 @@ export function paidStatusText(state) {
     ? Math.max(0, q.requests_month - q.used) + (q.packs_left ?? 0) : null;
   const now = {
     3: due ? `שתי הסקיצות יגיעו לכאן עד ${due}.` : null,
-    4: state.round ? `זה סבב ${state.round} מתוך ${state.rounds_total ?? 3} של תיקונים.` : null,
+    // The sketches sent, none chosen yet: what is now and what comes next, in Diva's words of "הסקיצות מוכנות".
+    4: state.round ? `זה סבב ${state.round} מתוך ${state.rounds_total ?? 3} של תיקונים.`
+      : state.status === 'x2_sketches_sent' ? SKETCHES_NOW : null,
     5: 'האתר נבנה לפי הסקיצה שבחרתם, ותקבלו כאן קישור לאישור לפני שהוא עולה.',
     6: left !== null ? `נשארו לכם ${left} בקשות החודש.` : null,
   }[stage];
-  return statusLines({ business: state.business_name ?? null, stage, now: [now, 'צריך עוד משהו?'].filter(Boolean) }).join('\n');
+  return statusLines({ business: state.business_name ?? business ?? null, stage, now: [now, 'צריך עוד משהו?'].filter(Boolean) }).join('\n');
 }
 
 export const X2_MATERIALS_PROMPT = {

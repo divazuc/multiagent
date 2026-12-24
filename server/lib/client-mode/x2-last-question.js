@@ -21,15 +21,39 @@ export function rememberQuestion(to, waId, kind, args, ids, now = Date.now()) {
   const k = key(args?.businessId, to);
   // The same question again (its text and buttons): its earlier copies stay its own — a tap on one answers it.
   const prev = last.get(k);
+  // A menu (the main menu, the status message, "תפריט ראשי": only x2m: buttons) is not a question: it never takes the
+  // place of a question still open (tester 24.12, x2-65: the status answer in the middle of the sketches choice).
+  if (ids.every((id) => MENU_ID.test(String(id))) && prev && !prev.answered && !prev.menu && !isLeadQuestion(prev) && now - prev.at < KEEP_MS) return;
   const same = prev && prev.kind === kind && prev.args?.text === args?.text && [...prev.ids].join('|') === ids.join('|');
   const waIds = new Set(same && !prev.answered ? [...prev.waIds, waId] : [waId]);
-  last.set(k, { waId, waIds, kind, args, ids: new Set(ids), at: now, answered: false });
+  last.set(k, { waId, waIds, kind, args, ids: new Set(ids), at: now, answered: false, menu: ids.every((id) => MENU_ID.test(String(id))) });
   if (last.size > 5000) last.delete(last.keys().next().value);
 }
 
 export function lastQuestionOf(businessId, to, now = Date.now()) {
   const q = last.get(key(businessId, to));
   return q && now - q.at < KEEP_MS ? q : null;
+}
+
+const MENU_ID = /^x2m:/;
+// A lead's button (before payment: "יאללה, מתחילים", "יש לי שאלה", "לא מעוניינים"…) — never an answer for a client.
+export const LEAD_ID = /^x2:/;
+export const isLeadQuestion = (q) => !!q && [...q.ids].every((id) => LEAD_ID.test(String(id)));
+
+// The question a paying client has not answered yet (Diva 23.12 22:06–22:10): not a menu, not a lead's question.
+// Plain texts in between leave it open; a typed answer closes it (answeredByText).
+export function openQuestionOf(businessId, to, now = Date.now()) {
+  const q = lastQuestionOf(businessId, to, now);
+  return q && !q.answered && !q.menu && !isLeadQuestion(q) && q.args?.businessId === businessId ? q : null;
+}
+
+// A typed answer to the open question: one of its button titles, or a plain yes / no.
+export function answeredByText(q, text, isPlainYes) {
+  const t = String(text ?? '').trim().replace(/[.!?\s]+$/u, '');
+  if (!q || !t) return false;
+  const titles = (q.args?.buttons ?? []).map((b) => String(b.title ?? '').trim());
+  // "לא" alone, or a short no ("לא, תודה", "לא עכשיו") — not "לא הבנתי למה", which is a question.
+  return titles.includes(t) || /^לא(?:[\s,]+(?:תודה|עכשיו|צריך|רוצה|רוצים|מעוניין|מעוניינת|מעוניינים))?$/.test(t) || !!isPlainYes?.(t);
 }
 
 // The buttons the rule covers: the agent's, the lead's and the handoff ones. Booster's own decisions (a sketch,

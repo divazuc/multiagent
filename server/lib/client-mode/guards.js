@@ -13,7 +13,8 @@ const COMMITMENT_PATTERNS = [
   // The sum itself: once one sum is given (an express script's price), the bare
   // sign is in the grounding, and only the amount tells two prices apart.
   /\d[\d,.]*\s*(?:₪|ש["״]ח|שקלים|שקל)|(?:₪|ש["״]ח)\s*\d[\d,.]*/g,
-  /\d[\d,.]*\s*(?:שעות|שעה)/g,
+  // A number of hours ("3 שעות", "1.5 שעה"), not a list's number before a topic ("1. שעות פעילות", tester x2-109~2).
+  /(?<![\d.,])\d+(?:[.,]\d+)?\s*(?:שעות|שעה)/g,
   new RegExp(`(?:^|[^${HEB}])(שעתיים|יומיים)(?=$|[^${HEB}])`, 'g'),
   /\b\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b/g,
   /עד (?:יום|מחר|סוף|השבוע|שבוע)/g,

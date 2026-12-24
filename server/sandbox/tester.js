@@ -284,7 +284,10 @@ export async function runCase(c, { createWorld, textOf, approved = new Set(), gr
     else if (move?.image) history.push({ who: 'customer', text: '[תמונה]' });
     else if (move?.raw) history.push({ who: 'customer', text: `[${move.raw}]` });
     // free replies of client mode: the code rules, then the book
-    const free = freeReplies(out, approved);
+    // A message Lizi already sent in this chat, word for word (the open question again, Diva 23.12 22:06–22:10) is not
+    // new wording: it was judged when it first went out.
+    const said = new Set(history.filter((h) => h.who === 'lizi').map((h) => h.text));
+    const free = freeReplies(out, approved).filter((r) => !said.has(r.text));
     if (gradeConversation) fails.push(...judgeFreeInCode(free, { gradeConversation, grounding: [...approved].join('\n') + (w.portalTools?.grounding?.() ?? '') }));
     for (const r of free) {
       if (!book) { judged.push({ step: i + 1, reply: r.text, verdict: 'skipped', reason: 'ספר ליזי לא נמצא' }); continue; }

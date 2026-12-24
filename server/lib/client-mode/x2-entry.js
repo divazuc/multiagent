@@ -477,7 +477,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       let state = null;
       try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }
       if (state && (state.stage ?? stageOf(state.status))) {
-        await out.sendButtons({ to: from, text: paidStatusText(state), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        await out.sendButtons({ to: from, text: paidStatusText(state, { business: claim.lead?.business ?? null }), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
         return 'paid_status';
       }
     }
@@ -518,7 +518,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       let state = null;
       try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }
       if (state && (state.stage ?? stageOf(state.status))) {
-        await out.sendButtons({ to: from, text: paidStatusText(state), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        await out.sendButtons({ to: from, text: paidStatusText(state, { business: lead?.business ?? null }), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
         return 'status';
       }
       await out.sendButtons({ to: from, text: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS, businessId });

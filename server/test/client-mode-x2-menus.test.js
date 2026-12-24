@@ -461,3 +461,29 @@ test('old button rule: Booster\'s own decisions, no context, or nothing known �
   assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0), null);
   assert.equal(lq.lastQuestionOf(BIZ, FROM, T0).answered, true);
 });
+
+test('a lead\'s button from a client, nothing open (tester 24.12, x2-86): the stage, never the agent or the lead\'s question', async () => {
+  lq._clearForTest();
+  const w = world({ contact: CONTACT, state: PAID });
+  const welcome = { to: FROM, text: 'מתחילים?', buttons: [{ id: 'x2:start', title: 'יאללה, מתחילים' }, { id: 'x2:question', title: 'יש לי שאלה' }], businessId: BIZ };
+  lq.rememberQuestion(FROM, 'wamid.W', 'buttons', welcome, welcome.buttons.map((b) => b.id), T0);
+  assert.equal(await w.say(tapOn('x2:start', 'יאללה, מתחילים', 'wamid.W')), true);
+  assert.equal(w.sent.at(-1).kind, 'list'); // live: the main menu
+  assert.equal(w.agentTurns.length, 0);
+});
+
+test('open question: a menu does not take its place; a typed answer closes it; a lead\'s question is never open for a client', () => {
+  lq._clearForTest();
+  lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, Q.buttons.map((b) => b.id), T0);
+  lq.rememberQuestion(FROM, 'wamid.M', 'buttons', { to: FROM, text: 'צריך עוד משהו?', buttons: [{ id: 'x2m:request', title: 'בקשת עדכון' }], businessId: BIZ }, ['x2m:request'], T0 + 1);
+  const q = lq.openQuestionOf(BIZ, FROM, T0 + 2);
+  assert.equal(q?.waId, 'wamid.Q');
+  assert.equal(lq.answeredByText(q, 'רגע, למה?', () => false), false);
+  assert.equal(lq.answeredByText(q, 'כן, לבצע', () => false), true);
+  assert.equal(lq.answeredByText(q, 'לא, תודה', () => false), true);
+  assert.equal(lq.answeredByText(q, 'לא הבנתי למה', () => false), false);
+  lq._clearForTest();
+  lq.rememberQuestion(FROM, 'wamid.W', 'buttons', { to: FROM, text: 'מתחילים?', buttons: [{ id: 'x2:start', title: 'יאללה, מתחילים' }], businessId: BIZ }, ['x2:start'], T0);
+  assert.equal(lq.openQuestionOf(BIZ, FROM, T0 + 1), null);
+});
+

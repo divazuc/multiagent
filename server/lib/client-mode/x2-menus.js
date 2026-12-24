@@ -181,7 +181,7 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
   switch (tap) {
     case 'x2m:status':
       if (!(state.stage ?? stageOf(state.status))) return unsure('את מצב ההזמנה');
-      await send(paidStatusText(state), [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood]);
+      await send(paidStatusText(state, { business: contact?.clients?.[0]?.client_name ?? null }), [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood]);
       return { handled: true, done: 'status' };
     case 'x2m:materials': return list(MENU_MATERIALS);
     case 'x2m:mat:logo': case 'x2m:mat:photos': case 'x2m:mat:texts': case 'x2m:mat:other':

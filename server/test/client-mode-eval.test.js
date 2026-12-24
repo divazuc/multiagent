@@ -39,6 +39,9 @@ test('test data uses only the owner phone', () => {
 test('commitments: price, hours, dates and deadlines are caught; portal-given text is not', () => {
   assert.deepEqual(findUngroundedCommitments('זה יעלה 350 ₪'), ['₪', '350 ₪']);
   assert.ok(findUngroundedCommitments('בערך 3 שעות עבודה').length);
+  assert.ok(findUngroundedCommitments('בערך 1.5 שעות').length);
+  // A list's number before a topic is not hours (tester x2-109~2).
+  assert.deepEqual(findUngroundedCommitments('1. שעות פעילות: עד שמונה בערב'), []);
   assert.ok(findUngroundedCommitments('יהיה מוכן עד יום ראשון').length);
   assert.ok(findUngroundedCommitments('אסיים מחר').length);
   assert.ok(findUngroundedCommitments('מוכן ב-12/11').length);

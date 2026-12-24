@@ -311,7 +311,14 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   if (x2 && (message?.type === 'interactive' || message?.type === 'button')) {
     try {
       const lq = await import('./x2-last-question.js');
-      const old = lq.oldTap(biz.id, from, message, now);
+      let old = lq.oldTap(biz.id, from, message, now);
+      // A lead's button from a client (tester 24.12, x2-86: "יאללה, מתחילים" after the payment) answers nothing
+      // here: a client's open question again, otherwise the stage — never the lead's question, never the agent.
+      const tapId = message?.interactive?.button_reply?.id ?? message?.interactive?.list_reply?.id ?? message?.button?.payload ?? '';
+      if (lq.LEAD_ID.test(String(tapId)) && (!old || lq.isLeadQuestion(old.question))) {
+        const open = lq.openQuestionOf(biz.id, from, now);
+        old = open ? { act: 'resend', question: open } : { act: 'stage' };
+      }
       if (old?.act === 'resend') {
         const sent = await (resendFn ?? (async (q) => lq.resendQuestion(q, await import('../wa-send.js'))))(old.question);
         const t = old.question.args?.text ?? null;
