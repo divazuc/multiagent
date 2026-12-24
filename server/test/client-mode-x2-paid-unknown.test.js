@@ -72,6 +72,9 @@ test('refund eligibility is never guessed from Booster\'s status alone (refund_u
   const { refundUntil } = await import('../lib/client-mode/x2-cancel.js');
   assert.equal(refundUntil({ status: 'x2_paid', paid_at: new Date().toISOString(), source: 'booster' }), null);
   assert.ok(refundUntil({ status: 'x2_paid', paid_at: new Date().toISOString() }));
+  const C = await import('../lib/client-mode/x2-cancel.js');
+  assert.equal(C.refundAnswer(C.REFUND_TEXT, { status: 'x2_paid', paid_at: '2026-01-01T10:00:00Z', source: 'booster' }), null);
+  assert.match(C.refundLine('דיוה', { until: null }), /לא יודעת אם/);
 });
 
 test('a refunded or closed lead with a paid_at is not paying', () => {
