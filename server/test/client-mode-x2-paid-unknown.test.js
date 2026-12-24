@@ -376,6 +376,22 @@ test('a question / a voice note as the first message: the opening as always, and
   }
 });
 
+// Mismatch lag-live-cancelled (real env 24.12): the portal says live, Booster already has the cancel.
+test('the portal lags: live there, cancelled in Booster → the cancel wins (the stage stays), and "לבטל את המנוי" never asks again', async () => {
+  menuWorld({ portalState: { status: 'x2_live', stage: 6, paid_at: new Date(Date.now() - 5 * 864e5).toISOString(), business_name: 'עסק בדיקה PWTEST' }, lead: { status: 'x2_cancelled' } });
+  const st = await menus.expressState(FROM);
+  assert.equal(st.status, 'x2_cancelled');
+  assert.equal(st.stage, 6);
+  const prev = process.env.LIZI_X2_CANCEL;
+  process.env.LIZI_X2_CANCEL = 'on';
+  try {
+    const w = menuWorld({ portalState: { status: 'x2_live', stage: 6, paid_at: new Date(Date.now() - 5 * 864e5).toISOString() }, lead: { status: 'x2_cancelled' } });
+    const r = await menus.handlePaidMenu({ businessId: BIZ, from: FROM, contact: { clients: [] }, message: listTap('x2m:bill:cancel'), text: null });
+    assert.equal(r.passOn, true);
+    assert.ok(!w.sent.some((m) => (m.buttons ?? []).some((b) => b.id === 'x2x:yes')));
+  } finally { if (prev === undefined) delete process.env.LIZI_X2_CANCEL; else process.env.LIZI_X2_CANCEL = prev; }
+});
+
 test('the portal lags behind Booster (stage 4 there, x2_live in Booster) → Booster\'s later stage', async () => {
   menuWorld({ portalState: { status: 'x2_sketches_sent', stage: 4, business_name: 'עסק בדיקה PWTEST' }, lead: { status: 'x2_live' } });
   const st = await menus.expressState(FROM);

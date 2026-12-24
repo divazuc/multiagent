@@ -97,7 +97,11 @@ async function boosterState(from) {
 async function newerFromBooster(from, state) {
   const b = await boosterState(from);
   const later = b && (stageOf(b.status) ?? 0) > (state.stage ?? stageOf(state.status) ?? 0);
-  return later ? { ...state, status: b.status, stage: stageOf(b.status) } : state;
+  if (later) return { ...state, status: b.status, stage: stageOf(b.status) };
+  // Booster already has the cancel and the portal does not (mismatch 24.12 lag-live-cancelled): the cancel wins, the
+  // portal's stage stays — the site is served to its period's end.
+  if (b?.status === 'x2_cancelled' && state.status !== 'x2_cancelled') return { ...state, status: b.status };
+  return state;
 }
 
 export async function expressState(from, now = Date.now()) {
@@ -248,6 +252,8 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
     // question with its buttons; its yes is the agent's turn (no model). After
     // them, or unknown, the agent passes it to Diva as before.
     case 'x2m:bill:cancel':
+      // Already cancelled (served to its period's end): never the cancel question again — the agent / Diva as before.
+      if (state.status === 'x2_cancelled') return { passOn: true };
       if (cancelOn(deps.env ?? process.env) && inRefundWindow(refundUntil(state), now)) {
         await send(REFUND_TEXT, REFUND_BUTTONS);
         return { handled: true, done: 'refund_ask' };
