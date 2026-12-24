@@ -5,6 +5,8 @@ import { W, enter, FLOW, MIN, HOUR, EV, XSTATE } from '../x2-catalog.js';
 
 const live = { stage: 'live', tick: HOUR };
 const client = (extra = {}) => W({ xState: XSTATE, ...extra });
+// The main menu's question (MENU_PAID in x2-texts.js): what a live client gets for an old button with nothing open.
+const MENU_ASK = 'במה אוכל לעזור\\?';
 
 export default [
   {
@@ -142,16 +144,17 @@ export default [
   },
   {
     id: 'x2-80', row: 'live', name: 'הכפתורים של הסוכן: כן לבצע, לתקן רשימה, להזמין תוספת, לא עכשיו, כן/לא, בקשה מוכנה',
+    // No request open (Diva 23.12 22:07–22:10): an old button of the agent's gets the main menu, never a free reply.
     world: client(), steps: [
       enter(),
-      { ...live, tap: ['x2r:yes', 'כן, לבצע'], viaAgent: true, expect: { answered: true } },
-      { tick: MIN, tap: ['x2r:fix', 'לתקן את הרשימה'], viaAgent: true, expect: { answered: true } },
-      { tick: MIN, tap: ['x2a:yes', 'כן, להזמין'], viaAgent: true, expect: { answered: true } },
-      { tick: MIN, tap: ['x2a:no', 'לא עכשיו'], viaAgent: true, expect: { answered: true } },
-      { tick: MIN, tap: ['x2b:yes', 'כן'], viaAgent: true, expect: { answered: true } },
-      { tick: MIN, tap: ['x2b:no', 'לא'], viaAgent: true, expect: { answered: true } },
-      { tick: MIN, tap: ['close:yes', 'כן, מאושר'], viaAgent: true, expect: { answered: true } },
-      { tick: MIN, tap: ['close:fix', 'עוד לא, צריך תיקונים'], viaAgent: true, expect: { answered: true } },
+      { ...live, tap: ['x2r:yes', 'כן, לבצע'], expect: { answered: true, match: MENU_ASK } },
+      { tick: MIN, tap: ['x2r:fix', 'לתקן את הרשימה'], expect: { answered: true, match: MENU_ASK } },
+      { tick: MIN, tap: ['x2a:yes', 'כן, להזמין'], expect: { answered: true, match: MENU_ASK } },
+      { tick: MIN, tap: ['x2a:no', 'לא עכשיו'], expect: { answered: true, match: MENU_ASK } },
+      { tick: MIN, tap: ['x2b:yes', 'כן'], expect: { answered: true, match: MENU_ASK } },
+      { tick: MIN, tap: ['x2b:no', 'לא'], expect: { answered: true, match: MENU_ASK } },
+      { tick: MIN, tap: ['close:yes', 'כן, מאושר'], expect: { answered: true, match: MENU_ASK } },
+      { tick: MIN, tap: ['close:fix', 'עוד לא, צריך תיקונים'], expect: { answered: true, match: MENU_ASK } },
     ],
   },
   {

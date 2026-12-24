@@ -446,6 +446,27 @@ test('old button, no open question: a live client gets the main menu, one not li
   }
 });
 
+test('an agent\'s button tapped on a message that never had it (the welcome, the menu), nothing open: a live client gets the main menu, never the agent (tester 24.12, x2-80)', async () => {
+  for (const [id, title] of [['x2r:yes', 'כן, לבצע'], ['x2b:yes', 'כן'], ['close:yes', 'כן, מאושר'], ['x2a:no', 'לא עכשיו']]) {
+    lq._clearForTest();
+    const w = world({ contact: CONTACT, state: PAID });
+    const welcome = { to: FROM, text: 'מתחילים?', buttons: [{ id: 'x2:start', title: 'יאללה, מתחילים' }], businessId: BIZ };
+    lq.rememberQuestion(FROM, 'wamid.W', 'buttons', welcome, ['x2:start'], T0);
+    assert.equal(await w.say(tapOn(id, title, 'wamid.W')), true, id);
+    assert.equal(w.sent.at(-1).kind, 'list', id);
+    assert.deepEqual(w.sent.at(-1).rows.map((r) => r.id), texts.MENU_PAID.map((r) => r.id));
+    assert.equal(w.agentTurns.length, 0, id);
+  }
+  // A question of the client's still open, and the tap on another message's button: that question again.
+  lq._clearForTest();
+  lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, Q.buttons.map((b) => b.id), T0);
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2b:yes', 'כן', 'wamid.Q'), T0).act, 'resend');
+  // Its own button on it: the answer, as before.
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0), null);
+  // A real closing tap (with its request) keeps its own handler.
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('close:yes:r1', 'כן, מאושר', 'wamid.OLD'), T0), null);
+});
+
 test('old button rule: Booster\'s own decisions, no context, or nothing known → as before', () => {
   lq._clearForTest();
   assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0), null); // nothing known (a restart)

@@ -365,6 +365,30 @@ test('conversation: a question → the list; a question the list does not cover 
   assert.equal(w.codeCalls.length, 1);
 });
 
+test('conversation: a question with no question mark in the middle of the questionnaire goes to Diva ([חדש 40]), never the link or the reminder (tester 24.12, x2-92)', async () => {
+  const asks = [
+    'אני לא בטוח אם אפשר לחבר את האתר שלי בחבילת אקספרס לחנות שלי בשופיפיי, או שזה לא עובד ביחד בכלל, ורציתי לשאול לפני שאני משלם',
+    'רגע, בעצם אני באמצע הבחירה של החבילה, ורציתי לדעת קודם אם אפשר לחבר את האתר לשופיפיי',
+  ];
+  for (const q of asks) {
+    const w = world();
+    await w.say(txt('X2-L'));
+    await w.say(tap('x2:start', 'יאללה, מתחילים'));
+    const codes = w.codeCalls.length;
+    w.tick(60 * 60 * 1000);
+    await w.say(txt(q));
+    assert.equal(w.sent.at(-1).text, texts.X2_DIVA_QUESTION, JSON.stringify(w.sent.at(-1)));
+    assert.deepEqual(w.sent.at(-1).buttons, texts.X2_DIVA_QUESTION_BUTTONS);
+    assert.equal(w.notes.at(-1).kind, 'question');
+    assert.equal(w.codeCalls.length, codes);
+  }
+  // Not questions, still the way back: "להמשיך", "לשלם", "רציתי לשלם".
+  for (const t of ['להמשיך', 'לשלם', 'רציתי לשלם', 'אשמח להתחיל את השאלון']) {
+    assert.equal(texts.isQuestion(t), false, t);
+    assert.equal(x2.wantsResume(t), true, t);
+  }
+});
+
 test('conversation: list rows with FAQ off go to Diva, with FAQ on get an answer; a written question a topic covers gets the answer and no line to Diva', async () => {
   const row = (id, title) => ({ id: crypto.randomUUID(), type: 'interactive', interactive: { type: 'list_reply', list_reply: { id, title } } });
   const off = world();

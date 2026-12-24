@@ -114,10 +114,14 @@ const FAQ_TOPIC = [
 export const faqTopic = (text) => FAQ_TOPIC.find(([, re]) => re.test(String(text ?? '')))?.[0] ?? null;
 // A question in free words: a question mark, or a question word and one more word ("מה" alone is not one).
 const Q_WORD = /^(?:ו?(?:מה|איך|מתי|למה|כמה|איפה|האם|אפשר|יש|מי|איזה|איזו|אילו))(?=$|\s)/;
+// Also a question with no question mark in the middle of a sentence (tester 24.12, x2-92: "…ורציתי לשאול לפני שאני
+// משלם", "רציתי לדעת קודם אם אפשר לחבר…"): the client says so — "לשאול", "לברר", "לדעת אם", "לא בטוח אם".
+const ASKS_RE = /(?:^|[\s,])ו?(?:לשאול|לברר|לדעת (?:אם|האם|מה|איך|מתי|כמה)|לבדוק (?:אם|האם))(?=$|[\s,.])|(?:רציתי|רצינו|אשמח|רוצה|רוצים) לדעת|לא בטוח\S* (?:אם|האם)(?=\s)/;
+export const asksToAsk = (text) => ASKS_RE.test(String(text ?? ''));
 export const isQuestion = (text) => {
   const t = String(text ?? '').trim();
   if (!/\p{L}/u.test(t)) return false;
-  return /\?\s*$/.test(t) || /(?:^|\s)שאלה(?:\s|$)/.test(t) || (Q_WORD.test(t) && t.split(/\s+/).length >= 2);
+  return /\?\s*$/.test(t) || /(?:^|\s)שאלה(?:\s|$)/.test(t) || asksToAsk(t) || (Q_WORD.test(t) && t.split(/\s+/).length >= 2);
 };
 
 // [חדש 6] "לדבר עם דיוה" (the list's row, or the client's words): the first message after it goes to Diva, then Lizi

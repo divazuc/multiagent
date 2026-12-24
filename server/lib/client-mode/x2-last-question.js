@@ -61,7 +61,8 @@ export function answeredByText(q, text, isPlainYes) {
 
 // The buttons the rule covers: the agent's, the lead's and the handoff ones. Booster's own decisions (a sketch,
 // a request's choice, a ready change, the confirm) keep their handlers: they check doubles themselves.
-const OLD_RULE = /^(?:x2r:(?:yes|fix)|x2a:|x2b:|x2x:|x2:|x2u:|x2h:)/;
+// A bare "כן, מאושר" / "עוד לא, צריך תיקונים" with no request in its id (no handler can decide it) is one too.
+const OLD_RULE = /^(?:x2r:(?:yes|fix)|x2a:|x2b:|x2x:|x2:|x2u:|x2h:|close:(?:yes|fix)$)/;
 
 const tapOf = (message) => ({
   id: message?.interactive?.button_reply?.id ?? message?.interactive?.list_reply?.id ?? message?.button?.payload ?? null,
@@ -75,8 +76,15 @@ export function oldTap(businessId, from, message, now = Date.now()) {
   const q = lastQuestionOf(businessId, from, now);
   if (!q || q.args?.businessId !== businessId) return null;
   // On the question itself — or on an earlier copy of the same question (it went out again): an answer.
-  if (q.waIds.has(context)) { q.answered = true; return null; }
+  // A button that message never had (tester 24.12, x2-80: the agent's "כן, לבצע" under the welcome or the menu) is
+  // not its answer: an old button — the client's open question again, none open → the menu / the stage.
+  const onIt = q.waIds.has(context);
+  if (onIt && q.ids.has(String(id))) { q.answered = true; return null; }
   if (!OLD_RULE.test(String(id))) return null;
+  if (onIt) {
+    const open = openQuestionOf(businessId, from, now);
+    return open ? { act: 'resend', question: open } : { act: 'stage' };
+  }
   return q.answered ? { act: 'stage' } : { act: 'resend', question: q };
 }
 

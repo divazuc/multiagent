@@ -41,7 +41,7 @@ import {
   x2Welcome, x2Resume, x2PayLink, X2_CODE_WAIT, X2_UNSURE,
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT,
   X2_QUESTIONS_ASK, X2_QUESTIONS_BUTTON, X2_QUESTION_ROWS, X2_QUESTION_AFTER_BUTTONS, X2_QUESTION_ANSWERS, faqOn, faqTopic,
-  isQuestion, X2_TALK_DIVA, X2_TALK_DIVA_BUTTONS, TALK_DIVA_HOURS, X2_DIVA_QUESTION, X2_DIVA_QUESTION_BUTTONS, X2_DIVA_WAIT,
+  isQuestion, asksToAsk, X2_TALK_DIVA, X2_TALK_DIVA_BUTTONS, TALK_DIVA_HOURS, X2_DIVA_QUESTION, X2_DIVA_QUESTION_BUTTONS, X2_DIVA_WAIT,
   REMIND_OPENING, whereStopped, X2_STUCK, X2_STUCK_DIVA,
   WELCOME_BUTTONS, RESEND_BUTTONS, X2_PAY_READY_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER, X2_ALL_GOOD,
   X2_FREE_TEXT, MENU_BUTTONS, stageOf, paidStatusText, X2_PAY_CHECKING, claimsPaid, X2_PAY_ALREADY_PAID, X2_PAY_CHECK_SLOW,
@@ -74,19 +74,21 @@ export function parseX2(text) {
   return null;
 }
 
-export const asksForCode = (text) => /קוד/.test(String(text ?? ''));
+// "קוד", "קוד חדש", "הקוד" — never "קודם" / "הקודמת" (tester 24.12, x2-92: "רציתי לדעת קודם אם…" got a code).
+export const asksForCode = (text) => /קוד(?!ם|מ)/.test(String(text ?? ''));
 // The site's order button again from a lead who already got the welcome
 // ("היי, אני רוצה להתחיל אתר בחבילות אקספרס"): the link and a new code, never the "not sure" sentence.
 export const wantsStart = (text) => /להתחיל אתר|רוצ\S* להתחיל/.test(String(text ?? ''));
 // A lead who comes back (Diva 22.12): the site's questionnaire button ("היי ליזי, אשמח להתחיל את השאלון של חבילות
 // אקספרס") and close wordings — continue, back to the questionnaire, pay, a payment link, update an answer. Never a
-// question about price, refund, cancelling or "when": those keep their own answers.
+// question about price, refund, cancelling or "when": those keep their own answers — nor one the client says is a
+// question ("…ורציתי לשאול לפני שאני משלם", tester 24.12 x2-92): that goes to Diva.
 const RESUME_RE = /שאלון|להמשיך|ממשיכ|נמשיך|להתחיל|מתחיל|לחזור|לשלם|משלמ|תשלום|קישור|לינק/;
 const EDIT_RE = /(?:לעדכן|לשנות|לתקן|לערוך)[\s\S]*(?:תשוב|שאלון|פרט)/;
 const NOT_RESUME_RE = /כמה|מחיר|עלות|החזר|לבטל|ביטול|מתי|מע"?מ|הנחה/;
 export const wantsResume = (text) => {
   const t = String(text ?? '');
-  return (RESUME_RE.test(t) || EDIT_RE.test(t)) && !NOT_RESUME_RE.test(t);
+  return (RESUME_RE.test(t) || EDIT_RE.test(t)) && !NOT_RESUME_RE.test(t) && !asksToAsk(t);
 };
 // "לעדכן תשובה בשאלון" before paying: always the link and a code — the answers are kept, the questionnaire opens on
 // its summary, and from there any screen can be changed.
