@@ -32,6 +32,7 @@ import { waPhone, inWindow } from './updates.js';
 import { X2_PREPAID_STATUSES, placeOf } from './x2-entry.js';
 import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate, sketchLink, extraSketch, SKETCH_NO_NOTES,
   X2_SITE_BUTTONS, X2_CHARGE_BUTTONS, MENU_BUTTONS, paidStage, whereStopped } from './x2-texts.js';
+import { X2_V2_OF } from './x2-templates.js';
 
 export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
 
@@ -237,6 +238,19 @@ Object.assign(X2_MESSAGES, {
     after: ({ db, businessId, phone }) => db.clearQuestion?.(businessId, phone),
   },
 });
+
+// The _v2 of a template (x2-templates.js, the rule of 23.12) once it is listed in LIZI_X2_TEMPLATES: the same params,
+// the buttons without "הכל בסדר". Not listed: the old name, which deliverX2Message sends only if it is listed, and
+// otherwise the message waits for Diva, as before.
+export function latestTemplate(tpl, env = process.env) {
+  if (!tpl || !X2_V2_OF.has(tpl.name) || !templateApproved(`${tpl.name}_v2`, env)) return tpl;
+  return { ...tpl, name: `${tpl.name}_v2`, buttons: tpl.buttons.filter((b) => b.value !== B.allGood.id) };
+}
+for (const def of Object.values(X2_MESSAGES)) {
+  if (!def.template) continue;
+  const base = def.template;
+  def.template = (p, env = process.env) => latestTemplate(base(p, env), env);
+}
 
 // [חדש 42]: the stage line and its buttons, by where the lead is now (Booster), as "תזכורת איפה עצרנו" ([חדש 39]).
 async function stageOfLead({ out, to, session, params }) {

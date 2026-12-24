@@ -275,7 +275,24 @@ export const X2_META_TEMPLATES = {
   },
 };
 
-export const varCount = (body) => new Set(body.match(/\{\{\d+\}\}/g) ?? []).size;
+// The rule of 23.12: no voice line and no "הכל בסדר" in a template. An approved template does not change at Meta, so
+// each of these goes in again under a new name (_v2): the same wording without the line (the list:
+// lizi-wa-bot/אפיונים/2026-12-24-ליזי-כל-התבניות-להגשה.html), the same variables, the buttons without "הכל בסדר".
+// x2-outbox.js sends the _v2 once it is listed in LIZI_X2_TEMPLATES; until then the old name, as before.
+// x2_sketches_ready_v2 is its own wording (22.12, above), not one of these.
+export const X2_V2_OF = new Set(['x2_materials_reminder', 'x2_materials_reminder_2', 'x2_pay_reminder', 'x2_purge_d7',
+  'x2_purge_d5', 'x2_materials_done', 'x2_paid', 'x2_paid_confirm', 'x2_change_ready', 'x2_change_live',
+  'x2_request_queued', 'x2_request_review', 'x2_request_started', 'x2_addon_pay', 'x2_addon_pay_yearly',
+  'x2_addon_pay_pack', 'x2_addon_paid', 'x2_addon_paid_pack']);
+export const X2_ALL_GOOD = 'הכל בסדר';
+const withoutVoice = (body) => body.split('\n').filter((l) => l !== VOICE)
+  .map((l) => l.replace(' אפשר לכתוב או להקליט הודעה קולית.', '')).join('\n');
+for (const name of X2_V2_OF) {
+  const t = X2_META_TEMPLATES[name];
+  X2_META_TEMPLATES[`${name}_v2`] = { ...t, body: withoutVoice(t.body), buttons: t.buttons.filter((b) => b.qr !== X2_ALL_GOOD) };
+}
+
+export const varCount =(body) => new Set(body.match(/\{\{\d+\}\}/g) ?? []).size;
 
 // The Graph API request body of one template.
 export function metaPayload(name) {
