@@ -21,7 +21,7 @@ cd server
 npm ci                                   # a fresh worktree has no node_modules
 set LIZI_REAL_DIR=E:/hq/scratch/lizi-real   (bash: export LIZI_REAL_DIR=…)
 node sandbox/real/up.mjs                 # clones (first time), npm ci, test DB, D1 migrations, starts both (~2 min the first time)
-node sandbox/real/hi.mjs                 # self-test + "היי" end to end (~3 min) → sandbox/out/real-hi.json
+node sandbox/real/hi.mjs                 # self-test + "היי" end to end (3–5 min; the first one after `up` compiles Booster's routes) → sandbox/out/real-hi.json
 node sandbox/real/down.mjs               # stops what up.mjs started; --db also stops the test DB if no other run uses it
 ```
 

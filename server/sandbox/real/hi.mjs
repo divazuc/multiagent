@@ -131,7 +131,8 @@ if (foreignLeads.length || others.clients.length || others.contacts.length) {
 // ── 5. the end: what left, from both sides ─────────────────────────────────
 await clearSeed();
 const net2 = await watcher.stop();
-check(`OS view: no process of the harness had a connection outside this machine (${net2.samples} samples)`, net2.foreign.length === 0, JSON.stringify(net2.foreign).slice(0, 300));
+check('OS view: the TCP table was read during the run (fails closed: no valid sample = FAIL)', net2.samples >= 3, `${net2.samples} valid, ${net2.failed} failed`);
+check(`OS view: no process of the harness had a connection outside this machine (${net2.samples} samples)`, net2.samples > 0 && net2.foreign.length === 0, JSON.stringify(net2.foreign).slice(0, 300));
 check('OS view: no UDP socket outside loopback (no DNS of its own)', net2.udp.length === 0, JSON.stringify(net2.udp).slice(0, 200));
 const egress = fs.readFileSync(EGRESS_LOG, 'utf8').split('\n').filter(Boolean).slice(egressBefore).map((l) => JSON.parse(l));
 const hosts = [...new Set(egress.map((e) => `${e.who}→${e.host}`))];

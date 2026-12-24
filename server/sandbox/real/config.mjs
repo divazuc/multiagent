@@ -60,3 +60,15 @@ export function secrets(prev = readState()?.secrets) {
 
 // The loopback hosts every process of the harness may reach; anything else is an outside call.
 export const isLoopback = (host) => /^(127\.\d+\.\d+\.\d+|::1|localhost|0\.0\.0\.0|::)$/i.test(String(host ?? '').replace(/^\[|\]$/g, ''));
+
+// The env every child process of the harness gets: the shell's env without any secret-like name (a real key of the
+// shell never reaches Booster, the portal, npm or the CLIs), plus the egress guard and telemetry off.
+export function childEnv(who, extra = {}) {
+  const guard = path.join(HERE, 'egress-guard.cjs').replace(/\\/g, '/');
+  return {
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/TOKEN|SECRET|_KEY$|PASSWORD|ANTHROPIC|SUPABASE|MORNING|TELEGRAM|CLOUDFLARE|CF_|GH_|GITHUB/.test(k))),
+    NODE_OPTIONS: `--require "${guard}"`, EGRESS_LOG, EGRESS_WHO: who,
+    NEXT_TELEMETRY_DISABLED: '1', WRANGLER_SEND_METRICS: 'false', WRANGLER_SEND_ERROR_REPORTS: 'false', NO_UPDATE_NOTIFIER: '1', CI: '1',
+    ...extra,
+  };
+}

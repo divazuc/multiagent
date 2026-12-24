@@ -10,10 +10,9 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BOOSTER_DIR, DIR, EGRESS_LOG, HERE, PORTAL_DIR, PORTS, REPOS, URLS, readState, secrets, writeState } from './config.mjs';
+import { BOOSTER_DIR, DIR, EGRESS_LOG, HERE, PORTAL_DIR, PORTS, REPOS, URLS, childEnv, readState, secrets, writeState } from './config.mjs';
 
 const log = (...a) => console.info('[real:up]', ...a);
-const GUARD = path.join(HERE, 'egress-guard.cjs');
 const prev = readState();
 if (prev?.pids && Object.values(prev.pids).some(alive)) {
   log('already up — run down.mjs first. pids:', JSON.stringify(prev.pids));
@@ -23,7 +22,9 @@ fs.mkdirSync(DIR, { recursive: true });
 const S = secrets(prev?.secrets);
 
 function alive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
-const sh = (cmd, args, cwd, opts = {}) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' && cmd === 'npm', ...opts });
+// git / gh / npm need the network (clone, install): no guard for them. No shell secret for git / npm; gh keeps its own login.
+const plainEnv = () => { const e = childEnv('setup'); delete e.NODE_OPTIONS; return e; };
+const sh = (cmd, args, cwd, opts = {}) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' && cmd === 'npm', env: cmd === 'gh' ? process.env : plainEnv(), ...opts });
 const lockHash = (dir) => crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, 'package-lock.json'))).digest('hex').slice(0, 16);
 
 // ── 1. the clones, at the live branch ───────────────────────────────────────
@@ -47,11 +48,11 @@ for (const [name, dir] of [['booster', BOOSTER_DIR], ['portal', PORTAL_DIR]]) {
 const locks = { booster: lockHash(BOOSTER_DIR), portal: lockHash(PORTAL_DIR) };
 
 // ── 2. Booster's local test DB (shared by every Booster worktree; up = no-op when already up) ─────────────
-const db = spawnSync(process.execPath, ['scripts/test-db.mjs', 'up'], { cwd: BOOSTER_DIR, encoding: 'utf8' });
+const db = spawnSync(process.execPath, ['scripts/test-db.mjs', 'up'], { cwd: BOOSTER_DIR, encoding: 'utf8', env: plainEnv() });
 const dbLine = String(db.stdout).trim().split('\n').pop();
 log(dbLine);
 if (db.status !== 0) process.exit(1);
-const dbEnv = Object.fromEntries(String(spawnSync(process.execPath, ['scripts/test-db.mjs', 'env'], { cwd: BOOSTER_DIR, encoding: 'utf8' }).stdout)
+const dbEnv = Object.fromEntries(String(spawnSync(process.execPath, ['scripts/test-db.mjs', 'env'], { cwd: BOOSTER_DIR, encoding: 'utf8', env: plainEnv() }).stdout)
   .split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
 if (!/^http:\/\/(127\.0\.0\.1|localhost)/.test(dbEnv.NEXT_PUBLIC_SUPABASE_URL ?? '')) { log('the test DB address is not local — stop'); process.exit(1); }
 
@@ -74,14 +75,9 @@ fs.writeFileSync(path.join(BOOSTER_DIR, '.env.local'), envFile(boosterEnv));
 const portalVars = { BOT_SECRET: S.botSecret, BRIDGE_SECRET: S.bridgeSecret, DIRECTORY_KEY: S.directoryKey, MAIL_KEY: S.mailKey, TURNSTILE_SECRET: S.turnstile };
 fs.writeFileSync(path.join(PORTAL_DIR, '.dev.vars'), envFile(portalVars));
 
-// Every Node process of the harness: the egress guard preloaded, telemetry off, no update checks.
-const quietEnv = (who) => ({
-  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/TOKEN|SECRET|_KEY$|PASSWORD|ANTHROPIC|SUPABASE|MORNING|TELEGRAM|CLOUDFLARE|CF_/.test(k))),
-  NODE_OPTIONS: `--require "${GUARD.replace(/\\/g, "/")}"`, EGRESS_LOG, EGRESS_WHO: who,
-  NEXT_TELEMETRY_DISABLED: '1', WRANGLER_SEND_METRICS: 'false', WRANGLER_SEND_ERROR_REPORTS: 'false', NO_UPDATE_NOTIFIER: '1', CI: '1',
-  // next/font/google: answered from a local file instead of fonts.googleapis.com (Next's own test hook).
-  NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(HERE, 'font-mock.cjs'),
-});
+// Every Node process of the harness: the egress guard preloaded, telemetry off, no update checks, no shell secret.
+// next/font/google is answered from a local file instead of fonts.googleapis.com (Next's own test hook).
+const quietEnv = (who) => childEnv(who, { NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(HERE, 'font-mock.cjs') });
 
 // ── 4. the portal's local D1: the repo's migrations ────────────────────────
 const wrangler = path.join(PORTAL_DIR, 'node_modules', 'wrangler', 'bin', 'wrangler.js');

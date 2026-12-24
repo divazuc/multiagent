@@ -38,16 +38,17 @@ $udp = Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $set.Co
 export function watch(rootPids, everyMs = 1500) {
   const seen = new Map();
   const udp = new Map();
-  let samples = 0;
+  let samples = 0; // valid ones only
+  let failed = 0;
   let running = true;
   const loop = (async () => {
     while (running) {
       const s = await sample(rootPids());
-      samples++;
+      if (s.error || s.unsupported || !s.procs.length) { failed++; } else samples++;
       for (const f of s.foreign) seen.set(`${f.name}:${f.remote}:${f.port}`, f);
       for (const u of s.udp ?? []) udp.set(`${u.name}:${u.local}:${u.port}`, u);
       await new Promise((r) => setTimeout(r, everyMs));
     }
   })();
-  return { async stop() { running = false; await loop; return { samples, foreign: [...seen.values()], udp: [...udp.values()] }; } };
+  return { async stop() { running = false; await loop; return { samples, failed, foreign: [...seen.values()], udp: [...udp.values()] }; } };
 }
