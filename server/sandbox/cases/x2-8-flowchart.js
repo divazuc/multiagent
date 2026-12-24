@@ -154,8 +154,8 @@ export default [
     world: W(), steps: [
       enter(), summary,
       { tick: HOUR, say: 'הסר', expect: { answered: true, noBooster: 'sketchX2Lead' } },
-      // After the payment "הסר" goes to the client agent and nothing marks it: a question for Diva (24.12).
-      { tick: DAY, sweep: true, notBuilt: F('שלב 7 [חדש 12]', '"הסר" אחרי התשלום עוצר את התזכורת (לא הוגדר)'), expect: { silent: true, diva: false } },
+      // "הסר" stops the [חדש 12] reminder too (task 6b9f2e19, by the flowchart: no more reminders).
+      { tick: DAY, sweep: true, expect: { silent: true, diva: false } },
     ],
   },
   {
