@@ -501,6 +501,14 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
     }
   };
 
+  // "הסקיצות מוכנות" went out (or to Diva to send): two days without a choice → one reminder (x2-followups.js).
+  const markSketches = async () => {
+    if (key !== 'x2_sketches_ready') return;
+    try { await (deps.markSketchesReady ?? (await import('./x2-followups.js')).markSketchesReady)({ businessId, phone, at: new Date(now).toISOString(), url: params.url }); } catch (e) {
+      console.error('[x2-outbox] sketches-ready time not saved:', e.message);
+    }
+  };
+
   // A third sketch paid: from here the client's next text or voice note is the direction (x2-sketch.js).
   const markDirection = async (waMessageId = null) => {
     if (!def.asksDirection?.(params)) return;
@@ -526,6 +534,7 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
         await mark({ status: 'held', channel: 'diva', reason: 'template_not_approved' });
         await markWaiting(); // Diva sends it herself; the client's answer still reaches Booster
         await markDirection();
+        await markSketches();
         return done({ status: 'held', channel: 'diva', reason: 'template_not_approved', text });
       }
       channel = 'template';
@@ -549,5 +558,6 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   await after();
   await markWaiting();
   await markDirection(id);
+  await markSketches();
   return done({ status: 'sent', channel, wa_message_id: id });
 }

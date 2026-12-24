@@ -30,7 +30,9 @@ export default [
     id: 'x2-89', row: 'new', name: 'לא לחצו על הפתיחה: תזכורת למחרת עם הכפתורים של אותו שלב',
     world: W(), steps: [
       enter(),
-      { tick: DAY, sweep: true, notBuilt: F('שלב 1 + [חדש 39]', 'תזכורת למחרת "עצרנו לפני השאלון"'), expect: { match: 'עצרנו לפני השאלון', titles: ['יאללה, מתחילים', 'יש לי שאלה'] } },
+      // "למחרת": 23 hours after the opening, inside the 24 hours (task 6b9f2e19); once.
+      { tick: 23 * HOUR, sweep: true, expect: { match: 'עצרנו לפני השאלון', titles: ['יאללה, מתחילים', 'יש לי שאלה'] } },
+      { tick: DAY, sweep: true, expect: { silent: true } },
     ],
   },
   {
@@ -176,7 +178,17 @@ export default [
     id: 'x2-105', row: 'sketches', name: 'הסקיצות מוכנות ולא בחרו: תזכורת אחרי יומיים עם הקישורים והבחירה',
     world: W(), steps: [
       enter(), ready,
-      { tick: 2 * DAY, sweep: true, notBuilt: F('שלב 9 + [חדש 39]', 'תזכורת אחרי יומיים'), expect: { match: 'מחכות לבחירה שלכם', titles: ['סקיצה 1', 'סקיצה 2', 'סקיצה נוספת ב-99 ₪'] } },
+      // Two days later the 24 hours are over and there is no approved template for it: a ready message to Diva; once.
+      { tick: 2 * DAY, sweep: true, expect: { silent: true, diva: true } },
+      { tick: 2 * DAY, sweep: true, expect: { silent: true, diva: false } },
+    ],
+  },
+  {
+    id: 'x2-105b', row: 'sketches', name: 'הסקיצות מוכנות, הלקוח כתב בינתיים ולא בחר: התזכורת אחרי יומיים עם הקישורים והבחירה',
+    world: W(), steps: [
+      enter(), ready,
+      { tick: 2 * DAY - 2 * HOUR, say: 'עוד לא הספקתי להסתכל' },
+      { tick: 2 * HOUR, sweep: true, expect: { match: 'מחכות לבחירה שלכם', titles: ['סקיצה 1', 'סקיצה 2', 'סקיצה נוספת ב-99 ₪'] } },
     ],
   },
   {

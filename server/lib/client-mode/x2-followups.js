@@ -7,6 +7,12 @@
 //            (diva_still_at): Diva a line; the client, only if they wrote in the last 24 hours and did not choose
 //            "כן, להמשיך בתהליך", "השאלה שלכם עדיין אצל דיוה…" with "כן, להמשיך בתהליך" · "לחכות לתשובה".
 //            Outside the window nothing goes to the client (the wordings document of 23.12).
+//   [חדש 39] the opening ([חדש 1]) without "יאללה, מתחילים" (no code asked) 23 hours → once (start_reminded_at):
+//            "עצרנו לפני השאלון" with the opening's buttons ("תזכורת למחרת", flowchart stage 1).
+//   [חדש 39] "הסקיצות מוכנות" (x2-outbox.js, sketches_ready_at) two days without a choice → once (sketch_reminded_at):
+//            "שתי הסקיצות של {עסק} מחכות לבחירה שלכם: {קישורים}. מה בוחרים?" with the three buttons (stage 9).
+//            Both: inside the 24-hour window the text; outside it there is no approved template, so a ready message to
+//            Diva. Not after a question to Diva that waits ([חדש 41]: no reminders), nor while "לדבר עם דיוה" is open.
 //   [חדש 27] the retries of x2-glitch.js, every minute.
 //
 // Diva in the chat → nothing to the client this round; after "הסר" (opted_out_at) never. Off unless LIZI_X2=on and
@@ -15,10 +21,12 @@
 
 import { waPhone, inWindow } from './updates.js';
 import { JEWISH_HOLIDAYS } from '../holidays.js';
-import { x2ConfirmRemind, X2_BUTTONS as B, X2_DIVA_STILL, X2_DIVA_STILL_BUTTONS } from './x2-texts.js';
+import { x2ConfirmRemind, X2_BUTTONS as B, X2_DIVA_STILL, X2_DIVA_STILL_BUTTONS, REMIND_OPENING, whereStopped, sketchLink } from './x2-texts.js';
 import { templateApproved } from './x2-outbox.js';
 
 export const CONFIRM_REMIND_MS = 24 * 3600 * 1000;
+export const START_REMIND_MS = 23 * 3600 * 1000;    // "למחרת": the next day, still inside the 24 hours of the opening
+export const SKETCH_REMIND_MS = 48 * 3600 * 1000;   // "תזכורת אחרי יומיים"
 export const FOLLOWUP_EVERY_MS = 10 * 60 * 1000;   // the database reads: every 10 minutes (Supabase disk IO, 20.12)
 export const GLITCH_EVERY_MS = 60 * 1000;         // the [חדש 27] retries: in memory, every minute
 
@@ -45,6 +53,34 @@ export function _realDbWith(supabase) {
         .not('confirm_wait_at', 'is', null).is('confirm_reminded_at', null).limit(100);
       if (error) throw error;
       return data ?? [];
+    },
+    async notStarted(businessId) {
+      const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId)
+        .not('welcome_sent_at', 'is', null).is('last_code_at', null).is('start_reminded_at', null).limit(100);
+      if (error) throw error;
+      return data ?? [];
+    },
+    async sketchesWaiting(businessId) {
+      const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId)
+        .not('sketches_ready_at', 'is', null).is('sketch_reminded_at', null).limit(100);
+      if (error) throw error;
+      return data ?? [];
+    },
+    // A sketch chosen or the extra one ordered since the sketches were sent (x2-sketch.js writes both in the history).
+    async pickedSince(businessId, phone, since) {
+      const { data, error } = await supabase.from('client_messages').select('message_type, text').eq('business_id', businessId)
+        .eq('session_id', waPhone(phone)).eq('direction', 'out').gte('created_at', since)
+        .in('message_type', ['sketch_notes_question', 'sketch_extra_ordered']).limit(20);
+      if (error) throw error;
+      return (data ?? []).some((r) => r.message_type === 'sketch_extra_ordered' || String(r.text ?? '').startsWith('מעולה, סקיצה '));
+    },
+    async setSession(businessId, phone, patch) {
+      const { data, error } = await supabase.from('x2_sessions').update(patch).eq('business_id', businessId).eq('phone', phone).select('phone');
+      if (error) throw error;
+      if (!(data ?? []).length) {
+        const { error: e2 } = await supabase.from('x2_sessions').insert({ business_id: businessId, phone, ...patch });
+        if (e2) throw e2;
+      }
     },
     async divaQuestions(businessId) {
       const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId)
@@ -120,6 +156,62 @@ async function confirmReminders({ db, out, businessId, env, now }) {
   return sent;
 }
 
+// A reminder of Lizi's own: inside the window the text and its buttons; outside it (no approved template) Diva sends it.
+async function remind({ out, db, businessId, row, now, text, buttons, why }) {
+  const to = waPhone(row.phone);
+  const lastIn = await db.lastInbound(businessId, row.phone, row.last_inbound_at).catch(() => row.last_inbound_at ?? null);
+  if (inWindow(lastIn, now)) {
+    await out.sendButtons({ to, text, buttons, businessId });
+    return 1;
+  }
+  await out.notify(`📭 ליזי · תזכורת ל${who(row)} לא יצאה: ${why}, הוא לא כתב ב-24 השעות האחרונות, ואין נוסח קבוע מאושר לתזכורת הזו. אפשר לשלוח בעצמך:\n\n${text}`);
+  return 0;
+}
+// No reminder while Lizi waits for Diva ([חדש 41]) or a talk with Diva is open ([חדש 6]), or after "הסר".
+const quietRow = (row) => row.opted_out_at || row.diva_wait_at || row.talk_diva_at || (row.diva_question_at && !row.diva_go_at);
+
+async function startReminders({ db, out, businessId, now }) {
+  let sent = 0;
+  for (const row of await db.notStarted(businessId)) {
+    if (now - Date.parse(row.welcome_sent_at) < START_REMIND_MS || quietRow(row)) continue;
+    if (row.confirm_wait_at || row.sketches_ready_at || row.pay_link_at) continue; // past the questionnaire
+    // Only a lead Booster has before the questionnaire, or not at all (a paid client's session may have no code: x2-confirm.js).
+    let lead = null;
+    try { lead = await out.lookupLead(waPhone(row.phone)); } catch (e) { console.error('[x2-followups] lead lookup failed — no reminder:', e.message); continue; }
+    if (lead && lead.status !== 'x2_contacted') continue; // no lead yet: the code was never asked
+    if (await out.standdown(waPhone(row.phone), { businessId }).catch(() => false)) continue;
+    if (!(await db.markOnce(row, 'start_reminded_at', new Date(now).toISOString(), 'welcome_sent_at'))) continue;
+    const s = whereStopped({ place: 'start' });
+    sent += await remind({ out, db, businessId, row, now, text: `${REMIND_OPENING}\n${s.text}`, buttons: s.buttons, why: 'יום אחרי הפתיחה, בלי "יאללה, מתחילים"' });
+  }
+  return sent;
+}
+
+async function sketchReminders({ db, out, businessId, now }) {
+  let sent = 0;
+  for (const row of await db.sketchesWaiting(businessId)) {
+    if (now - Date.parse(row.sketches_ready_at) < SKETCH_REMIND_MS || quietRow(row)) continue;
+    if (await db.pickedSince(businessId, row.phone, row.sketches_ready_at)) {
+      await db.markOnce(row, 'sketch_reminded_at', new Date(now).toISOString(), 'sketches_ready_at');
+      continue;
+    }
+    if (await out.standdown(waPhone(row.phone), { businessId }).catch(() => false)) continue;
+    if (!(await db.markOnce(row, 'sketch_reminded_at', new Date(now).toISOString(), 'sketches_ready_at'))) continue;
+    let business = null;
+    try { business = (await out.lookupLead(waPhone(row.phone)))?.business ?? null; } catch (e) { console.error('[x2-followups] lead lookup failed:', e.message); }
+    const links = row.sketches_url ? `\nסקיצה 1: ${sketchLink(row.sketches_url, 1)}\nסקיצה 2: ${sketchLink(row.sketches_url, 2)}\n` : ' ';
+    const text = `${REMIND_OPENING}\nשתי הסקיצות של ${business ?? 'העסק שלכם'} מחכות לבחירה שלכם:${links}מה בוחרים?`;
+    sent += await remind({ out, db, businessId, row, now, text, buttons: [B.sketch1, B.sketch2, B.sketchExtra], why: 'הסקיצות מחכות לבחירה יומיים' });
+  }
+  return sent;
+}
+
+// x2-outbox.js, after "הסקיצות מוכנות": the time and the link, for the reminder two days later.
+export async function markSketchesReady({ businessId, phone, at, url = null }) {
+  const db = await getDb();
+  await db.setSession(businessId, phone, { sketches_ready_at: at, sketches_url: url ?? null, sketch_reminded_at: null });
+}
+
 async function divaStill({ db, out, businessId, now }) {
   let sent = 0;
   for (const row of await db.divaQuestions(businessId)) {
@@ -139,16 +231,18 @@ async function divaStill({ db, out, businessId, now }) {
   return sent;
 }
 
-// → { reminded, still } (a part that could not be read counts 0 and is logged).
+// → { reminded, still, started, sketches } (a part that could not be read counts 0 and is logged).
 export async function runX2Followups(now = deps.now?.() ?? Date.now()) {
   const env = deps.env ?? process.env;
   const businessId = env.LIZI_X2_BUSINESS_ID;
-  const res = { reminded: 0, still: 0 };
+  const res = { reminded: 0, still: 0, started: 0, sketches: 0 };
   if (env.LIZI_X2 !== 'on' || env.LIZI_X2_REMINDERS !== 'on' || !businessId) return res;
   const db = await getDb();
   const out = await io();
   try { res.reminded = await confirmReminders({ db, out, businessId, env, now }); } catch (e) { console.error('[x2-followups] [12] failed:', e.message); }
   try { res.still = await divaStill({ db, out, businessId, now }); } catch (e) { console.error('[x2-followups] [43] failed:', e.message); }
+  try { res.started = await startReminders({ db, out, businessId, now }); } catch (e) { console.error('[x2-followups] [39] start failed:', e.message); }
+  try { res.sketches = await sketchReminders({ db, out, businessId, now }); } catch (e) { console.error('[x2-followups] [39] sketches failed:', e.message); }
   return res;
 }
 

@@ -102,7 +102,7 @@ test('"ההחזר בוצע" forgets the open question, so an old button no longe
 });
 
 // ── x2-followups ──
-function followups({ confirm = [], questions = [], lastInbound = iso(T0 - HOUR), approved = '', standdown = false, lead = { business: 'סטודיו בדיקה' } } = {}) {
+function followups({ confirm = [], questions = [], starts = [], sketches = [], picked = false, lastInbound = iso(T0 - HOUR), approved = '', standdown = false, lead = { business: 'סטודיו בדיקה' } } = {}) {
   const marks = [], sent = [], notes = [];
   let now = T0;
   fu._setDepsForTest({
@@ -111,6 +111,9 @@ function followups({ confirm = [], questions = [], lastInbound = iso(T0 - HOUR),
     db: {
       async confirmWaiting() { return confirm.filter((r) => !r.confirm_reminded_at); },
       async divaQuestions() { return questions.filter((r) => !r.diva_still_at); },
+      async notStarted() { return starts.filter((r) => !r.start_reminded_at); },
+      async sketchesWaiting() { return sketches.filter((r) => !r.sketch_reminded_at); },
+      async pickedSince() { return picked; },
       async markOnce(row, col, at) { if (row[col]) return false; row[col] = at; marks.push(col); return true; },
       async lastInbound() { return lastInbound; },
     },
@@ -188,13 +191,13 @@ test('[חדש 43] "כן, להמשיך בתהליך" or outside the window: only 
 test('after "הסר": no reminder; the question still with Diva reaches only Diva', async () => {
   const out = followups({ confirm: [{ business_id: BIZ, phone: PHONE, confirm_wait_at: iso(T0 - DAY - MIN), opted_out_at: iso(T0 - HOUR) }],
     questions: [{ business_id: BIZ, phone: PHONE, diva_question_at: iso(T0 - DAY - MIN), opted_out_at: iso(T0 - HOUR) }] });
-  assert.deepEqual(await out.run(), { reminded: 0, still: 0 });
+  assert.deepEqual(await out.run(), { reminded: 0, still: 0, started: 0, sketches: 0 });
   assert.deepEqual([out.notes.length, out.sent.length], [1, 0]);
 });
 
 test('off without LIZI_X2', async () => {
   fu._setDepsForTest({ env: { LIZI_X2_BUSINESS_ID: BIZ }, db: {}, io: {} });
-  assert.deepEqual(await fu.runX2Followups(T0), { reminded: 0, still: 0 });
+  assert.deepEqual(await fu.runX2Followups(T0), { reminded: 0, still: 0, started: 0, sketches: 0 });
 });
 
 // ── x2-glitch ──
@@ -255,4 +258,41 @@ test('questionX2Lead never throws: not configured, Booster says no, the network 
     globalThis.fetch = keep.fetch;
     if (keep.secret === undefined) delete process.env.BOOSTER_BOT_LOOKUP_SECRET; else process.env.BOOSTER_BOT_LOOKUP_SECRET = keep.secret;
   }
+});
+
+test('[חדש 39] the opening without "יאללה, מתחילים": 23 hours later once, "עצרנו לפני השאלון" with the opening\'s buttons', async () => {
+  const row = { business_id: BIZ, phone: PHONE, name: 'דיוה', welcome_sent_at: iso(T0 - 23 * HOUR - MIN) };
+  const w = followups({ starts: [row], lead: null, lastInbound: iso(T0 - 23 * HOUR - MIN) });
+  assert.equal((await w.run()).started, 1);
+  assert.equal(w.sent[0].text, `${texts.REMIND_OPENING}\nעצרנו לפני השאלון, שלוקח כ-5 דקות. מתחילים?`);
+  assert.deepEqual(w.sent[0].buttons.map((b) => b.title), ['יאללה, מתחילים', 'יש לי שאלה']);
+  assert.equal((await w.run()).started, 0);
+  // not before 23 hours; not a lead Booster has further on; not after "הסר", a question to Diva, a payment link
+  for (const [r, lead] of [
+    [{ welcome_sent_at: iso(T0 - 22 * HOUR) }, null],
+    [{ welcome_sent_at: iso(T0 - DAY) }, { status: 'x2_paid' }],
+    [{ welcome_sent_at: iso(T0 - DAY), opted_out_at: iso(T0 - HOUR) }, null],
+    [{ welcome_sent_at: iso(T0 - DAY), diva_question_at: iso(T0 - HOUR) }, null],
+    [{ welcome_sent_at: iso(T0 - DAY), confirm_wait_at: iso(T0 - HOUR) }, null],
+  ]) {
+    const x = followups({ starts: [{ business_id: BIZ, phone: PHONE, ...r }], lead });
+    assert.equal((await x.run()).started, 0);
+    assert.equal(x.sent.length + x.notes.length, 0);
+  }
+});
+
+test('[חדש 39] "הסקיצות מוכנות" two days without a choice: once, both links and the three buttons; outside the window to Diva', async () => {
+  const row = () => ({ business_id: BIZ, phone: PHONE, name: 'דיוה', sketches_ready_at: iso(T0 - 2 * DAY - MIN), sketches_url: 'https://s-1.divdev.co/' });
+  const w = followups({ sketches: [row()], lastInbound: iso(T0 - HOUR) });
+  assert.equal((await w.run()).sketches, 1);
+  assert.equal(w.sent[0].text, `${texts.REMIND_OPENING}\nשתי הסקיצות של סטודיו בדיקה מחכות לבחירה שלכם:\nסקיצה 1: https://s-1.divdev.co/variation-1\nסקיצה 2: https://s-1.divdev.co/variation-2\nמה בוחרים?`);
+  assert.deepEqual(w.sent[0].buttons.map((b) => b.id), ['x2s:1', 'x2s:2', 'x2s:extra']);
+  assert.equal((await w.run()).sketches, 0);
+  const out = followups({ sketches: [row()], lastInbound: iso(T0 - 2 * DAY) });
+  await out.run();
+  assert.deepEqual([out.sent.length, out.notes.length], [0, 1]);
+  assert.match(out.notes[0], /מחכות לבחירה שלכם/);
+  const chose = followups({ sketches: [row()], picked: true });
+  await chose.run();
+  assert.equal(chose.sent.length + chose.notes.length, 0);
 });

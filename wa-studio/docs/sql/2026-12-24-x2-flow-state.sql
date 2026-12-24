@@ -13,6 +13,10 @@
 --   confirm_reminded_at              — [חדש 12] sent, once: a day after the summary without the confirm (x2-followups.js)
 --   pay_link_at / pay_left_at        — the payment link went out ("כן, לשלוח קישור" / "לתשלום"), and [חדש 11] sent,
 --                                      once: half an hour later without a payment (x2-paycheck.js)
+--   start_reminded_at                — [חדש 39] "עצרנו לפני השאלון" sent, once: 23 hours after the opening without
+--                                      "יאללה, מתחילים" (x2-followups.js)
+--   sketches_ready_at / sketches_url — "הסקיצות מוכנות" went out (x2-outbox.js); sketch_reminded_at — [חדש 39] "מחכות
+--                                      לבחירה שלכם" sent, once: two days later without a choice (x2-followups.js)
 -- Before this runs: the session save fails and is logged; the lead still gets the answers of each message.
 -- Run after 2026-12-01-x2-sessions.sql.
 --
@@ -31,5 +35,9 @@ alter table x2_sessions add column if not exists diva_still_at timestamptz;
 alter table x2_sessions add column if not exists confirm_reminded_at timestamptz;
 alter table x2_sessions add column if not exists pay_link_at timestamptz;
 alter table x2_sessions add column if not exists pay_left_at timestamptz;
+alter table x2_sessions add column if not exists start_reminded_at timestamptz;
+alter table x2_sessions add column if not exists sketches_ready_at timestamptz;
+alter table x2_sessions add column if not exists sketches_url text;
+alter table x2_sessions add column if not exists sketch_reminded_at timestamptz;
 
 commit;
