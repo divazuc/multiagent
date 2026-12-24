@@ -134,6 +134,42 @@ export const X2_DIVA_QUESTION_BUTTONS = [
 ];
 export const X2_DIVA_WAIT = 'בסדר גמור, מחכים לתשובה של דיוה. כל מה שמילאתם שמור, ולא אשלח תזכורות בינתיים.';
 export const X2_DIVA_STILL = 'השאלה שלכם עדיין אצל דיוה, ולא שכחתי אתכם. תרצו להמשיך בינתיים, או לחכות לתשובה?';
+// Under [חדש 43] (the wordings document of 23.12, approved): "כן, להמשיך בתהליך" · "לחכות לתשובה" ([חדש 41] again).
+export const X2_DIVA_STILL_BUTTONS = [X2_DIVA_QUESTION_BUTTONS[0], { id: 'x2k:wait', title: 'לחכות לתשובה' }];
+// [חדש 42] as approved in the wordings document of 23.12 (the recommended option): Diva answered → straight to the
+// stage, with its buttons — no "ממשיכים?" button that only confirms.
+export const X2_DIVA_ANSWERED = 'דיוה ענתה על השאלה שלכם 🙂';
+
+// ── After the subscription: the flowchart of 23.12 (approved 23.12 22:12) ───
+// [חדש 12] one reminder a day after the summary, while it waits for the confirm (x2-followups.js).
+export const x2ConfirmRemind = ({ name, business }) => `${name ? `שלום ${name}` : 'שלום'}, הכל מוכן לסקיצות של ${biz(business)}, ואני מחכה רק לאישור שלכם. מתחילים?`;
+// [חדש 15] "יש לי תיקונים" (under the chosen sketch, and under "האתר מוכן").
+export const X2_FIX_ASK = 'מה לשנות? כתבו לי כאן הכל בהודעה אחת.';
+// Stage 12, the address (Diva's [domain] script, without the voice line) and [חדש 17] "יש לנו כתובת".
+export const X2_ADDRESS_ASK = 'יש שלוש אפשרויות: כתובת שכבר יש לכם, כתובת חדשה ב-100 ₪ + מע"מ לשנה, או כתובת חינם על שם כללי של השירות. מה מתאים לכם?';
+export const X2_ADDRESS_BUTTONS = [
+  { id: 'x2n:own', title: 'יש לנו כתובת' },
+  { id: 'x2n:new', title: 'כתובת חדשה' },
+  { id: 'x2n:free', title: 'כתובת חינם' },
+];
+export const X2_ADDRESS_OWN = 'מה הכתובת? כתבו לי כאן, למשל studiodana.co.il';
+// Stage 13: [חדש 18] the site is ready, [חדש 19] it is live (Booster's x2_site_ready / x2_site_live).
+// The buttons: X2_SITE_BUTTONS below X2_BUTTONS.
+// Stage 18, a monthly charge that failed (Booster's x2_charge_failed): Diva's [failed] script, without the voice line.
+// Booster sends no link and no last day today: then the sentence without them ("לעדכן עכשיו" goes to Diva).
+// The buttons: X2_CHARGE_BUTTONS below X2_BUTTONS.
+// [חדש 27] something of Lizi's own is down (the portal, Booster): she tries again after 1, 5 and 15 minutes (x2-glitch.js).
+export const X2_GLITCH = 'יש אצלי תקלה קטנה. אני ממשיכה לנסות, ואחזור אליכם כאן.';
+
+// [חדש 39] "where we stopped" after the subscription, by Booster's status — the lines of the flowchart, with the
+// buttons of that stage. Used after Diva's "עניתי" ([חדש 42]). null = no line for this status (the main menu).
+export function paidStage({ status, business }) {
+  if (status === 'x2_paid') return { text: `הסיכום של ${biz(business)} מחכה לאישור שלכם. מתחילים את הסקיצות?`, buttons: [X2_BUTTONS.confirmStart, X2_BUTTONS.addMore] };
+  if (status === 'x2_sketching' || status === 'x2_sketch_review') return { text: 'הסקיצות בעבודה, ויגיעו לכאן עד 48 שעות מהאישור, בימי עסקים. בינתיים אין צורך לעשות כלום.', buttons: [X2_BUTTONS.addMaterials] };
+  if (status === 'x2_sketches_sent') return { text: `שתי הסקיצות של ${biz(business)} מחכות לבחירה שלכם. מה בוחרים?`, buttons: [X2_BUTTONS.sketch1, X2_BUTTONS.sketch2, X2_BUTTONS.sketchExtra] };
+  if (status === 'x2_revisions') return { text: 'הסקיצה שבחרתם מחכה להערות או לאישור שלכם. מה אומרים?', buttons: [X2_BUTTONS.sketchOk, X2_BUTTONS.sketchFix] };
+  return null;
+}
 
 // [חדש 39] "where we stopped": the opening line, then the stage's line with its buttons.
 export const REMIND_OPENING = 'רק מזכירה שאנחנו עדיין באמצע התהליך, ואפשר להמשיך אותו כאן.';
@@ -246,6 +282,10 @@ export const X2_BUTTONS = {
   changeNotes: { id: 'x2c:notes', title: 'יש הערות' },
   liveOk: { id: 'x2c:ok', title: 'מאושר' },
   liveNote: { id: 'x2c:note', title: 'יש הערה' },
+  // The flowchart of 23.12, stages 13 and 18 (Booster's x2_site_ready / x2_site_live / x2_charge_failed).
+  siteUp: { id: 'x2w:up', title: 'כן, להעלות' },
+  updateRequest: { id: 'x2m:request', title: 'בקשת עדכון' },
+  chargeUpdate: { id: 'x2f:update', title: 'לעדכן עכשיו' },
   // Under a request update (Booster's x2_request_received / x2_request_started): the same pair as after Lizi's own yes.
   menu: { id: 'x2m:menu', title: 'תפריט ראשי' },
   allGood: { id: 'x2m:ok', title: 'הכל בסדר' },
@@ -257,6 +297,10 @@ export const X2_BUTTONS = {
   shortPackYes: { id: 'x2r:pack', title: 'כן, להוסיף' },
   shortWait: { id: 'x2r:wait', title: 'לחכות לחודש הבא' },
 };
+// "יש לי תיקונים" here is its own id (x2w:fix): not the sketch's x2s:fix, whose notes go to Booster's sketch.
+export const X2_SITE_FIX = { id: 'x2w:fix', title: 'יש לי תיקונים' };
+export const X2_SITE_BUTTONS = [X2_BUTTONS.siteUp, X2_SITE_FIX];
+export const X2_CHARGE_BUTTONS = [X2_BUTTONS.chargeUpdate, { id: 'x2m:question', title: 'יש לי שאלה' }];
 
 // ── After payment: the summary, additions, and the confirm (16.12) ───────────
 // Booster holds the sketch task until the client confirms in WhatsApp. Diva's
@@ -404,6 +448,19 @@ export const X2_FREE_TEXT = {
     // A third sketch (addon_key extra_sketch): the direction question; the next message goes to Booster (x2-sketch.js).
     : extraSketch(p) ? [SKETCH_DIRECTION_ASK, VOICE_LINE]
       : [`התשלום על ${String(p.addon).trim()} התקבל, תודה! מתחילים לעבוד על זה, ואעדכן כשזה באתר.`, VOICE_LINE]).join('\n'),
+  // Booster 2931ce9b (lib/express/x2-lizi-events.ts): the wordings document of 23.12, approved with the flowchart.
+  // [חדש 18] Diva's "האתר מוכן — לשלוח ללקוח" with the preview link.
+  x2_site_ready: (p) => `האתר של ${biz(p.business)} מוכן: ${p.url}. להעלות אותו לאוויר?`,
+  // [חדש 19] the lead reached x2_live, with the site's address.
+  x2_site_live: (p) => `מזל טוב, האתר של ${biz(p.business)} באוויר: ${p.url}. מעכשיו יש לכם עד 10 עדכונים בחודש, ומבקשים אותם כאן.`,
+  // [חדש 23] as extended in the document (the recommended option): the last message of the process, no buttons.
+  x2_refund_done: () => 'ההחזר בוצע, והכסף חוזר לאמצעי התשלום שבו שילמתם. המנוי בוטל, ולא יהיו חיובים נוספים. תודה שניסיתם אותנו!',
+  // Stage 18 [failed]: with Booster's link and last day when it sends them; without, the sentence without them.
+  x2_charge_failed: (p) => (p.link && p.date
+    ? `החיוב החודשי של ${biz(p.business)} לא עבר. כדי שהאתר יישאר באוויר צריך לעדכן אמצעי תשלום עד ${p.date}: ${p.link}. לעדכן עכשיו?`
+    : `החיוב החודשי של ${biz(p.business)} לא עבר. כדי שהאתר יישאר באוויר צריך לעדכן אמצעי תשלום. לעדכן עכשיו?`),
+  // [חדש 42] Diva tapped "עניתי": the stage line comes from x2-outbox.js (p.stage_text).
+  x2_diva_answered: (p) => [X2_DIVA_ANSWERED, p.stage_text].filter(Boolean).join('\n'),
 };
 
 // The payment link of a third sketch (spec 2026-12-23 §6; Booster sends addon_key): the way back to sketches 1 and 2.

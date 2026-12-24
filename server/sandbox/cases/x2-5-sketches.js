@@ -17,7 +17,7 @@ export default [
     world: W(), steps: [
       enter(), ready,
       { tap: ['x2s:1', 'סקיצה 1'], expect: { match: '^מעולה, סקיצה 1 נבחרה', buttons: ['x2s:ok', 'x2s:fix'], booster: 'sketchX2Lead' } },
-      { tap: ['x2s:ok', 'הכל מושלם אוהבים ככה'], expect: { key: 'x2-sketch.SKETCH_APPROVED', booster: 'sketchX2Lead' } },
+      { tap: ['x2s:ok', 'הכל מושלם אוהבים ככה'], expect: { key: 'x2-sketch.SKETCH_APPROVED_ADDRESS', titles: ['יש לנו כתובת', 'כתובת חדשה', 'כתובת חינם'], booster: 'sketchX2Lead' } },
     ],
   },
   {
@@ -68,7 +68,7 @@ export default [
       enter(), ready,
       { tap: ['x2s:1', 'סקיצה 1'], expect: { answered: true } },
       { tap: ['x2s:1', 'סקיצה 1'], cell: 'double', expect: { answered: true } },
-      { tap: ['x2s:ok', 'הכל מושלם אוהבים ככה'], expect: { key: 'x2-sketch.SKETCH_APPROVED' } },
+      { tap: ['x2s:ok', 'הכל מושלם אוהבים ככה'], expect: { key: 'x2-sketch.SKETCH_APPROVED_ADDRESS' } },
     ],
   },
   {

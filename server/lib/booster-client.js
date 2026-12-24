@@ -205,6 +205,35 @@ export async function sendX2Change({ phone, requestId = null, action, text = nul
   }
 }
 
+// A specific question of an express client that Lizi passes on to Diva ([חדש 40], Booster 2931ce9b): Booster keeps it
+// on the lead with a "עניתי" button and sends Diva its own line; "עניתי" comes back as the x2_diva_answered event.
+//   POST /api/bot/x2/question
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm: '05XXXXXXXX', text, message_id? }
+//   → 200 { ok: true, question_id, repeat? } · 404 { error: 'not_found' } · 400 / 401 { error } · 500 { error: 'retry' }
+// NEVER throws — resolves { ok:true, questionId } | { ok:false, error }. Not ok → Lizi sends Diva her own line.
+export const QUESTION_TIMEOUT_MS = 5000;
+
+export async function questionX2Lead({ phone, text, messageId = null }) {
+  if (!process.env.BOOSTER_BOT_LOOKUP_SECRET) return { ok: false, error: 'not_configured' };
+  const phoneNorm = normalizeIlPhone(phone);
+  if (!phoneNorm) return { ok: false, error: 'bad_phone' };
+  try {
+    const res = await fetch(`${BASE()}/api/bot/x2/question`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({ phone_norm: phoneNorm, text, ...(messageId ? { message_id: messageId } : {}) }),
+      signal: AbortSignal.timeout(QUESTION_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok === true) return { ok: true, questionId: data.question_id ?? null };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
 // "תבדוק עכשיו אם שולם" (spec rows 1-3, 23.12): Booster runs its 10-minute Morning round now, for this phone's lead only,
 // and marks the payment itself. Lizi only asks; it never marks a lead paid.
 //   POST /api/bot/x2/pay-check

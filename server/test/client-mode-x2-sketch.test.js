@@ -73,7 +73,7 @@ test('"רוצים תיקונים" / "יש לי תיקונים" → straight to t
     assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap, messageId: 'wamid.IN2' }), 'asked');
     assert.equal(s.calls.length, 0);
     assert.equal(s.sent[0].text, S.SKETCH_NOTES_ASK);
-    assert.match(s.sent[0].text, /להקליט הודעה קולית\.$/);
+    assert.equal(s.sent[0].text, 'מה לשנות? כתבו לי כאן הכל בהודעה אחת.'); // [חדש 15]
     assert.equal(s.saved[0].message_type, S.SKETCH_NOTES_TYPE);
   }
 });
@@ -82,7 +82,9 @@ test('"הכל מושלם" (tap or words) → Booster approve; a note in words �
   let s = setup();
   assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:ok', messageId: 'wamid.IN3' }), 'approved');
   assert.deepEqual(s.calls, [{ phone: '0528250088', action: 'approve', messageId: 'wamid.IN3' }]);
-  assert.equal(s.sent[0].text, S.SKETCH_APPROVED);
+  // Stage 12: the approval, then the address with its three buttons ([domain] script; x2-taps.js answers them).
+  assert.equal(s.sent[0].text, S.SKETCH_APPROVED_ADDRESS);
+  assert.deepEqual(s.sent[0].buttons.map((b) => b.title), ['יש לנו כתובת', 'כתובת חדשה', 'כתובת חינם']);
 
   s = setup();
   assert.equal(await S.recordSketchNotes({ businessId: BIZ, from: FROM, contact, note: 'הכל מושלם, תודה!', messageId: 'wamid.IN4' }), 'approved');

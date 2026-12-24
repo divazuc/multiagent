@@ -125,6 +125,43 @@ export const X2_META_TEMPLATES = {
     example: ['סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2', 'https://s-a7k2q9.divdev.co/variation-3'],
     buttons: qr('סקיצה 1', 'סקיצה 2', 'סקיצה 3'),
   },
+  // The flowchart of 23.12 (approved 22:12) and its wordings document ("עניתי", "באוויר", "החזר"). Written, not
+  // submitted (the list: lizi-wa-bot/אפיונים/2026-12-24-ליזי-נוסחים-ותבניות-להגשה.md, section ב).
+  // [חדש 12] a day after the summary (x2-followups.js).
+  x2_confirm_reminder: {
+    category: 'UTILITY',
+    body: 'שלום {{1}}, הכל מוכן לסקיצות של {{2}}, ואני מחכה רק לאישור שלכם. מתחילים?',
+    example: ['דנה', 'סטודיו דנה לפילאטיס'],
+    buttons: qr('מאושר, נצא לדרך', 'רוצים להוסיף משהו'),
+  },
+  // [חדש 18] Booster's x2_site_ready.
+  x2_site_ready: {
+    category: 'UTILITY',
+    body: 'האתר של {{1}} מוכן: {{2}}. להעלות אותו לאוויר?',
+    example: ['סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co'],
+    buttons: qr('כן, להעלות', 'יש לי תיקונים'),
+  },
+  // [חדש 19] Booster's x2_site_live.
+  x2_site_live: {
+    category: 'UTILITY',
+    body: 'מזל טוב, האתר של {{1}} באוויר: {{2}}. מעכשיו יש לכם עד 10 עדכונים בחודש, ומבקשים אותם כאן.',
+    example: ['סטודיו דנה לפילאטיס', 'https://danapilates.co.il'],
+    buttons: qr('בקשת עדכון'),
+  },
+  // [חדש 23], extended (the recommended option of the document). No buttons.
+  x2_refund_done: {
+    category: 'UTILITY',
+    body: 'ההחזר בוצע, והכסף חוזר לאמצעי התשלום שבו שילמתם. המנוי בוטל, ולא יהיו חיובים נוספים. תודה שניסיתם אותנו!',
+    example: [],
+    buttons: [],
+  },
+  // Stage 18, Diva's [failed] without the last day and the link (Booster does not send them today).
+  x2_charge_failed: {
+    category: 'UTILITY',
+    body: 'החיוב החודשי של {{1}} לא עבר. כדי שהאתר יישאר באוויר צריך לעדכן אמצעי תשלום. לעדכן עכשיו?',
+    example: ['סטודיו דנה לפילאטיס'],
+    buttons: qr('לעדכן עכשיו'),
+  },
   x2_change_ready: {
     category: 'UTILITY',
     body: ['שלום {{1}}, כאן ליזי.', 'השינוי "{{2}}" מוכן. כך הוא ייראה: {{3}}', VOICE, 'לפרסם באתר?'].join('\n'),
@@ -225,7 +262,8 @@ export const varCount = (body) => new Set(body.match(/\{\{\d+\}\}/g) ?? []).size
 // The Graph API request body of one template.
 export function metaPayload(name) {
   const t = X2_META_TEMPLATES[name];
-  const components = [{ type: 'BODY', text: t.body, example: { body_text: [t.example] } }];
+  // A body without variables (x2_refund_done) goes without an example: Meta refuses an empty one.
+  const components = [{ type: 'BODY', text: t.body, ...(t.example.length ? { example: { body_text: [t.example] } } : {}) }];
   if (t.footer) components.push({ type: 'FOOTER', text: t.footer });
   if (t.buttons.length) components.push({
     type: 'BUTTONS',

@@ -37,6 +37,11 @@ const PARAMS = {
   x2_request_started: { business: 'סטודיו בדיקה' },
   x2_addon_pay: { business: 'סטודיו בדיקה', addon: 'חבילת 5 עדכונים', price: 49, link: 'https://www.greeninvoice.co.il/p/abc', yearly: false, pack: true },
   x2_addon_paid: { business: 'סטודיו בדיקה', addon: 'חבילת 5 עדכונים', pack: true, units: 5, until: '2027-02-14T21:59:59.000Z' },
+  x2_site_ready: { business: 'סטודיו בדיקה', url: 'https://s-a7k2q9.divdev.co/' },
+  x2_site_live: { business: 'סטודיו בדיקה', url: 'https://studio.example.com/' },
+  x2_refund_done: { business: 'סטודיו בדיקה' },
+  x2_charge_failed: { business: 'סטודיו בדיקה' },
+  x2_diva_answered: { business: 'סטודיו בדיקה', stage_text: 'עצרנו בשאלון של סטודיו בדיקה. להשלים עכשיו?' },
 };
 
 function world({ optedOut = false, extended = false, on = true, approved = '', lastInbound = null, standdown = false, logDown = false, sendOk = true } = {}) {
@@ -219,10 +224,15 @@ test('every wording: plural voice rules, ends with a question, buttons fit Whats
     const text = texts.X2_FREE_TEXT[key](params);
     assert.doesNotMatch(text, /אנחנו|חבילות אקספרס|חבילת אקספרס/, key);
     assert.ok(text.length <= 1024, `${key} fits an interactive body`);
+    // "ההחזר בוצע" is the last message of the process: no question, no buttons, no voice line (Diva 23.12).
+    if (key === 'x2_refund_done') { assert.doesNotMatch(text, /\?|להקליט/, key); continue; }
+    // "דיוה ענתה": the stage's line and buttons (x2-outbox.js stageOfLead; client-mode-x2-flowchart-rest.test.js).
+    if (def.stage) { assert.match(text, /^דיוה ענתה על השאלה שלכם/); continue; }
     // No buttons (the add-on's link and "paid", Diva 17.12): no question, the voice line closes it.
     if (!def.buttons.length) { assert.ok(text.endsWith(texts.VOICE_LINE), `${key} ends with the voice line`); continue; }
     // "הסקיצות מוכנות" in Diva's wording of 22.12 asks with "בחרו…", not with a question mark.
-    assert.match(text, ['x2_sketches_ready', 'x2_sketch3_ready'].includes(key) ? /בחרו את הסקיצה/ : /\?/, `${key} asks a question`);
+    // [חדש 19] "האתר באוויר" ends with "ומבקשים אותם כאן." — its one button is the next step (the approved wording).
+    assert.match(text, ['x2_sketches_ready', 'x2_sketch3_ready'].includes(key) ? /בחרו את הסקיצה/ : key === 'x2_site_live' ? /ומבקשים אותם כאן\.$/ : /\?/, `${key} asks a question`);
     assert.ok(def.buttons.length <= 3, key);
     for (const b of def.buttons) assert.ok(b.title.length <= 20, `${key}: ${b.title}`);
     assert.doesNotMatch(def.buttons.map((b) => b.title).join(' '), /דיוה/, `${key}: never "talk to Diva"`);

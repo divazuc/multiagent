@@ -27,8 +27,9 @@
 
 import { normalizeIlPhone } from '../booster-client.js';
 import { waPhone, inWindow } from './updates.js';
-import { X2_PREPAID_STATUSES } from './x2-entry.js';
-import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate, sketchLink, extraSketch, SKETCH_NO_NOTES } from './x2-texts.js';
+import { X2_PREPAID_STATUSES, placeOf } from './x2-entry.js';
+import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate, sketchLink, extraSketch, SKETCH_NO_NOTES,
+  X2_SITE_BUTTONS, X2_CHARGE_BUTTONS, MENU_BUTTONS, paidStage, whereStopped } from './x2-texts.js';
 
 export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
 
@@ -187,6 +188,64 @@ export const X2_MESSAGES = {
       : { name: 'x2_addon_paid', params: [String(p.addon).trim()], buttons: [] }),
   },
 };
+// Booster 2931ce9b (lib/express/x2-lizi-events.ts): Diva's answer, the site and the money. Params are only
+// { name, business } (+ url): never a client's words, never a price. The wordings document of 23.12 (approved).
+// Answers to a step of the client's own, not reminders: they go also after "הסר" and on a day that had a message.
+Object.assign(X2_MESSAGES, {
+  // [חדש 18] Diva's "האתר מוכן — לשלוח ללקוח": "כן, להעלות" · "יש לי תיקונים" (x2-taps.js answers both).
+  x2_site_ready: {
+    need: ['url'],
+    buttons: X2_SITE_BUTTONS,
+    template: (p) => ({ name: 'x2_site_ready', params: [bz(p), p.url], buttons: qr(...X2_SITE_BUTTONS) }),
+  },
+  // [חדש 19] the lead reached x2_live, with the site's address: "בקשת עדכון" ([חדש 20], the paid menu answers it).
+  x2_site_live: {
+    need: ['url'],
+    buttons: [B.updateRequest],
+    template: (p) => ({ name: 'x2_site_live', params: [bz(p), p.url], buttons: qr(B.updateRequest) }),
+  },
+  // [חדש 23] Diva marked "ההחזר בוצע": the last message, no buttons. An open question of the chat (the cancel's) is
+  // closed with it, so a later message starts again from where the client is (x2-last-question.js).
+  x2_refund_done: {
+    need: [],
+    buttons: [],
+    template: () => ({ name: 'x2_refund_done', params: [], buttons: [] }),
+    after: ({ businessId, to }) => forgetQuestion(businessId, to),
+  },
+  // Stage 18: Diva's "החיוב נכשל — לעדכן את הלקוח". "לעדכן עכשיו" goes to Diva (x2-taps.js); outside the window the
+  // template has that one button ("יש לי שאלה" there would be a lead's button).
+  x2_charge_failed: {
+    need: [],
+    buttons: X2_CHARGE_BUTTONS,
+    template: (p) => ({ name: 'x2_charge_failed', params: [bz(p)], buttons: qr(B.chargeUpdate) }),
+  },
+  // [חדש 42] Diva tapped "עניתי" on a question Lizi passed on (x2-entry.js): back to the stage, with its buttons. A
+  // client who chose "כן, להמשיך בתהליך" gets nothing (Booster logs 'skipped'). No template: the stage's buttons
+  // change, and outside the window the message waits for Diva.
+  x2_diva_answered: {
+    need: [],
+    buttons: [],
+    stage: true,
+    template: null,
+    after: ({ db, businessId, phone }) => db.clearQuestion?.(businessId, phone),
+  },
+});
+
+// [חדש 42]: the stage line and its buttons, by where the lead is now (Booster), as "תזכורת איפה עצרנו" ([חדש 39]).
+async function stageOfLead({ out, to, session, params }) {
+  let lead = null;
+  try { lead = await out.lookupLead?.(to); } catch (e) { console.error('[x2-outbox] lead lookup failed — the stage by the session:', e.message); }
+  const business = lead?.business ?? params.business ?? null;
+  const place = placeOf(lead);
+  if (place === 'paid') {
+    const s = paidStage({ status: lead.status, business });
+    return s ?? { text: null, buttons: [MENU_BUTTONS.menu] };
+  }
+  const where = place === 'pay' ? 'pay' : (session?.last_code_at || lead?.status === 'x2_filling') ? 'form' : 'start';
+  return whereStopped({ place: where, business, missing: lead?.requiredMissing ?? null });
+}
+const forgetQuestion = async (businessId, to) => (await import('./x2-last-question.js')).forgetQuestion?.(businessId, to);
+
 const REQUEST_STATES = new Set(['queued', 'short', 'review']);
 
 const present = (v) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null && String(v).trim() !== '');
@@ -260,6 +319,18 @@ export function _realDbWith(supabase) {
       if (error) throw error;
       return data?.[0] ?? null;
     },
+    // [חדש 40]–[חדש 43] on the session (2026-12-24-x2-flow-state.sql). '*' as above.
+    async session(businessId, phone) {
+      const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
+    // After "עניתי": no question waits for Diva any more (no [חדש 43], no quiet wait).
+    async clearQuestion(businessId, phone) {
+      const { error } = await supabase.from('x2_sessions').update({ diva_question_at: null, diva_wait_at: null, diva_go_at: null })
+        .eq('business_id', businessId).eq('phone', phone);
+      if (error) throw error;
+    },
     async lastInbound(businessId, phone) {
       const [s, c] = await Promise.all([
         supabase.from('x2_sessions').select('last_inbound_at').eq('business_id', businessId).eq('phone', phone).maybeSingle(),
@@ -289,6 +360,7 @@ async function io() {
     sendTemplate: wa.sendWhatsAppTemplate,
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
     standdown: standdownActive,
+    lookupLead: (await import('../booster-client.js')).lookupBoosterLeadByPhone,
   };
 }
 
@@ -300,6 +372,8 @@ const KEY_HE = {
   x2_paid: 'התשלום התקבל', x2_sketches_ready: 'הסקיצות מוכנות', x2_sketch3_ready: 'הסקיצה הנוספת מוכנה',
   x2_change_ready: 'השינוי מוכן', x2_change_live: 'השינוי באוויר', x2_request_received: 'הבקשה התקבלה',
   x2_request_started: 'העבודה על הבקשה התחילה', x2_addon_pay: 'קישור לתשלום על תוספת', x2_addon_paid: 'התשלום על התוספת התקבל',
+  x2_site_ready: 'האתר מוכן', x2_site_live: 'האתר באוויר', x2_refund_done: 'ההחזר בוצע',
+  x2_charge_failed: 'החיוב נכשל', x2_diva_answered: 'דיוה ענתה',
 };
 export function failedLine({ name = null, phone, key, text = null }) {
   const who = name ? `${name} (${phone})` : phone;
@@ -389,6 +463,23 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   }
 
   const mark = (patch) => db.mark(eventId, patch).catch((e) => console.error('[x2-outbox] log write failed:', e.message));
+  const after = async () => {
+    try { await def.after?.({ db, businessId, phone, to }); } catch (e) { console.error('[x2-outbox] after failed:', e.message); }
+  };
+  let stageButtons = null;
+  if (def.stage) {
+    let session = null;
+    try { session = await db.session?.(businessId, phone); } catch (e) { console.error('[x2-outbox] session read failed:', e.message); }
+    if (session?.diva_go_at) {
+      // [חדש 42]: the client chose to go on meanwhile — Diva's answer is enough.
+      await mark({ status: 'skipped', reason: 'continued' });
+      await after();
+      return done({ status: 'skipped', reason: 'continued' });
+    }
+    const s = await stageOfLead({ out, to, session, params });
+    params.stage_text = s.text;
+    stageButtons = s.buttons;
+  }
   let lastIn = lead?.last_inbound_at ?? null;
   try { lastIn = latest(lastIn, await db.lastInbound(businessId, phone)); } catch (e) {
     console.error('[x2-outbox] last inbound read failed — Booster\'s time only:', e.message);
@@ -399,9 +490,9 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
     }
   }
   const text = (payload?.text && String(payload.text).trim()) || X2_FREE_TEXT[key](params);
-  const buttons = confirm ? def.buttonsConfirm
+  const buttons = stageButtons ?? (confirm ? def.buttonsConfirm
     : def.buttonsOf ? def.buttonsOf(params)
-    : params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons;
+    : params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons);
   // From here the lead's text, voice note or confirm goes to Booster (x2-confirm.js).
   const markWaiting = async () => {
     if (!confirm) return;
@@ -427,8 +518,8 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
         ? await out.sendButtons({ to, text, buttons, businessId })
         : await out.sendText({ to, text, businessId });
     } else {
-      const tpl = def.template(params, env);
-      if (def.asksDirection?.(params) || !templateApproved(tpl.name, env)) {
+      const tpl = def.template ? def.template(params, env) : null;
+      if (!tpl || def.asksDirection?.(params) || !templateApproved(tpl.name, env)) {
         const who = `${params.name ?? 'ליד'} (${phone})`;
         await out.notify(`📭 ליזי · הודעה ל${who} לא יצאה: הוא לא כתב ב-24 השעות האחרונות, והנוסח הקבוע הזה עוד לא אושר בוואטסאפ. אפשר לשלוח בעצמך:\n\n${text}`)
           .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
@@ -455,6 +546,7 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
     return done({ status: 'failed', reason: 'send_failed' }, 502);
   }
   await mark({ status: 'sent', channel, wa_message_id: id, sent_at: new Date(now).toISOString() });
+  await after();
   await markWaiting();
   await markDirection(id);
   return done({ status: 'sent', channel, wa_message_id: id });

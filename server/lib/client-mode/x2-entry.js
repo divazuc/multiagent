@@ -54,7 +54,8 @@ export const SESSION_DAYS = 30;                 // a lead is purged on day 30 (s
 export const EXTEND_DAYS = 3;                   // the one extension before the purge (decisions 02.12)
 export const DEFAULT_QUESTIONNAIRE_URL = 'https://divazuc.com/express/questionnaire';
 // The x2_sessions columns of 2026-12-24-x2-flow-state.sql (the flowchart of 23.12).
-export const FLOW_COLUMNS = ['talk_diva_at', 'talk_diva_sent_at', 'diva_question_at', 'diva_wait_at', 'unclear_count', 'ask_at'];
+export const FLOW_COLUMNS = ['talk_diva_at', 'talk_diva_sent_at', 'diva_question_at', 'diva_wait_at', 'unclear_count', 'ask_at',
+  'diva_question', 'diva_go_at', 'diva_still_at'];
 
 // Booster statuses of an express lead before payment: still Lizi's X2 flow.
 // From x2_paid on the lead is a portal contact and reaches client mode.
@@ -272,6 +273,10 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     talk_diva_sent_at: session?.talk_diva_sent_at ?? null,
     diva_question_at: session?.diva_question_at ?? null,
     diva_wait_at: session?.diva_wait_at ?? null,
+    // The question itself, "כן, להמשיך בתהליך" ([חדש 42]: then "עניתי" sends nothing) and [חדש 43] sent (x2-followups.js).
+    diva_question: session?.diva_question ?? null,
+    diva_go_at: session?.diva_go_at ?? null,
+    diva_still_at: session?.diva_still_at ?? null,
     unclear_count: session?.unclear_count ?? 0,
     ask_at: session?.ask_at ?? null, // "יש לי שאלה": a voice or a photo right after it is the question
   };
@@ -407,6 +412,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   if (tap === 'x2d:back' || tap === 'x2q:back' || tap === 'x2k:go') {
     clearTalk();
     row.diva_wait_at = null;
+    if (tap === 'x2k:go' && row.diva_question_at) row.diva_go_at = iso;
     row.unclear_count = 0;
     await save();
     await backToStage();
@@ -415,6 +421,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   // 1c. "לא, קודם תשובה מדיוה" ([חדש 41]): no reminders while Diva's answer is waited for (x2-outbox.js reads diva_wait_at).
   if (tap === 'x2k:wait') {
     row.diva_wait_at = iso;
+    row.diva_go_at = null;
     await save();
     await out.sendText({ to: from, text: X2_DIVA_WAIT, businessId });
     return 'diva_wait';
@@ -562,12 +569,24 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       await out.sendButtons({ to: from, text: `${answer}\n${s.text}`, buttons: s.buttons, businessId });
       return 'answer';
     }
+    const question = rowId ? `${message?.interactive?.list_reply?.title ?? ''} (מרשימת השאלות)`
+      : media ? `(${message.type === 'audio' ? 'הקלטה' : 'קובץ'} בוואטסאפ, אחרי "יש לי שאלה")` : text.slice(0, 300);
     row.diva_question_at = iso;
     row.diva_wait_at = null;
+    row.diva_question = question;
+    row.diva_go_at = null;
+    row.diva_still_at = null;
     await save();
     await out.sendButtons({ to: from, text: X2_DIVA_QUESTION, buttons: X2_DIVA_QUESTION_BUTTONS, businessId });
-    const asked = rowId ? `"${message?.interactive?.list_reply?.title ?? ''}" (מרשימת השאלות)` : media ? `(${message.type === 'audio' ? 'הקלטה' : 'קובץ'} בוואטסאפ, אחרי "יש לי שאלה")` : `"${text.slice(0, 300)}"`;
-    await out.notify('question', `${who} שאל/ה את ליזי שאלה שמחכה לתשובה שלך: ${asked}. ליזי אמרה שהעברת לך, ושאלה אם להמשיך בינתיים.`);
+    // Booster keeps the question on the lead with "עניתי" and sends Diva its own line (2931ce9b); it did not → Lizi's line.
+    let kept = null;
+    try { kept = await (deps.questionLead ?? (await import('../booster-client.js')).questionX2Lead)({ phone, text: question, messageId: message?.id ?? null }); } catch (e) {
+      kept = { ok: false, error: e.message };
+    }
+    if (!kept?.ok) {
+      const asked = rowId || media ? question : `"${question}"`;
+      await out.notify('question', `${who} שאל/ה את ליזי שאלה שמחכה לתשובה שלך: ${asked}. ליזי אמרה שהעברת לך, ושאלה אם להמשיך בינתיים.`);
+    }
     return 'diva_question';
   }
 

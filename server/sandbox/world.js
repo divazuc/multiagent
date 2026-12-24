@@ -55,10 +55,11 @@ async function load() {
     import('../lib/coexistence.js'), import('../lib/client-mode/eval.js'),
   ]);
   // Modules a branch that is not live yet may add (x2-taps / x2-paycheck: 36765f8c): wired when present.
-  const [taps, paycheck] = await Promise.all([
+  const [taps, paycheck, followups, glitch] = await Promise.all([
     import('../lib/client-mode/x2-taps.js').catch(() => null), import('../lib/client-mode/x2-paycheck.js').catch(() => null),
+    import('../lib/client-mode/x2-followups.js').catch(() => null), import('../lib/client-mode/x2-glitch.js').catch(() => null),
   ]);
-  mods = { gate, x2, confirm, menus, sketch, choice, outbox, updates, handler, notify, shadow, playbook, coex, evalMod, taps, paycheck };
+  mods = { gate, x2, confirm, menus, sketch, choice, outbox, updates, handler, notify, shadow, playbook, coex, evalMod, taps, paycheck, followups, glitch };
   return mods;
 }
 
@@ -144,6 +145,11 @@ export async function createWorld({
     return { ok: true, keepUntil: new Date(now + 3 * 86400e3).toISOString().slice(0, 10) };
   });
   const optOutLead = boosterCall('optOutLead', () => ({ ok: true }));
+  // A question for Diva (POST /api/bot/x2/question, Booster 2931ce9b): Booster keeps it and sends Diva its own line.
+  const questionLead = boosterCall('questionX2Lead', (args = {}) => {
+    notes.push({ source: 'booster-question', kind: 'question', text: `❓ ליזי · שאל/ה: "${args.text ?? ''}"`, at: now });
+    return { ok: true, questionId: `q-${crypto.randomUUID()}` };
+  });
   const startAction = boosterCall('x2StartAction', () => ({ ok: true, data: {} }));
   const sketchCall = boosterCall('sketchX2Lead', () => ({ ok: true }));
   // Booster takes one choice per request; a second one is refused (already_chosen), as in its contract.
@@ -203,7 +209,7 @@ export async function createWorld({
 
   m.coex._setDbForTest(m.coex._realDbWith(db));
   m.x2._setDbForTest(m.x2._realDbWith(db));
-  m.x2._setDepsForTest({ now: () => now, env, io: io('x2-entry'), lookupLead, payCheck, extendLead, optOutLead, requestCode });
+  m.x2._setDepsForTest({ now: () => now, env, io: io('x2-entry'), lookupLead, payCheck, extendLead, optOutLead, requestCode, questionLead });
   m.confirm._setDepsForTest({
     now: () => now, db: m.confirm._realDbWith(db),
     io: io('x2-confirm', {
@@ -257,8 +263,14 @@ export async function createWorld({
   });
   m.outbox._setDepsForTest({
     now: () => now, env, db: m.outbox._realDbWith(db),
-    io: io('x2-outbox', { standdown: (...a) => m.coex.standdownActive(...a) }),
+    io: io('x2-outbox', { standdown: (...a) => m.coex.standdownActive(...a), lookupLead }),
   });
+  m.followups?._setDepsForTest({
+    now: () => now, env, db: m.followups._realDbWith(db),
+    io: io('x2-followups', { standdown: (...a) => m.coex.standdownActive(...a), lookupLead }),
+  });
+  m.glitch?._setDepsForTest({ now: () => now, io: io('x2-glitch') });
+  g._setGlitchForTest?.(null);
   m.updates._setDbForTest(m.updates._realDbWith(db));
   m.updates._setDepsForTest({
     now: () => now, portal: portalRest, send: rec('text', 'updates'), sendButtons: rec('buttons', 'updates'),
@@ -323,6 +335,8 @@ export async function createWorld({
     async sweep() {
       await m.paycheck?.runPayChecks?.(now);
       await m.confirm.retryPendingConfirms?.(now);
+      await m.followups?.runX2Followups?.(now);
+      await m.glitch?.retryGlitches?.(now);
       await settle();
     },
     now: () => now,

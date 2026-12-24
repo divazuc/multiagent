@@ -12,11 +12,20 @@
 //     "מאושר"       (x2c:ok)        → X2_WAIT_OK
 //     "יש הערה"     (x2c:note)      → "מה לשנות באתר?"
 //
+//   under "האתר מוכן" (Booster's x2_site_ready, [חדש 18]):
+//     "כן, להעלות"     (x2w:up)       → "העברתי לדיוה" and Diva a line "לאשר עלייה" (Booster does not take it yet)
+//     "יש לי תיקונים"  (x2w:fix)      → [חדש 15] "מה לשנות?"; the next text goes to Diva with the approved short thanks
+//   the address, after the sketch is approved (x2-sketch.js, stage 12):
+//     "יש לנו כתובת"   (x2n:own)      → [חדש 17] "מה הכתובת?"; the next text goes to Diva, as above
+//     "כתובת חדשה" / "כתובת חינם"     → "העברתי לדיוה" and Diva a line with the choice
+//   under "החיוב החודשי לא עבר" (Booster's x2_charge_failed, stage 18):
+//     "לעדכן עכשיו"    (x2f:update)   → "העברתי לדיוה" and Diva a line to send the link of the payment method
+//
 // Only wordings Diva already approved — no new text. After a question ("מה להוסיף?", "מה לשנות?") the next message
 // goes on as any message: the client agent for a client, and for an express lead without client mode the "not sure"
 // sentence is skipped once (last_unsure_at) so the words reach Diva as a line, like "כן, אוסיף".
 // Called from the client gate (gate.js) on the X2 business, after the confirm wait. Fixed wording: sent at once.
-import { X2_BUTTONS as B, X2_WAIT_OK, X2_CONFIRM_ADD_PROMPT, X2_REQUEST_PROMPT, X2_CONFIRM_ALREADY } from './x2-texts.js';
+import { X2_BUTTONS as B, X2_WAIT_OK, X2_CONFIRM_ADD_PROMPT, X2_REQUEST_PROMPT, X2_CONFIRM_ALREADY, X2_FIX_ASK, X2_ADDRESS_OWN, X2_SITE_FIX } from './x2-texts.js';
 import { SKETCH_FAILED } from './x2-sketch.js';
 
 const ANSWERS = {
@@ -26,7 +35,15 @@ const ANSWERS = {
   [B.changeNotes.id]: { text: X2_REQUEST_PROMPT, next: true, notes: true },
   [B.liveOk.id]: { text: X2_WAIT_OK },
   [B.liveNote.id]: { text: X2_REQUEST_PROMPT, next: true },
+  [B.siteUp.id]: { text: SKETCH_FAILED, tell: 'אישר/ה להעלות את האתר לאוויר ("כן, להעלות"). לאשר עלייה' },
+  [X2_SITE_FIX.id]: { text: X2_FIX_ASK, next: true, mark: 'x2_site_fix:' },
+  'x2n:own': { text: X2_ADDRESS_OWN, next: true, mark: 'x2_address:' },
+  'x2n:new': { text: SKETCH_FAILED, tell: 'בחר/ה כתובת חדשה לאתר ("כתובת חדשה", 100 ₪ + מע"מ לשנה)' },
+  'x2n:free': { text: SKETCH_FAILED, tell: 'בחר/ה כתובת חינם לאתר ("כתובת חינם")' },
+  [B.chargeUpdate.id]: { text: SKETCH_FAILED, tell: 'לחץ/ה "לעדכן עכשיו" אחרי שהחיוב החודשי לא עבר. לשלוח לו/ה קישור לעדכון אמצעי התשלום' },
 };
+// What the text after a question with a mark is, in Diva's line.
+const MARKS = { 'x2_site_fix:': 'כתב/ה תיקונים לאתר שמוכן לעלייה (אחרי "יש לי תיקונים")', 'x2_address:': 'כתב/ה את הכתובת שיש לו/ה לאתר' };
 
 // A paid client only (tester 4b #7, 23.12): "מאושר, נצא לדרך" again, after the confirm wait is over — the sketches
 // already started. Asked by the gate in the client path, after the confirm wait had its turn.
@@ -113,7 +130,7 @@ export async function handleX2Tap({ businessId, from, phone, tap, name = null, c
   await out.saveOut({
     business_id: businessId, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
     message_type: 'text', text: a.text, sent_text: a.text, client_refs: null,
-    handled: a.notes && out.sendChange ? `${NOTES_MARK}${requestId ?? ''}` : 'client_mode',
+    handled: a.mark ?? (a.notes && out.sendChange ? `${NOTES_MARK}${requestId ?? ''}` : 'client_mode'),
   }).catch((e) => console.error('[x2-taps] saving the answer failed:', e.message));
   if (a.next) await out.skipUnsure(businessId, phone, new Date(now).toISOString()).catch((e) => console.error('[x2-taps] session not marked:', e.message));
   if (tell) await out.notify(`${name ?? 'לקוח/ה'} (…${String(from).slice(-4)}) ${tell}. ללקוח נאמר שהעברתי אלייך.`).catch(() => {});
@@ -128,11 +145,22 @@ export async function handleChangeNotes({ businessId, from, phone, message, name
     const text = String(message?.text?.body ?? '').trim();
     if (message?.type !== 'text' || !text) return false;
     const out = await io();
-    if (!out.sendChange || !out.lastRow) return false;
+    if (!out.lastRow) return false;
     const last = await out.lastRow(businessId, from);
-    if (last?.direction !== 'out' || !String(last.handled ?? '').startsWith(NOTES_MARK)) return false;
+    const mark = Object.keys(MARKS).find((m) => String(last?.handled ?? '') === m);
+    if (last?.direction !== 'out' || (!mark && !String(last.handled ?? '').startsWith(NOTES_MARK))) return false;
     if (now - Date.parse(last.created_at) > NOTES_WINDOW_MS) return false;
     if (await out.standdown(from, { businessId }).catch(() => false)) return false;
+    if (mark) {
+      // [חדש 15] under "האתר מוכן", [חדש 17]: Booster takes neither yet — the words go to Diva, the client the short thanks.
+      await out.notify(`${name ?? 'לקוח/ה'} (…${String(from).slice(-4)}) ${MARKS[mark]}:\n${text.slice(0, 1000)}`);
+      const row = { business_id: businessId, session_id: from, message_type: 'text', client_refs: null, handled: 'client_mode' };
+      await out.saveOut({ ...row, direction: 'in', wa_message_id: message.id ?? null, text }).catch(() => {});
+      const sent = await out.sendText({ to: from, text: SKETCH_FAILED, businessId });
+      await out.saveOut({ ...row, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null, text: SKETCH_FAILED, sent_text: SKETCH_FAILED }).catch(() => {});
+      return true;
+    }
+    if (!out.sendChange) return false;
     const requestId = last.handled.slice(NOTES_MARK.length) || null;
     const r = await out.sendChange({ phone, requestId, action: 'notes', text, messageId: message.id ?? null });
     if (!r?.ok) return false;

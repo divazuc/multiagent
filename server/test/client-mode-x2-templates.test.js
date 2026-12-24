@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { X2_META_TEMPLATES, metaPayload, varCount } from '../lib/client-mode/x2-templates.js';
 import { X2_MESSAGES } from '../lib/client-mode/x2-outbox.js';
-import { X2_BUTTONS } from '../lib/client-mode/x2-texts.js';
+import { X2_BUTTONS, X2_SITE_FIX } from '../lib/client-mode/x2-texts.js';
 
 // Several buttons share one reply id (x2:start), so check title → id, which is unique.
 const idOf = Object.fromEntries(Object.values(X2_BUTTONS).map((b) => [b.title, b.id]));
@@ -13,8 +13,11 @@ const sample = {
   package_name: 'דף נחיתה', price: 199, date: 'יום ראשון 28.12', days_left: 5, due: 'יום רביעי 17.12', url: 'https://u', title: 'שינוי',
   state: 'queued', units: 1, left: 9, pay_url: 'https://pay', until: '2027-02-14T21:59:59.000Z', addon: 'סקיצה נוספת',
 };
+// A title that two buttons share: "יש לי תיקונים" under "האתר מוכן" is its own id (x2w:fix), not the sketch's.
+const idOfIn = { x2_site_ready: { [X2_SITE_FIX.title]: X2_SITE_FIX.id } };
 const sent = [];
-for (const def of Object.values(X2_MESSAGES)) {
+// x2_diva_answered has no template (the stage's buttons change): outside the window it waits for Diva.
+for (const def of Object.values(X2_MESSAGES).filter((d) => d.template)) {
   sent.push(def.template(sample));
   if (def.template({ ...sample, variant: 2 }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, variant: 2 }));
   if (def.template({ ...sample, extended: true }).name !== sent.at(-1).name) sent.push(def.template({ ...sample, extended: true }));
@@ -32,6 +35,8 @@ for (const extra of [{ yearly: true }, { pack: true }]) {
   sent.push(X2_MESSAGES.x2_addon_pay.template({ ...sample, ...extra }));
 }
 sent.push(X2_MESSAGES.x2_addon_paid.template({ ...sample, pack: true }));
+// [חדש 12], sent by x2-followups.js (not a Booster event): its params and buttons as there.
+sent.push({ name: 'x2_confirm_reminder', params: ['דנה', 'סטודיו'], buttons: [X2_BUTTONS.confirmStart, X2_BUTTONS.addMore].map((b) => ({ sub_type: 'quick_reply', value: b.id })) });
 
 test('every approved template is sent, and only approved ones', () => {
   assert.deepEqual([...new Set(sent.map((s) => s.name))].sort(), Object.keys(X2_META_TEMPLATES).sort());
@@ -44,7 +49,7 @@ for (const s of sent) {
     s.params.forEach((v) => assert.doesNotMatch(String(v), /\n/));
     assert.deepEqual(
       s.buttons.map((b) => (b.sub_type === 'url' ? 'url' : b.value)),
-      t.buttons.map((b) => (b.url ? 'url' : idOf[b.qr] ?? `no button titled ${b.qr}`)),
+      t.buttons.map((b) => (b.url ? 'url' : idOfIn[s.name]?.[b.qr] ?? idOf[b.qr] ?? `no button titled ${b.qr}`)),
     );
   });
 }

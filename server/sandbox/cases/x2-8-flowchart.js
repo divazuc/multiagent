@@ -57,11 +57,12 @@ export default [
   },
   {
     id: 'x2-92', row: 'filling', name: 'שאלה ספציפית באמצע השאלון: עוברת לדיוה, "לא, קודם תשובה מדיוה", ואחרי יום עסקים בלי תשובה',
-    world: W(), steps: [
+    world: W({ start: Date.parse('2026-12-14T07:30:00Z') }), steps: [ // a Monday: the next business day is a day later
       enter(),
       { ...filling, tick: HOUR, say: 'אפשר לחבר את האתר לחנות שלי בשופיפיי?', cell: 'free', notBuilt: F('שאלה ספציפית [חדש 40]', 'העברה לדיוה ושאלה אם להמשיך'), expect: { match: 'העברתי את השאלה לדיוה, והיא תיצור איתכם קשר', titles: ['כן, להמשיך בתהליך', 'לא, קודם תשובה מדיוה'], diva: true } },
       { tap: ['x2k:wait', 'לא, קודם תשובה מדיוה'], notBuilt: F('שאלה ספציפית [חדש 41]', 'מחכים לדיוה בלי תזכורות'), expect: { match: 'מחכים לתשובה של דיוה. כל מה שמילאתם שמור' } },
-      { tick: DAY, sweep: true, notBuilt: F('שאלה ספציפית [חדש 43]', 'אחרי יום עסקים בלי תשובה'), expect: { match: 'השאלה שלכם עדיין אצל דיוה, ולא שכחתי אתכם' } },
+      // [חדש 43]: a business day later the client's 24 hours are over, so (the wordings document of 23.12) only Diva gets the line.
+      { tick: DAY, sweep: true, expect: { silent: true, diva: true } },
     ],
   },
   {
@@ -143,8 +144,9 @@ export default [
     id: 'x2-102', row: 'confirm', name: 'הסיכום מחכה לאישור: תזכורת אחת אחרי יום [חדש 12]',
     world: W(), steps: [
       enter(), summary,
-      { tick: DAY, sweep: true, notBuilt: F('שלב 7 [חדש 12]', 'תזכורת אחת אחרי יום'), expect: { match: 'הכל מוכן לסקיצות של .*, ואני מחכה רק לאישור שלכם. מתחילים\\?' } },
-      { tick: DAY, sweep: true, notBuilt: F('שלב 7', 'תזכורת אחת בלבד'), expect: { silent: true } },
+      // [חדש 12]: a day after the summary the 24 hours are over and x2_confirm_reminder is not approved yet → a ready message to Diva.
+      { tick: DAY, sweep: true, expect: { silent: true, diva: true } },
+      { tick: DAY, sweep: true, expect: { silent: true, diva: false } },
     ],
   },
   {
@@ -185,9 +187,9 @@ export default [
     world: W(), steps: [
       enter(), ready,
       { tap: ['x2s:2', 'סקיצה 2'], expect: { answered: true } },
-      { tap: ['x2s:ok', 'הכל מושלם אוהבים ככה'], notBuilt: F('שלב 12', 'אישור עם "כן, מאשרים" · "עוד תיקונים"'), expect: { titles: ['כן, מאשרים', 'עוד תיקונים'] } },
-      { tap: ['fl:ok:yes', 'כן, מאשרים'], notBuilt: F('שלב 12', 'בחירת כתובת'), expect: { titles: ['יש לנו כתובת', 'כתובת חדשה', 'כתובת חינם'] } },
-      { tap: ['fl:addr:own', 'יש לנו כתובת'], notBuilt: F('שלב 12 [חדש 17]', '"מה הכתובת?"'), expect: { match: 'מה הכתובת\\? כתבו לי כאן' } },
+      // The approval goes straight to the address (task 035ead11): no "כן, מאשרים" step in between.
+      { tap: ['x2s:ok', 'הכל מושלם אוהבים ככה'], expect: { titles: ['יש לנו כתובת', 'כתובת חדשה', 'כתובת חינם'] } },
+      { tap: ['x2n:own', 'יש לנו כתובת'], expect: { match: 'מה הכתובת\\? כתבו לי כאן' } },
     ],
   },
   {

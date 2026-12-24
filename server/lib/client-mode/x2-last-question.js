@@ -30,6 +30,9 @@ export function rememberQuestion(to, waId, kind, args, ids, now = Date.now()) {
   if (last.size > 5000) last.delete(last.keys().next().value);
 }
 
+// The chat's process ended (Booster's "ההחזר בוצע", x2-outbox.js): no question of it is open any more.
+export function forgetQuestion(businessId, to) { last.delete(key(businessId, to)); }
+
 export function lastQuestionOf(businessId, to, now = Date.now()) {
   const q = last.get(key(businessId, to));
   return q && now - q.at < KEEP_MS ? q : null;

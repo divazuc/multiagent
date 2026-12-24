@@ -1501,6 +1501,11 @@ import('./lib/client-mode/x2-paycheck.js').then(m => m.startPayChecks())
 import('./lib/client-mode/x2-confirm.js').then(m => m.startConfirmRetry())
   .catch(e => console.error('[x2-confirm] retry failed to start:', e.message));
 
+// The express follow-ups of the flowchart (lib/client-mode/x2-followups.js): [חדש 12] the confirm reminder and
+// [חדש 43] the question still with Diva every 10 minutes, the [חדש 27] retries every minute; inert unless LIZI_X2=on.
+import('./lib/client-mode/x2-followups.js').then(m => m.startX2Followups())
+  .catch(e => console.error('[x2-followups] failed to start:', e.message));
+
 const PORT = process.env.PORT ?? 8080;
 loadAgents().then(() => {
   app.listen(PORT, () => console.log(`[server] listening on :${PORT}`));

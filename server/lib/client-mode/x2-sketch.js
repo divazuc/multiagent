@@ -14,13 +14,13 @@
 //   "יש לי תיקונים" / the old "רוצים תיקונים" → the changes question, a free answer; changes open only after a
 //                                          choice: Booster's no_sketch_chosen → the choice again, three buttons
 //   the next text or voice after either question (handler.js) → notes; "הכל מושלם" in words → approve
-//   "הכל מושלם אוהבים ככה" (x2s:ok)     → approve
+//   "הכל מושלם אוהבים ככה" (x2s:ok)     → approve, then the address with its three buttons (stage 12)
 //
 // Fixed wording, no agent turn, sent at once (also in the shadow week, like the menus).
 // Booster refused or is down → the client gets a short "passed to Diva" and Diva a line
 // with what the client chose or wrote, so nothing the client said is lost.
 import { normalizeIlPhone } from '../booster-client.js';
-import { X2_BUTTONS as B, VOICE_LINE, SKETCH_DIRECTION_DONE, X2_CONFIRM_PENDING } from './x2-texts.js';
+import { X2_BUTTONS as B, SKETCH_DIRECTION_DONE, X2_CONFIRM_PENDING, X2_FIX_ASK, X2_ADDRESS_ASK, X2_ADDRESS_BUTTONS } from './x2-texts.js';
 import { cleanAddons, priceText } from './x2-addons.js';
 
 // client_messages.message_type of a question whose next message is the notes.
@@ -28,9 +28,12 @@ export const SKETCH_NOTES_TYPE = 'sketch_notes_question';
 
 export const sketchChosenText = (n) => `מעולה, סקיצה ${n} נבחרה. תרצו שינויים או תיקונים? כתבו או הקליטו מה הייתם משנים.`;
 export const SKETCH_CHOSEN_BUTTONS = [B.sketchOk, B.sketchFix];
-export const SKETCH_NOTES_ASK = `בשמחה. מה הייתם משנים?\n${VOICE_LINE}`;
+// [חדש 15] (flowchart stage 10, approved 23.12 22:12).
+export const SKETCH_NOTES_ASK = X2_FIX_ASK;
 export const SKETCH_NOTES_DONE = 'תודה, רשמתי את התיקונים. אעדכן אתכם כאן כשהסקיצה המעודכנת מוכנה.';
 export const SKETCH_APPROVED = 'מעולה, שמחה שאהבתם! רשמתי שהסקיצה מאושרת, ואעדכן אתכם כאן בהמשך.';
+// Stage 12: after the approval, the address — Diva's [domain] script with its three buttons (x2-taps.js answers them).
+export const SKETCH_APPROVED_ADDRESS = `מעולה, שמחה שאהבתם! רשמתי שהסקיצה מאושרת.\n${X2_ADDRESS_ASK}`;
 export const SKETCH_PICK = 'תודה, העברתי את התיקונים לדיוה. ואיזו סקיצה בחרתם?';
 export const SKETCH_PICK_BUTTONS = [B.sketch1, B.sketch2, B.sketchExtra];
 export const SKETCH_FAILED = 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.';
@@ -198,7 +201,7 @@ async function approve(out, { businessId, from, contact, phone, messageId }) {
     await reply(out, { businessId, from, contact, text: SKETCH_FAILED });
     return 'failed';
   }
-  await reply(out, { businessId, from, contact, text: SKETCH_APPROVED });
+  await reply(out, { businessId, from, contact, text: SKETCH_APPROVED_ADDRESS, buttons: X2_ADDRESS_BUTTONS });
   return 'approved';
 }
 

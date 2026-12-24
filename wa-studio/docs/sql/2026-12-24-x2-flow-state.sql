@@ -7,6 +7,10 @@
 --                                      ([חדש 41]: no reminders while waiting)
 --   unclear_count                    — unclear messages in a row ([חדש 25] from the second, a line to Diva from the third)
 --   ask_at                           — "יש לי שאלה": a voice or a photo in the next 30 minutes is the question
+--   diva_question / diva_go_at       — the question's words, and "כן, להמשיך בתהליך" (then Diva's "עניתי" sends
+--                                      nothing, [חדש 42]); cleared by "עניתי" (x2-outbox.js)
+--   diva_still_at                    — [חדש 43] sent, once: a business day without "עניתי" (x2-followups.js)
+--   confirm_reminded_at              — [חדש 12] sent, once: a day after the summary without the confirm (x2-followups.js)
 -- Before this runs: the session save fails and is logged; the lead still gets the answers of each message.
 -- Run after 2026-12-01-x2-sessions.sql.
 --
@@ -19,5 +23,9 @@ alter table x2_sessions add column if not exists diva_question_at timestamptz;
 alter table x2_sessions add column if not exists diva_wait_at timestamptz;
 alter table x2_sessions add column if not exists unclear_count integer not null default 0;
 alter table x2_sessions add column if not exists ask_at timestamptz;
+alter table x2_sessions add column if not exists diva_question text;
+alter table x2_sessions add column if not exists diva_go_at timestamptz;
+alter table x2_sessions add column if not exists diva_still_at timestamptz;
+alter table x2_sessions add column if not exists confirm_reminded_at timestamptz;
 
 commit;

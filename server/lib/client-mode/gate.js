@@ -54,6 +54,8 @@ let tapFn = null;
 export function _setTapForTest(fn) { tapFn = fn; }
 let menuFn = null;
 export function _setMenuForTest(fn) { menuFn = fn; }
+let glitchFn = null;
+export function _setGlitchForTest(fn) { glitchFn = fn; }
 let sketchTapFn = null;
 export function _setSketchTapForTest(fn) { sketchTapFn = fn; }
 let choiceFn = null;
@@ -195,6 +197,17 @@ async function routeX2({ businessId, from, message, profileName, asClient = fals
   return true;
 }
 
+// The portal is down: is this a paying express client? Booster's status after the payment, or Booster down too.
+async function paidOrUnknown(from) {
+  try {
+    const lead = await (boosterLookupFn ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
+    const { X2_PREPAID_STATUSES } = await import('./x2-entry.js');
+    return Boolean(lead?.status) && /^x2_/.test(lead.status) && lead.status !== 'x2_purged' && !X2_PREPAID_STATUSES.has(lead.status);
+  } catch {
+    return true;
+  }
+}
+
 async function divaInChat(from, businessId) {
   try {
     const isStoodDown = standdownFn ?? (await import('../coexistence.js')).standdownActive;
@@ -259,7 +272,19 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   } catch (e) {
     // Express (23.12, tester 4b #1): the old leads bot never answers an express sender — Lizi of the express does.
     console.error(`[client-gate] portal lookup failed — ${x2 ? 'express' : 'leads pipeline'}:`, e.message);
-    return x2 ? routeX2({ businessId: biz.id, from, message, profileName, asClient: true }) : false;
+    if (!x2) return false;
+    // [חדש 27]: a paying express client (Booster says so, or Booster cannot be read either) gets "יש אצלי תקלה קטנה",
+    // and the message is tried again after 1, 5 and 15 minutes (x2-glitch.js). A lead before payment: Lizi of the
+    // express, as before (its flow needs no portal).
+    if (await paidOrUnknown(from)) {
+      try {
+        await (glitchFn ?? (await import('./x2-glitch.js')).holdGlitch)({ phoneNumberId, from, message, profileName, businessId: biz.id, reason: e.message }, now);
+        return true;
+      } catch (e2) {
+        console.error('[client-gate] glitch hold failed — express:', e2.message);
+      }
+    }
+    return routeX2({ businessId: biz.id, from, message, profileName, asClient: true });
   }
   if (!contact) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
   // A client, but client mode is off: leads, as before — on the express business, Lizi of the express.
