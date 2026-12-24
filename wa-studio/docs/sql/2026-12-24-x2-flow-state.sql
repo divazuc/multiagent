@@ -17,6 +17,10 @@
 --                                      "יאללה, מתחילים" (x2-followups.js)
 --   sketches_ready_at / sketches_url — "הסקיצות מוכנות" went out (x2-outbox.js); sketch_reminded_at — [חדש 39] "מחכות
 --                                      לבחירה שלכם" sent, once: two days later without a choice (x2-followups.js)
+--   optout_ask_at                    — "הסר" from a lead before payment (Diva 24.12 09:28): Lizi asked "להפסיק לשלוח
+--                                      לכם הודעות ותזכורות?"; no reminder until "לא, להמשיך" clears it (x2-entry.js)
+--   cancelled_at                     — Booster's "ההחזר בוצע" went out (x2-outbox.js): a client who cancelled stays on
+--                                      the list, with no more reminders about the site (x2-followups.js)
 -- Before this runs: the session save fails and is logged; the lead still gets the answers of each message.
 -- Run after 2026-12-01-x2-sessions.sql.
 --
@@ -39,5 +43,7 @@ alter table x2_sessions add column if not exists start_reminded_at timestamptz;
 alter table x2_sessions add column if not exists sketches_ready_at timestamptz;
 alter table x2_sessions add column if not exists sketches_url text;
 alter table x2_sessions add column if not exists sketch_reminded_at timestamptz;
+alter table x2_sessions add column if not exists optout_ask_at timestamptz;
+alter table x2_sessions add column if not exists cancelled_at timestamptz;
 
 commit;

@@ -102,7 +102,7 @@ test('"ההחזר בוצע" forgets the open question, so an old button no longe
 });
 
 // ── x2-followups ──
-function followups({ confirm = [], questions = [], starts = [], sketches = [], picked = false, optedOut = false, lastInbound = iso(T0 - HOUR), approved = '', standdown = false, lead = { business: 'סטודיו בדיקה' } } = {}) {
+function followups({ confirm = [], questions = [], starts = [], sketches = [], picked = false, lastInbound = iso(T0 - HOUR), approved = '', standdown = false, lead = { business: 'סטודיו בדיקה' } } = {}) {
   const marks = [], sent = [], notes = [];
   let now = T0;
   fu._setDepsForTest({
@@ -114,7 +114,6 @@ function followups({ confirm = [], questions = [], starts = [], sketches = [], p
       async notStarted() { return starts.filter((r) => !r.start_reminded_at); },
       async sketchesWaiting() { return sketches.filter((r) => !r.sketch_reminded_at); },
       async pickedSince() { return picked; },
-      async optedOutSince() { return optedOut; },
       async markOnce(row, col, at) { if (row[col]) return false; row[col] = at; marks.push(col); return true; },
       async lastInbound() { return lastInbound; },
     },
@@ -273,6 +272,7 @@ test('[חדש 39] the opening without "יאללה, מתחילים": 23 hours lat
     [{ welcome_sent_at: iso(T0 - 22 * HOUR) }, null],
     [{ welcome_sent_at: iso(T0 - DAY) }, { status: 'x2_paid' }],
     [{ welcome_sent_at: iso(T0 - DAY), opted_out_at: iso(T0 - HOUR) }, null],
+    [{ welcome_sent_at: iso(T0 - DAY), optout_ask_at: iso(T0 - HOUR) }, null], // "הסר" asked, not answered (24.12)
     [{ welcome_sent_at: iso(T0 - DAY), diva_question_at: iso(T0 - HOUR) }, null],
     [{ welcome_sent_at: iso(T0 - DAY), confirm_wait_at: iso(T0 - HOUR) }, null],
   ]) {
@@ -293,8 +293,38 @@ test('[חדש 39] "הסקיצות מוכנות" two days without a choice: once,
   await out.run();
   assert.deepEqual([out.sent.length, out.notes.length], [0, 1]);
   assert.match(out.notes[0], /מחכות לבחירה שלכם/);
-  for (const x of [followups({ sketches: [row()], picked: true }), followups({ sketches: [row()], optedOut: true })]) {
-    await x.run(); // a choice since, or "הסר" written since: nothing
+  for (const x of [followups({ sketches: [row()], picked: true }), followups({ sketches: [{ ...row(), cancelled_at: iso(T0 - HOUR) }] })]) {
+    await x.run(); // a choice since, or the client cancelled ("ההחזר בוצע"): nothing
+    assert.equal(x.sent.length + x.notes.length, 0);
+  }
+});
+
+test('[חדש 39] outside the window: the approved template (Diva\'s wordings of 24.12), until then Diva', async () => {
+  const start = followups({ starts: [{ business_id: BIZ, phone: PHONE, welcome_sent_at: iso(T0 - DAY) }], lead: null, lastInbound: iso(T0 - 2 * DAY), approved: 'x2_start_reminder' });
+  assert.equal((await start.run()).started, 1);
+  assert.equal(start.notes.length, 0);
+  assert.equal(start.sent[0].via, 'template');
+  assert.equal(start.sent[0].templateName, 'x2_start_reminder');
+  assert.deepEqual(start.sent[0].bodyParams, []);
+  assert.deepEqual(start.sent[0].buttonParams.map((b) => b.value), ['x2:start', 'x2:question']);
+  const row = { business_id: BIZ, phone: PHONE, name: 'דיוה', sketches_ready_at: iso(T0 - 2 * DAY - MIN), sketches_url: 'https://s-1.divdev.co/' };
+  const sk = followups({ sketches: [row], lastInbound: iso(T0 - 3 * DAY), approved: 'x2_sketches_reminder' });
+  assert.equal((await sk.run()).sketches, 1);
+  assert.equal(sk.sent[0].templateName, 'x2_sketches_reminder');
+  assert.deepEqual(sk.sent[0].bodyParams, ['סטודיו בדיקה', 'https://s-1.divdev.co/variation-1', 'https://s-1.divdev.co/variation-2']);
+  assert.deepEqual(sk.sent[0].buttonParams.map((b) => b.value), ['x2s:1', 'x2s:2', 'x2s:extra']);
+  // Another template approved, not this one: Diva, as before.
+  const held = followups({ starts: [{ business_id: BIZ, phone: PHONE, welcome_sent_at: iso(T0 - DAY) }], lead: null, lastInbound: iso(T0 - 2 * DAY), approved: 'x2_confirm_reminder' });
+  await held.run();
+  assert.deepEqual([held.sent.length, held.notes.length], [0, 1]);
+});
+
+test('a paying client\'s "הסר" removes nothing: the sketches reminder goes on; a lead\'s question or a cancel stops the others', async () => {
+  const sketches = [{ business_id: BIZ, phone: PHONE, name: 'דיוה', sketches_ready_at: iso(T0 - 2 * DAY - MIN), sketches_url: 'https://s-1.divdev.co/' }];
+  assert.equal((await followups({ sketches }).run()).sketches, 1);
+  for (const r of [{ optout_ask_at: iso(T0 - HOUR) }, { cancelled_at: iso(T0 - HOUR) }]) {
+    const x = followups({ confirm: [{ business_id: BIZ, phone: PHONE, confirm_wait_at: iso(T0 - DAY - MIN), ...r }] });
+    assert.equal((await x.run()).reminded, 0);
     assert.equal(x.sent.length + x.notes.length, 0);
   }
 });

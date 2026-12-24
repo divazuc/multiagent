@@ -112,11 +112,12 @@ export default [
     ],
   },
   {
-    id: 'x2-33', row: 'filling', name: 'תזכורת יומית ואז "לא מעוניינים": אישור הסרה וסימון בבוסטר',
+    id: 'x2-33', row: 'filling', name: 'תזכורת יומית ואז "לא מעוניינים": השאלה (24.12), "כן, להפסיק", סיום וסימון בבוסטר',
     world: W(), steps: [
       enter(),
       { ...filling, tick: HOUR, booster: EV.materials_daily, expect: { answered: true } },
-      { tap: ['x2:optout', 'לא מעוניינים'], expect: { key: 'X2_OPTED_OUT', booster: 'optOutLead' } },
+      { tap: ['x2:optout', 'לא מעוניינים'], expect: { key: 'X2_OPTOUT_ASK', buttons: ['x2:optyes', 'x2:optno'] } },
+      { tap: ['x2:optyes', 'כן, להפסיק'], expect: { key: 'X2_OPTED_OUT', booster: 'optOutLead' } },
     ],
   },
   {
@@ -159,7 +160,8 @@ export default [
     id: 'x2-38', row: 'opted_out', name: '"הסר" ואז חוזר: עונים כרגיל, "הסר" שוב מקבל אישור',
     world: W(), steps: [
       enter(),
-      { ...filling, tick: HOUR, say: 'הסר', expect: { key: 'X2_OPTED_OUT', booster: 'optOutLead' } },
+      { ...filling, tick: HOUR, say: 'הסר', expect: { key: 'X2_OPTOUT_ASK', buttons: ['x2:optyes', 'x2:optno'] } },
+      { tap: ['x2:optyes', 'כן, להפסיק'], expect: { key: 'X2_OPTED_OUT', booster: 'optOutLead' } },
       { tick: HOUR, say: 'היי', cell: 'hi', expect: { answered: true, back: BACK_PRE } },
       { say: 'הסר', cell: 'double', expect: { key: 'X2_OPTED_OUT' } },
       { tick: HOUR, say: 'בעצם יש לי שאלה על המחיר', cell: 'price', expect: { answered: true, diva: false, back: BACK_PRE } },
@@ -170,7 +172,8 @@ export default [
     id: 'x2-39', row: 'opted_out', name: 'אחרי "הסר": הקלטה, תמונה, כפתור ישן ובקשה לדיוה מקבלים מענה',
     world: W(), steps: [
       enter(),
-      { ...filling, tick: HOUR, say: 'הסר', expect: { key: 'X2_OPTED_OUT' } },
+      { ...filling, tick: HOUR, say: 'הסר', expect: { key: 'X2_OPTOUT_ASK', buttons: ['x2:optyes', 'x2:optno'] } },
+      { tap: ['x2:optyes', 'כן, להפסיק'], expect: { key: 'X2_OPTED_OUT' } },
       { tick: HOUR, voice: 'בעצם התחרטתי, אני כן רוצה להמשיך עם האתר', cell: 'voice', expect: { answered: true } },
       { image: true, cell: 'image', expect: { answered: true } },
       { tick: 11 * MIN, tap: ['x2:start', 'להשלים עכשיו'], cell: 'old', expect: { back: 'link' } },

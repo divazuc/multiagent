@@ -198,9 +198,17 @@ export const X2_CODE_WAIT = 'כבר נשלחו כמה קודים בשעה האח
 
 // "יש לי שאלה"
 export const X2_ASK = `בשמחה. מה השאלה? ${VOICE_LINE}`;
-// "לא מעוניינים" / "הסר" (spec §9 rule 8): no script of Diva's for it — a short
-// confirmation with no question and no buttons, the purge stays on its day.
-export const X2_OPTED_OUT = 'בסדר, הסרתי אתכם ולא אשלח לכם עוד הודעות. מה שמילאתם עד עכשיו יימחק בסוף 30 הימים. אם תרצו לחזור, אפשר לכתוב לי כאן.';
+// "לא מעוניינים" / "הסר" by the stage (Diva 24.12.2026 09:27–09:28, word for word; it overrides the earlier rule):
+//   a lead before payment → asked first. The reminders stop at once, also with no answer (x2-entry.js optout_ask_at);
+//     "כן, להפסיק" → X2_OPTED_OUT and no more messages; "לא, להמשיך" → back where the lead stopped, the reminders too.
+//   a paying client (the first 30 days and a renewing subscription) → never removed (the site is run with Lizi here):
+//     X2_OPTOUT_PAID; "כן, לכתוב לדיוה" → X2_OPTOUT_WRITE, the next message goes to Diva; "לא, להמשיך" → back.
+export const X2_OPTOUT_ASK = 'אני מבינה שאולי זה לא מתאים לכם כרגע. להפסיק לשלוח לכם הודעות ותזכורות?';
+export const X2_OPTOUT_ASK_BUTTONS = [{ id: 'x2:optyes', title: 'כן, להפסיק' }, { id: 'x2:optno', title: 'לא, להמשיך' }];
+export const X2_OPTED_OUT = 'קיבלתי, לא תקבלו ממני יותר הודעות. יום טוב!';
+export const X2_OPTOUT_PAID = 'מכיוון שאתם במנוי פעיל, אני לא יכולה להסיר אתכם מההודעות, כי ניהול האתר שלכם נעשה מולי כאן בוואטסאפ. רוצים לכתוב לדיוה למה ביקשתם להסיר?';
+export const X2_OPTOUT_PAID_BUTTONS = [{ id: 'x2o:diva', title: 'כן, לכתוב לדיוה' }, { id: 'x2o:back', title: 'לא, להמשיך' }];
+export const X2_OPTOUT_WRITE = 'כתבו לי כאן בהודעה אחת, ואעביר לדיוה.';
 
 // "להתחיל מחדש בהמשך" on the last purge warning: no script of Diva's for it —
 // a short confirmation and how to come back, no question and no buttons. "קוד

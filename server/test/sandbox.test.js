@@ -155,11 +155,14 @@ test('reproduced: a question → the list, something the list does not cover goe
   clean(w);
 });
 
-test('reproduced: "לא מעוניינים" → a short confirmation, opted out, marked in Booster once, no line to Diva', async () => {
+test('reproduced: "לא מעוניינים" → the question (Diva 24.12); "כן, להפסיק" → the ending, opted out, marked in Booster once, no line to Diva', async () => {
   const w = await createWorld({ stage: 'questionnaire', start: T0 });
   await w.say('X2-L');
   const notesBefore = w.notes.length;
   assert.equal(await w.say(w.msg.tap('x2:optout', 'לא מעוניינים')), true);
+  assert.equal(w.sent.at(-1).text, texts.X2_OPTOUT_ASK);
+  assert.ok(w.session().optout_ask_at);
+  await w.say(w.msg.tap('x2:optyes', 'כן, להפסיק'));
   assert.equal(w.sent.at(-1).kind, 'text');
   assert.equal(w.sent.at(-1).text, texts.X2_OPTED_OUT);
   assert.ok(w.session().opted_out_at);

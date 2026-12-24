@@ -49,12 +49,14 @@ function world({ optedOut = false, extended = false, on = true, approved = '', l
   const sent = [];
   const notes = [];
   const directions = [];
+  const cancelled = [];
   let now = T0;
   let n = 0;
   const msg = () => (sendOk ? { messages: [{ id: `wamid.${++n}` }] } : { error: { code: 131047 } });
   ob._setDepsForTest({
     now: () => now,
     markDirectionAsked: async (a) => { directions.push(a); },
+    markCancelled: async (a) => { cancelled.push(a); },
     env: { LIZI_X2_REMINDERS: on ? 'on' : '', LIZI_X2_BUSINESS_ID: BIZ, LIZI_X2_TEMPLATES: approved },
     db: {
       async getEvent(id) { if (logDown) throw new Error('down'); return rows.get(id) ?? null; },
@@ -84,7 +86,7 @@ function world({ optedOut = false, extended = false, on = true, approved = '', l
   let ev = 0;
   const push = (key, { params = PARAMS[key], lead = {}, id = `ev-${++ev}` } = {}) =>
     ob.deliverX2Message({ eventId: id, payload: { key, params }, lead: { phone: PHONE, name: 'דיוה', status: 'x2_filling', ...lead } });
-  return { rows, sent, notes, directions, push, setNow: (t) => { now = t; } };
+  return { rows, sent, notes, directions, cancelled, push, setNow: (t) => { now = t; } };
 }
 
 test('off by default: 409 off, nothing sent — Booster keeps its ready message', async () => {
@@ -281,6 +283,27 @@ test('opted out ("הסר" to Lizi): no reminder or purge warning, skipped opted_
   assert.equal(w.sent.length, 0);
   assert.equal((await w.push('x2_paid')).body.status, 'sent');
   assert.equal(w.sent.length, 1);
+});
+
+// "הסר" by the stage (Diva 24.12): asked and not answered yet → paused, a reason Booster does not mark the lead for;
+// a client who cancelled → no reminders either, and "ההחזר בוצע" is what marks it.
+test('"הסר" asked, not answered: reminders skipped opt_out_asked (not opted_out); a cancelled client: skipped cancelled', async () => {
+  for (const why of ['opt_out_asked', 'cancelled']) {
+    const w = world({ optedOut: why, lastInbound: new Date(T0 - 2 * HOUR).toISOString() });
+    for (const key of ['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d1']) {
+      const r = await w.push(key);
+      assert.deepEqual([r.body.status, r.body.reason], ['skipped', why], key);
+    }
+    assert.equal(w.sent.length, 0);
+  }
+});
+
+test('"ההחזר בוצע": the client is marked cancelled (kept on the list, no more reminders)', async () => {
+  const w = world({ lastInbound: new Date(T0 - 2 * HOUR).toISOString() });
+  await w.push('x2_refund_done');
+  assert.equal(w.cancelled.length, 1);
+  assert.equal(w.cancelled[0].phone, PHONE);
+  assert.equal(w.cancelled[0].businessId, BIZ);
 });
 
 // ── "להאריך ב-3 ימים" (decisions 02.12: once per lead) ──────────────────────

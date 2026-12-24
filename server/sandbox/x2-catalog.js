@@ -16,6 +16,11 @@ export const BUTTONS = {
   'x2:code': 'לשלוח קוד חדש',
   'x2:paylink': 'כן, לשלוח קישור',
   'x2:optout': 'לא מעוניינים',
+  // "הסר" by the stage (Diva 24.12): the lead's question, and the paying client's.
+  'x2:optyes': 'כן, להפסיק',
+  'x2:optno': 'לא, להמשיך (ליד)',
+  'x2o:diva': 'כן, לכתוב לדיוה',
+  'x2o:back': 'לא, להמשיך (לקוח משלם)',
   'x2:later': 'להתחיל מחדש בהמשך',
   'x2:extend': 'להאריך ב-3 ימים',
   'x2m:status': 'מה מצב האתר',

@@ -55,11 +55,12 @@ async function load() {
     import('../lib/coexistence.js'), import('../lib/client-mode/eval.js'),
   ]);
   // Modules a branch that is not live yet may add (x2-taps / x2-paycheck: 36765f8c): wired when present.
-  const [taps, paycheck, followups, glitch] = await Promise.all([
+  const [taps, paycheck, followups, glitch, optout] = await Promise.all([
     import('../lib/client-mode/x2-taps.js').catch(() => null), import('../lib/client-mode/x2-paycheck.js').catch(() => null),
     import('../lib/client-mode/x2-followups.js').catch(() => null), import('../lib/client-mode/x2-glitch.js').catch(() => null),
+    import('../lib/client-mode/x2-optout.js').catch(() => null),
   ]);
-  mods = { gate, x2, confirm, menus, sketch, choice, outbox, updates, handler, notify, shadow, playbook, coex, evalMod, taps, paycheck, followups, glitch };
+  mods = { gate, x2, confirm, menus, sketch, choice, outbox, updates, handler, notify, shadow, playbook, coex, evalMod, taps, paycheck, followups, glitch, optout };
   return mods;
 }
 
@@ -291,6 +292,14 @@ export async function createWorld({
     io: io('x2-followups', { standdown: (...a) => m.coex.standdownActive(...a), lookupLead }),
   });
   m.glitch?._setDepsForTest({ now: () => now, io: io('x2-glitch') });
+  // "הסר" of a paying client (Diva 24.12): the real menus and last question of this world.
+  m.optout?._setDepsForTest({
+    now: () => now,
+    io: io('x2-optout', {
+      standdown: (...a) => m.coex.standdownActive(...a), lookupLead, resend,
+      async session(b, p) { const { data } = await db.from('x2_sessions').select('*').eq('business_id', b).eq('phone', p).maybeSingle(); return data ?? null; },
+    }),
+  });
   g._setGlitchForTest?.(null);
   m.updates._setDbForTest(m.updates._realDbWith(db));
   m.updates._setDepsForTest({

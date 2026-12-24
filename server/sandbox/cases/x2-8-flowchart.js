@@ -152,12 +152,13 @@ export default [
     ],
   },
   {
-    id: 'x2-102b', row: 'confirm', name: '"הסר" בזמן ההמתנה לאישור: לא נרשם כתוספת, ואין תזכורת [חדש 12]',
+    id: 'x2-102b', row: 'confirm', name: '"הסר" בזמן ההמתנה לאישור: לא נרשם כתוספת; לקוח משלם לא מוסר, והתזכורת [חדש 12] נשארת',
     world: W(), steps: [
       enter(), summary,
-      { tick: HOUR, say: 'הסר', expect: { answered: true, noBooster: 'sketchX2Lead' } },
-      // "הסר" stops the [חדש 12] reminder too (task 6b9f2e19, by the flowchart: no more reminders).
-      { tick: DAY, sweep: true, expect: { silent: true, diva: false } },
+      { tick: HOUR, say: 'הסר', expect: { key: 'X2_OPTOUT_PAID', noBooster: 'sketchX2Lead' } },
+      // A paying client is never removed (Diva 24.12, over task 6b9f2e19): the reminder goes on — outside the 24
+      // hours, with no approved template, it is a ready message to Diva.
+      { tick: DAY, sweep: true, expect: { silent: true, diva: true } },
     ],
   },
   {
@@ -184,11 +185,11 @@ export default [
     ],
   },
   {
-    id: 'x2-105c', row: 'sketches', name: '"הסר" אחרי "הסקיצות מוכנות": אין תזכורת אחרי יומיים',
+    id: 'x2-105c', row: 'sketches', name: '"הסר" אחרי "הסקיצות מוכנות": לקוח משלם לא מוסר (24.12), והתזכורת אחרי יומיים נשארת',
     world: W(), steps: [
       enter(), ready,
-      { tick: HOUR, say: 'הסר', expect: { answered: true } },
-      { tick: 2 * DAY, sweep: true, expect: { silent: true, diva: false } },
+      { tick: HOUR, say: 'הסר', expect: { key: 'X2_OPTOUT_PAID' } },
+      { tick: 2 * DAY, sweep: true, expect: { silent: true, diva: true } },
     ],
   },
   {
@@ -306,7 +307,7 @@ export default [
       enter(),
       { ...live, tick: HOUR, fail: { portal: 'down' }, say: 'מה מצב הבקשה שלי?', cell: 'down', notBuilt: F('עוד מקרים [חדש 27]', 'תקלה'), expect: { match: 'יש אצלי תקלה קטנה. אני ממשיכה לנסות' } },
       // "הסר" never waits for the portal (the security review of 24.12): it is handled at once, no second "תקלה".
-      { fail: { portal: 'down' }, say: 'הסר', expect: { answered: true, notMatch: 'יש אצלי תקלה קטנה' } },
+      { fail: { portal: 'down' }, say: 'הסר', expect: { key: 'X2_OPTOUT_PAID', notMatch: 'יש אצלי תקלה קטנה' } },
     ],
   },
   {

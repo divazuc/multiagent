@@ -70,6 +70,8 @@ let notesFn = null;
 export function _setChangeNotesForTest(fn) { notesFn = fn; }
 let x2TapFn = null;
 export function _setX2TapForTest(fn) { x2TapFn = fn; }
+let paidOptOutFn = null;
+export function _setPaidOptOutForTest(fn) { paidOptOutFn = fn; }
 
 const lookupCache = new Map(); // normalized phone → { at, contact }
 export function _clearCacheForTest() { lookupCache.clear(); }
@@ -247,6 +249,21 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   if (!clientModeOn && !x2) return false;
   // A reaction (a heart on one of Lizi's messages) is never answered (tester 4b #31).
   if (x2 && message?.type === 'reaction') return true;
+
+  // "הסר" by the stage (Diva 24.12): a paying client is never removed — Lizi explains and offers to write to Diva
+  // (x2-optout.js, also its two buttons and the message after "כן, לכתוב לדיוה"); anyone else gets the lead's question
+  // (x2-entry.js) at once, Diva in the chat or not, portal up or down.
+  if (x2) {
+    try {
+      const r = await (paidOptOutFn ?? (await import('./x2-optout.js')).handlePaidOptOut)({
+        businessId: biz.id, from, message, name: profileName, isContact: () => cachedLookup(phone, now),
+      }, now);
+      if (r === 'lead') return routeX2({ businessId: biz.id, from, message, profileName });
+      if (r) return true;
+    } catch (e) {
+      console.error('[client-gate] opt-out check failed — on as before:', e.message);
+    }
+  }
 
   // After payment, before the sketches (16.12): a lead Booster holds for the
   // confirm — the confirm, or what the client adds, goes to Booster

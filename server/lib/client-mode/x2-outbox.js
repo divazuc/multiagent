@@ -13,8 +13,10 @@
 //   200 { ok, status: 'sent', channel: 'text'|'template', wa_message_id }
 //   200 { ok, status: 'held', channel: 'diva', reason, text }
 //   200 { ok, status: 'skipped', reason }          — nothing went out, and a retry would not change it
-//                                                    (reason 'opted_out': the lead said "הסר" to Lizi — a reminder or a
-//                                                    purge warning never goes out after it; Booster may set contact_opt_out_at)
+//                                                    (reason 'opted_out': the lead answered "כן, להפסיק" to Lizi — a reminder
+//                                                    or a purge warning never goes out after it; Booster may set contact_opt_out_at.
+//                                                    'opt_out_asked': "הסר" asked, not answered — paused, not to be marked.
+//                                                    'cancelled': the client cancelled — kept on the list, no reminders)
 //   409 { ok: false, status: 'off' }               — Lizi does not send these yet: Booster keeps its ready message
 //   502 { ok: false, status: 'failed', reason }    — try again
 //
@@ -210,7 +212,11 @@ Object.assign(X2_MESSAGES, {
     need: [],
     buttons: [],
     template: () => ({ name: 'x2_refund_done', params: [], buttons: [] }),
-    after: ({ businessId, to }) => forgetQuestion(businessId, to),
+    // The client cancelled: kept on the list, but no more of Lizi's reminders about the site (Diva 24.12).
+    after: async ({ businessId, phone, to }) => {
+      forgetQuestion(businessId, to);
+      await (deps.markCancelled ?? (await import('./x2-followups.js')).markCancelled)({ businessId, phone, at: new Date().toISOString() });
+    },
   },
   // Stage 18: Diva's "החיוב נכשל — לעדכן את הלקוח". "לעדכן עכשיו" goes to Diva (x2-taps.js); outside the window the
   // template has that one button ("יש לי שאלה" there would be a lead's button).
@@ -297,12 +303,14 @@ export function _realDbWith(supabase) {
       const { error } = await supabase.from('x2_outbox_log').update({ ...patch, updated_at: new Date().toISOString() }).eq('event_id', eventId);
       if (error) throw error;
     },
-    // The lead said "לא מעוניינים" / "הסר" to Lizi (x2-entry.js). '*' so a
-    // table without the column (the file not run yet) reads as "not opted out".
+    // Why no reminder goes to this phone, or false: 'opted_out' — the lead answered "כן, להפסיק" to Lizi
+    // (x2-entry.js); 'opt_out_asked' — the lead wrote "הסר" and has not answered the question yet (Diva 24.12: the
+    // reminders stop at once, "לא, להמשיך" brings them back — Booster must not mark the lead for it); 'cancelled' — a
+    // client who cancelled ("ההחזר בוצע"). '*' so a table without the columns (the file not run yet) reads as false.
     async optedOut(businessId, phone) {
       const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
       if (error) throw error;
-      return Boolean(data?.opted_out_at);
+      return data?.opted_out_at ? 'opted_out' : data?.optout_ask_at ? 'opt_out_asked' : data?.cancelled_at ? 'cancelled' : false;
     },
     // The lead tapped "להאריך ב-3 ימים" before (x2-entry.js). '*' as above.
     async extended(businessId, phone) {
@@ -439,11 +447,13 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
       attempts = (prior.attempts ?? 1) + 1;
     }
     const base = { event_id: eventId, business_id: businessId, phone, day, key, kind: reminder ? 'reminder' : 'response', created_at: iso, updated_at: iso };
-    if (reminder && await db.optedOut(businessId, phone)) {
-      // Spec §9 rule 8: no reminder or warning after "הסר"; Booster learns why.
-      if (!prior) await db.claim({ ...base, status: 'skipped', reason: 'opted_out' });
-      else await db.mark(eventId, { status: 'skipped', reason: 'opted_out' });
-      return done({ status: 'skipped', reason: 'opted_out' });
+    const quiet = reminder ? await db.optedOut(businessId, phone) : false;
+    if (quiet) {
+      // Spec §9 rule 8: no reminder or warning after "הסר" (asked or answered) or a cancel; Booster learns why.
+      const reason = typeof quiet === 'string' ? quiet : 'opted_out';
+      if (!prior) await db.claim({ ...base, status: 'skipped', reason });
+      else await db.mark(eventId, { status: 'skipped', reason });
+      return done({ status: 'skipped', reason });
     }
     if (reminder && (await db.countToday(businessId, phone, day)) > 0) {
       if (!prior) await db.claim({ ...base, status: 'skipped', reason: 'already_today' });

@@ -134,6 +134,24 @@ export const X2_META_TEMPLATES = {
     example: ['דנה', 'סטודיו דנה לפילאטיס'],
     buttons: qr('מאושר, נצא לדרך', 'רוצים להוסיף משהו'),
   },
+  // [חדש 39] Lizi's two reminders (x2-followups.js), Diva's wordings approved 24.12 09:28 ("כן, להכין"). Written, not
+  // submitted. A lead's reminder carries the opt-out footer like the other lead reminders; the sketches one goes to a
+  // paying client, who is never removed (Diva 24.12), so no footer.
+  // A day after the opening, the questionnaire not started.
+  x2_start_reminder: {
+    category: 'MARKETING',
+    body: 'רק מזכירה שאנחנו עדיין באמצע התהליך, ואפשר להמשיך אותו כאן. עצרנו לפני השאלון, שלוקח כ-5 דקות. מתחילים?',
+    example: [],
+    footer: X2_OPT_OUT_FOOTER,
+    buttons: qr('יאללה, מתחילים', 'יש לי שאלה'),
+  },
+  // Two days after "הסקיצות מוכנות" without a choice. Meta takes no line break inside a variable: one per link.
+  x2_sketches_reminder: {
+    category: 'UTILITY',
+    body: ['שתי הסקיצות של {{1}} מחכות לבחירה שלכם:', 'סקיצה 1: {{2}}', 'סקיצה 2: {{3}}', 'מה בוחרים?'].join('\n'),
+    example: ['סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2'],
+    buttons: qr('סקיצה 1', 'סקיצה 2', 'סקיצה נוספת ב-99 ₪'),
+  },
   // [חדש 18] Booster's x2_site_ready.
   x2_site_ready: {
     category: 'UTILITY',

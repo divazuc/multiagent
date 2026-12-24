@@ -343,10 +343,11 @@ test('fetchXState: signed GET, 404 = not an express client, a state without stat
 });
 
 // ── Lizi's book for express clients (x2-scripts.js, x2-book.js) ──────────────
-test('scripts: the 31 of Diva\'s export, each ends with the voice line (a choice goes out without it), plural, no "אנחנו"', async () => {
+test('scripts: the 31 of Diva\'s export and "optout" (24.12), each ends with the voice line (a choice goes out without it), plural, no "אנחנו"', async () => {
   const { X2_SCRIPTS, scriptOf } = await import('../lib/client-mode/x2-scripts.js');
-  assert.equal(X2_SCRIPTS.length, 31);
-  assert.equal(new Set(X2_SCRIPTS.map((s) => s.id)).size, 31);
+  assert.equal(X2_SCRIPTS.length, 32);
+  assert.equal(new Set(X2_SCRIPTS.map((s) => s.id)).size, 32);
+  assert.equal(texts.withoutVoiceLine(scriptOf('optout').text), texts.X2_OPTOUT_PAID); // Diva's wording of 24.12
   for (const s of X2_SCRIPTS) {
     assert.ok(s.text.endsWith(texts.VOICE_LINE), s.id);
     assert.doesNotMatch(s.text, /אנחנו|חבילות אקספרס/, s.id);

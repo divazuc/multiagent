@@ -33,7 +33,8 @@ export default [
       enter(),
       { ...pay, tick: 20 * HOUR, booster: EV.pay_reminder, expect: { buttons: ['x2:question', 'x2:optout'] } },
       { tap: ['x2:question', 'יש לי שאלה'], expect: { match: 'מה השאלה' } },
-      { tap: ['x2:optout', 'לא מעוניינים'], cell: 'old', expect: { key: 'X2_OPTED_OUT', booster: 'optOutLead' } },
+      { tap: ['x2:optout', 'לא מעוניינים'], cell: 'old', expect: { key: 'X2_OPTOUT_ASK', buttons: ['x2:optyes', 'x2:optno'] } },
+      { tap: ['x2:optyes', 'כן, להפסיק'], expect: { key: 'X2_OPTED_OUT', booster: 'optOutLead' } },
     ],
   },
   {

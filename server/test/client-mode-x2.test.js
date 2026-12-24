@@ -12,6 +12,7 @@ process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
 const gate = await import('../lib/client-mode/gate.js');
 gate._setConfirmWaitForTest(async () => false); // x2-confirm.js has its own tests
 const x2 = await import('../lib/client-mode/x2-entry.js');
+const optout = await import('../lib/client-mode/x2-optout.js');
 const texts = await import('../lib/client-mode/x2-texts.js');
 const { authCodeBody } = await import('../lib/wa-send.js');
 
@@ -25,6 +26,8 @@ const T0 = Date.parse('2026-12-02T10:00:00+02:00');
 const txt = (body, id = crypto.randomUUID()) => ({ id, type: 'text', text: { body } });
 const tap = (id, title) => ({ id: crypto.randomUUID(), type: 'interactive', interactive: { type: 'button_reply', button_reply: { id, title } } });
 
+let lastOptoutDeps = null;
+const optoutDepsOf = () => lastOptoutDeps;
 // One world: the switches, the portal, Booster, the bot's store and WhatsApp.
 function world({ payCheck, x2On = true, clientMode = true, contact = null, lead = null, leadLookupErr = null, leadsBot = false,
   portal = 'ok', sessionErr = null, faq = false, extend = { ok: true, keepUntil: '2026-12-07' }, optOut = { ok: true } } = {}) {
@@ -81,10 +84,27 @@ function world({ payCheck, x2On = true, clientMode = true, contact = null, lead 
     },
   });
 
+  // "הסר" of a paying client (x2-optout.js): the same WhatsApp, Booster and store; the menus off.
+  const resent = [];
+  optout._setDepsForTest(lastOptoutDeps = {
+    now: () => now,
+    menus: { menusOn: () => false },
+    lastQuestion: { openQuestionOf: () => null, KEEP_MS: 7 * 24 * 3600 * 1000 },
+    io: {
+      async sendText({ to, text }) { sent.push({ kind: 'text', to, text }); return { messages: [{}] }; },
+      async sendButtons({ to, text, buttons }) { sent.push({ kind: 'buttons', to, text, buttons }); return { messages: [{}] }; },
+      async resend(q) { resent.push(q); sent.push({ kind: 'buttons', to: FROM, text: q.args.text, buttons: q.args.buttons }); },
+      async notify(text) { notes.push({ kind: 'question', text }); },
+      async standdown() { return false; },
+      async lookupLead() { if (leadLookupErr) throw leadLookupErr; return typeof lead === 'function' ? lead() : lead; },
+      async session(b, p) { return sessions.get(`${b}|${p}`) ?? null; },
+    },
+  });
+
   const say = (message, profileName = 'דיוה צוקר') =>
     gate.routeClientMessage({ phoneNumberId: PNID, from: FROM, message, profileName }, now);
   return {
-    say, sent, notes, codeCalls, clientTurns, sessions, extendCalls, optOutCalls,
+    say, sent, notes, codeCalls, clientTurns, sessions, extendCalls, optOutCalls, resent,
     tick(ms) { now += ms; },
     session: () => sessions.get(`${BIZ}|${PHONE}`),
   };
@@ -494,13 +514,23 @@ test('wantsOptOut: the whole message only', () => {
   for (const t of ['מה קורה אם לא מעוניינים בדומיין?', 'איך מסירים את הלוגו', 'הסר את התמונה מהשאלון', 'שלום', '']) assert.equal(x2.wantsOptOut(t), false, t);
 });
 
-test('conversation: "לא מעוניינים" tap → a short confirmation, opted out, marked in Booster once, no line to Diva; "הסר" again → the confirmation only', async () => {
+// "הסר" by the stage (Diva 24.12.2026 09:27–09:28): a lead is asked first, a paying client is never removed.
+const ASK_IDS = ['x2:optyes', 'x2:optno'];
+test('conversation: a lead\'s "לא מעוניינים" tap → the question; the reminders stop at once; "כן, להפסיק" → the ending, opted out, marked in Booster once; "הסר" again → the ending only', async () => {
   const w = world({ lead: { status: 'x2_filling' } });
   await w.say(txt('X2-L'));
   const notesBefore = w.notes.length;
   assert.equal(await w.say(tap('x2:optout', 'לא מעוניינים')), true);
+  assert.equal(w.sent.at(-1).text, texts.X2_OPTOUT_ASK);
+  assert.deepEqual(w.sent.at(-1).buttons.map((b) => [b.id, b.title]), [['x2:optyes', 'כן, להפסיק'], ['x2:optno', 'לא, להמשיך']]);
+  assert.ok(w.session().optout_ask_at); // no reminders from here, answered or not
+  assert.equal(w.session().opted_out_at, null);
+  assert.equal(w.optOutCalls.length, 0);
+  await w.say(tap('x2:optyes', 'כן, להפסיק'));
   assert.deepEqual(w.sent.at(-1), { kind: 'text', to: FROM, text: texts.X2_OPTED_OUT });
+  assert.equal(texts.X2_OPTED_OUT, 'קיבלתי, לא תקבלו ממני יותר הודעות. יום טוב!');
   assert.ok(w.session().opted_out_at);
+  assert.equal(w.session().optout_ask_at, null);
   assert.deepEqual(w.optOutCalls, [{ phone: PHONE, at: w.session().opted_out_at }]);
   assert.equal(w.notes.length, notesBefore);
   w.tick(60 * 1000);
@@ -513,11 +543,41 @@ test('conversation: "לא מעוניינים" tap → a short confirmation, opte
   assert.ok(w.session().opted_out_at);
 });
 
-test('conversation: Booster cannot mark the opt-out → the client still gets the confirmation, Diva gets one line to mark it by hand', async () => {
+test('conversation: a lead\'s "הסר", then "לא, להמשיך" → back where the lead stopped, the reminders back, nothing marked', async () => {
+  const w = world({ lead: { status: 'x2_filling', business: 'סטודיו בדיקה', requiredMissing: [] } });
+  await w.say(txt('X2-L'));
+  await w.say(tap('x2:start', 'יאללה, מתחילים'));
+  await w.say(txt('הסר'));
+  assert.equal(w.sent.at(-1).text, texts.X2_OPTOUT_ASK);
+  assert.ok(w.session().optout_ask_at);
+  w.tick(60 * 1000);
+  assert.equal(await w.say(tap('x2:optno', 'לא, להמשיך')), true);
+  assert.equal(w.sent.at(-1).kind, 'buttons');
+  assert.match(w.sent.at(-1).text, /^עצרנו בשאלון של סטודיו בדיקה/);
+  assert.equal(w.session().optout_ask_at, null);
+  assert.equal(w.session().opted_out_at, null);
+  assert.equal(w.optOutCalls.length, 0);
+});
+
+test('conversation: a lead who does not answer the question → the reminders stay stopped, the flow answers as usual', async () => {
+  const w = world({ lead: { status: 'x2_filling' } });
+  await w.say(txt('X2-L'));
+  await w.say(txt('הסר'));
+  const asked = w.session().optout_ask_at;
+  assert.ok(asked);
+  w.tick(60 * 1000);
+  await w.say(txt('קוד חדש'));
+  assert.equal(w.sent.at(-1).kind, 'code'); // the process goes on if the lead wants it
+  assert.equal(w.session().optout_ask_at, asked); // still no reminders: only "לא, להמשיך" brings them back
+  assert.equal(w.optOutCalls.length, 0);
+});
+
+test('conversation: Booster cannot mark the opt-out → the lead still gets the ending, Diva gets one line to mark it by hand', async () => {
   const w = world({ lead: { status: 'x2_filling' }, optOut: { ok: false, error: 'timeout' } });
   await w.say(txt('X2-L'));
   const notesBefore = w.notes.length;
   await w.say(txt('הסר'));
+  await w.say(tap('x2:optyes', 'כן, להפסיק'));
   assert.equal(w.sent.at(-1).text, texts.X2_OPTED_OUT);
   assert.ok(w.session().opted_out_at);
   assert.equal(w.notes.length, notesBefore + 1);
@@ -529,12 +589,56 @@ test('conversation: Booster cannot mark the opt-out → the client still gets th
   assert.equal(w.notes.length, notesBefore + 1);
 });
 
-test('conversation: "הסר" as the very first message → the confirmation, no welcome and no code', async () => {
+test('conversation: "הסר" as the very first message → the question, no welcome and no code', async () => {
   const w = world();
   assert.equal(await w.say(txt('הסר')), true);
-  assert.deepEqual(w.sent.map((s) => s.kind), ['text']);
-  assert.equal(w.sent[0].text, texts.X2_OPTED_OUT);
+  assert.deepEqual(w.sent.map((s) => s.kind), ['buttons']);
+  assert.equal(w.sent[0].text, texts.X2_OPTOUT_ASK);
+  assert.deepEqual(w.sent[0].buttons.map((b) => b.id), ASK_IDS);
   assert.equal(w.codeCalls.length, 0);
+});
+
+test('conversation: a paying client\'s "הסר" → never removed: the explanation, "כן, לכתוב לדיוה" → the next message goes to Diva, then back to the open question', async () => {
+  const w = world({ contact: CONTACT, lead: { status: 'x2_sketches_sent' } });
+  assert.equal(await w.say(txt('הסר')), true);
+  assert.equal(w.sent.at(-1).text, texts.X2_OPTOUT_PAID);
+  assert.equal(texts.X2_OPTOUT_PAID, 'מכיוון שאתם במנוי פעיל, אני לא יכולה להסיר אתכם מההודעות, כי ניהול האתר שלכם נעשה מולי כאן בוואטסאפ. רוצים לכתוב לדיוה למה ביקשתם להסיר?');
+  assert.deepEqual(w.sent.at(-1).buttons.map((b) => [b.id, b.title]), [['x2o:diva', 'כן, לכתוב לדיוה'], ['x2o:back', 'לא, להמשיך']]);
+  assert.equal(w.optOutCalls.length, 0);
+  assert.equal(w.clientTurns.length, 0); // not the agent
+  assert.equal(w.session()?.opted_out_at ?? null, null);
+  await w.say(tap('x2o:diva', 'כן, לכתוב לדיוה'));
+  assert.deepEqual(w.sent.at(-1), { kind: 'text', to: FROM, text: 'כתבו לי כאן בהודעה אחת, ואעביר לדיוה.' });
+  const notesBefore = w.notes.length;
+  await w.say(txt('יותר מדי הודעות בזמן האחרון'));
+  assert.equal(w.notes.length, notesBefore + 1);
+  assert.match(w.notes.at(-1).text, /יותר מדי הודעות בזמן האחרון/);
+  assert.equal(w.sent.at(-1).text, texts.X2_WAIT_OK); // no open question, menus off
+  assert.equal(w.clientTurns.length, 0);
+  // the message after that is the client's own again: the agent
+  await w.say(txt('מתי הסקיצות?'));
+  assert.equal(w.clientTurns.length, 1);
+  assert.equal(w.notes.length, notesBefore + 1);
+});
+
+test('conversation: a paying client\'s "לא, להמשיך" → the question open before "הסר", again with its buttons', async () => {
+  const open = { kind: 'buttons', ids: new Set(['x2s:1', 'x2s:2']), args: { text: 'איזו סקיצה?', buttons: [{ id: 'x2s:1', title: 'סקיצה 1' }, { id: 'x2s:2', title: 'סקיצה 2' }] } };
+  const w = world({ contact: CONTACT, lead: { status: 'x2_sketches_sent' } });
+  optout._setDepsForTest({ ...optoutDepsOf(w), lastQuestion: { openQuestionOf: () => open, KEEP_MS: 7 * 24 * 3600 * 1000 } });
+  await w.say(txt('לא מעוניינים'));
+  assert.equal(w.sent.at(-1).text, texts.X2_OPTOUT_PAID);
+  await w.say(tap('x2o:back', 'לא, להמשיך'));
+  assert.deepEqual(w.resent, [open]);
+  assert.equal(w.sent.at(-1).text, 'איזו סקיצה?');
+  assert.equal(w.notes.length, 0);
+});
+
+test('conversation: a client who cancelled ("ההחזר בוצע") is not paying: "הסר" gets the lead\'s question', async () => {
+  const w = world({ contact: CONTACT, lead: { status: 'x2_paid' } });
+  w.sessions.set(`${BIZ}|${PHONE}`, { business_id: BIZ, phone: PHONE, created_at: new Date(T0).toISOString(), welcome_sent_at: new Date(T0).toISOString(), cancelled_at: new Date(T0).toISOString() });
+  await w.say(txt('הסר'));
+  assert.equal(w.sent.at(-1).text, texts.X2_OPTOUT_ASK);
+  assert.equal(w.clientTurns.length, 0);
 });
 
 // ── "להאריך ב-3 ימים" on the last purge warning (decisions 02.12) ───────────

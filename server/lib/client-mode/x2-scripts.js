@@ -6,6 +6,8 @@
 // By hand, Diva's decisions of 23.12: [cancel] buttons "כן, לבטל" · "להמשיך עם האתר";
 // [refund-yes] her wording of 22:10 (14 days, no question); [quota] the pack is valid 60 days from the payment
 // (her wording of 17.12, later than "נשמרת עד שמנצלים אותה" of 02.12).
+// By hand, Diva's rule of 24.12 09:27–09:28: [optout] a paying client who asks to stop the messages is never removed
+// (the whole "הסר" is answered by code, x2-optout.js; the script is for the same wish in other words).
 
 export const X2_SCRIPTS = Object.freeze([
   {
@@ -278,6 +280,15 @@ export const X2_SCRIPTS = Object.freeze([
     "buttons": [
       "כן, אספר",
       "לא, מחכים"
+    ]
+  },
+  {
+    "id": "optout",
+    "when": "לקוח במנוי פעיל מבקש להפסיק לקבל הודעות או להסיר אותו",
+    "text": "מכיוון שאתם במנוי פעיל, אני לא יכולה להסיר אתכם מההודעות, כי ניהול האתר שלכם נעשה מולי כאן בוואטסאפ. רוצים לכתוב לדיוה למה ביקשתם להסיר?\nאפשר גם לכתוב או להקליט הודעה קולית.",
+    "buttons": [
+      "כן, לכתוב לדיוה",
+      "לא, להמשיך"
     ]
   },
   {

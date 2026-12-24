@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { X2_META_TEMPLATES, metaPayload, varCount } from '../lib/client-mode/x2-templates.js';
 import { X2_MESSAGES } from '../lib/client-mode/x2-outbox.js';
-import { X2_BUTTONS, X2_SITE_FIX } from '../lib/client-mode/x2-texts.js';
+import { X2_BUTTONS, X2_SITE_FIX, WELCOME_BUTTONS } from '../lib/client-mode/x2-texts.js';
 
 // Several buttons share one reply id (x2:start), so check title → id, which is unique.
 const idOf = Object.fromEntries(Object.values(X2_BUTTONS).map((b) => [b.title, b.id]));
@@ -14,7 +14,7 @@ const sample = {
   state: 'queued', units: 1, left: 9, pay_url: 'https://pay', until: '2027-02-14T21:59:59.000Z', addon: 'סקיצה נוספת',
 };
 // A title that two buttons share: "יש לי תיקונים" under "האתר מוכן" is its own id (x2w:fix), not the sketch's.
-const idOfIn = { x2_site_ready: { [X2_SITE_FIX.title]: X2_SITE_FIX.id } };
+const idOfIn = { x2_site_ready: { [X2_SITE_FIX.title]: X2_SITE_FIX.id }, x2_start_reminder: { [WELCOME_BUTTONS[0].title]: WELCOME_BUTTONS[0].id } };
 const sent = [];
 // x2_diva_answered has no template (the stage's buttons change): outside the window it waits for Diva.
 for (const def of Object.values(X2_MESSAGES).filter((d) => d.template)) {
@@ -37,6 +37,9 @@ for (const extra of [{ yearly: true }, { pack: true }]) {
 sent.push(X2_MESSAGES.x2_addon_paid.template({ ...sample, pack: true }));
 // [חדש 12], sent by x2-followups.js (not a Booster event): its params and buttons as there.
 sent.push({ name: 'x2_confirm_reminder', params: ['דנה', 'סטודיו'], buttons: [X2_BUTTONS.confirmStart, X2_BUTTONS.addMore].map((b) => ({ sub_type: 'quick_reply', value: b.id })) });
+// [חדש 39], sent by x2-followups.js (Diva's wordings of 24.12): the opening's buttons, and the sketches' three.
+sent.push({ name: 'x2_start_reminder', params: [], buttons: WELCOME_BUTTONS.map((b) => ({ sub_type: 'quick_reply', value: b.id })) });
+sent.push({ name: 'x2_sketches_reminder', params: ['סטודיו', 'https://u/variation-1', 'https://u/variation-2'], buttons: [X2_BUTTONS.sketch1, X2_BUTTONS.sketch2, X2_BUTTONS.sketchExtra].map((b) => ({ sub_type: 'quick_reply', value: b.id })) });
 
 test('every approved template is sent, and only approved ones', () => {
   assert.deepEqual([...new Set(sent.map((s) => s.name))].sort(), Object.keys(X2_META_TEMPLATES).sort());
@@ -64,7 +67,9 @@ test('Meta limits: names, button titles, footer, example per variable', () => {
     if (t.footer) assert.ok(t.footer.length <= 60);
     assert.equal(t.example.length, varCount(t.body), name);
     assert.doesNotMatch(t.body, /^\{\{|\}\}$/, `${name}: a variable at the start or end`);
-    assert.doesNotMatch(t.body, /אנחנו|חבילות אקספרס/);
+    // "שאנחנו עדיין באמצע התהליך" is Diva's own wording of x2_start_reminder (approved 24.12 09:28).
+    if (name !== 'x2_start_reminder') assert.doesNotMatch(t.body, /אנחנו|חבילות אקספרס/);
+    else assert.doesNotMatch(t.body, /חבילות אקספרס/);
     const p = metaPayload(name);
     assert.equal(p.language, 'he');
   }

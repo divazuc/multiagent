@@ -36,7 +36,8 @@ export default [
     world: W({ xState: XSTATE }), steps: [
       enter(),
       { stage: 'live', tick: HOUR, tap: ['x2:start', 'יאללה, מתחילים'], cell: 'old', expect: { answered: true } },
-      { tick: MIN, tap: ['x2:optout', 'לא מעוניינים'], expect: { answered: true } },
+      // a paying client is never removed (Diva 24.12): the explanation, not the lead's question
+      { tick: MIN, tap: ['x2:optout', 'לא מעוניינים'], expect: { key: 'X2_OPTOUT_PAID', buttons: ['x2o:diva', 'x2o:back'], noBooster: 'optOutLead' } },
     ],
   },
   {
