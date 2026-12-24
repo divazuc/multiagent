@@ -183,3 +183,67 @@ test('requestOfReadyEvent: only x2_change_ready events', () => {
   assert.equal(T.requestOfReadyEvent('x2:lead1:x2_change_ready:req9'), 'req9');
   assert.equal(T.requestOfReadyEvent('x2:lead1:x2_request_received:req9'), null);
 });
+
+// ── "האתר מוכן" answered → Booster /api/bot/x2/site (e4ac1a51, 24.12) ─────────────────────────
+function setupSite({ site, last = null } = {}) {
+  const w = { sent: [], saved: [], notes: [], skipped: [], changes: [], sites: [] };
+  T._setDepsForTest({ now: () => Date.parse('2026-12-22T12:00:00Z'), io: {
+    standdown: async () => false,
+    sendText: async (m) => { w.sent.push(m); return { messages: [{ id: 'wamid.out' }] }; },
+    saveOut: async (r) => { w.saved.push(r); },
+    notify: async (t) => { w.notes.push(t); },
+    skipUnsure: async (...a) => { w.skipped.push(a); },
+    readyRequest: async () => null,
+    sendChange: async (b) => { w.changes.push(b); return { ok: true }; },
+    sendSite: async (b) => { w.sites.push(b); return site(b); },
+    lastRow: async () => last,
+  } });
+  return w;
+}
+
+test('"כן, להעלות": Booster took it (or took it before) → the approved answer, no line from Lizi', async () => {
+  for (const r of [{ ok: true }, { ok: false, error: 'already_answered' }]) {
+    const w = setupSite({ site: () => r });
+    assert.equal(await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2w:up', messageId: 'wamid.tap' }), 'x2w:up');
+    assert.deepEqual(w.sites, [{ phone: PHONE, action: 'publish', messageId: 'wamid.tap' }]);
+    assert.equal(w.changes.length, 0);
+    assert.equal(w.sent[0].text, SKETCH_FAILED);
+    assert.equal(w.notes.length, 0);
+  }
+});
+
+test('"כן, להעלות": Booster did not take it → the same answer and Lizi\'s line to Diva', async () => {
+  for (const site of [() => ({ ok: false, error: 'not_ready' }), () => { throw new Error('boom'); }]) {
+    const w = setupSite({ site });
+    await T.handleX2Tap({ businessId: BIZ, from: FROM, phone: PHONE, tap: 'x2w:up', name: 'נועה' });
+    assert.equal(w.sent[0].text, SKETCH_FAILED);
+    assert.equal(w.notes.length, 1);
+    assert.match(w.notes[0], /נועה.*להעלות/);
+  }
+});
+
+test('"יש לי תיקונים": the text after "מה לשנות?" → Booster notes, the short thanks, no line; not taken → the line', async () => {
+  const last = { direction: 'out', handled: 'x2_site_fix:', created_at: NOW_ISO };
+  const w = setupSite({ site: () => ({ ok: true, action: 'notes', task_id: 't1', queued: true }), last });
+  assert.equal(await T.handleChangeNotes({ businessId: BIZ, from: FROM, phone: PHONE, message: textMsg('להגדיל את הלוגו') }), true);
+  assert.deepEqual(w.sites, [{ phone: PHONE, action: 'notes', text: 'להגדיל את הלוגו', messageId: 'wamid.in' }]);
+  assert.equal(w.changes.length, 0);
+  assert.equal(w.notes.length, 0);
+  assert.equal(w.sent[0].text, SKETCH_FAILED);
+  assert.deepEqual(w.saved.map((r) => r.direction), ['in', 'out']);
+
+  for (const site of [() => ({ ok: false, error: 'timeout' }), () => ({ ok: false, error: 'already_answered' })]) {
+    const d = setupSite({ site, last });
+    assert.equal(await T.handleChangeNotes({ businessId: BIZ, from: FROM, phone: PHONE, message: textMsg('להגדיל את הלוגו'), name: 'נועה' }), true);
+    assert.equal(d.notes.length, 1);
+    assert.match(d.notes[0], /נועה.*תיקונים לאתר[\s\S]*להגדיל את הלוגו/);
+    assert.equal(d.sent[0].text, SKETCH_FAILED);
+  }
+});
+
+test('the address after "יש לנו כתובת" still goes to Diva only, never to Booster\'s /site', async () => {
+  const w = setupSite({ site: () => ({ ok: true }), last: { direction: 'out', handled: 'x2_address:', created_at: NOW_ISO } });
+  assert.equal(await T.handleChangeNotes({ businessId: BIZ, from: FROM, phone: PHONE, message: textMsg('example.com') }), true);
+  assert.equal(w.sites.length, 0);
+  assert.equal(w.notes.length, 1);
+});

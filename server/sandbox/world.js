@@ -172,6 +172,13 @@ export async function createWorld({
     changed.add(key);
     return { ok: true };
   });
+  // "האתר מוכן" answers (POST /api/bot/x2/site, Booster e4ac1a51): one answer per lead. Diva's line is Booster's own.
+  let siteAnswer = null;
+  const sendSite = boosterCall('sendX2Site', (args = {}) => {
+    if (siteAnswer) return { ok: false, error: 'already_answered' };
+    siteAnswer = args.action;
+    return { ok: true, action: args.action, ...(args.action === 'notes' ? { task_id: 'site-notes', queued: true } : {}) };
+  });
 
   // ── portal ──
   let codes = 0;
@@ -224,6 +231,7 @@ export async function createWorld({
     io: io('x2-taps', {
       standdown: (...a) => m.coex.standdownActive(...a),
       sendChange,
+      sendSite,
       async readyRequest(businessId, phone, waMessageId) {
         const { data } = await db.from('x2_outbox_log').select('event_id, key')
           .eq('business_id', businessId).eq('phone', phone).eq('wa_message_id', waMessageId).maybeSingle();

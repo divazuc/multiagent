@@ -186,14 +186,29 @@ export async function sendX2RequestChoice({ phone, requestId = null, choice }) {
 export const CHANGE_TIMEOUT_MS = 8000;
 
 export async function sendX2Change({ phone, requestId = null, action, text = null, messageId = null }) {
+  return postX2Answer('change', { phone, requestId, action, text, messageId });
+}
+
+// "האתר מוכן" answered (Booster e4ac1a51, 24.12): "כן, להעלות" / the text after "יש לי תיקונים" go to Booster, which sends
+// Diva the line itself (publish) or opens one fix task (notes). The same shape as /change, without a request id.
+//   POST /api/bot/x2/site
+//   body { phone_norm: '05XXXXXXXX', action: 'publish' | 'notes', text?, message_id? }
+//   → 200 { ok: true, action, repeat?, task_id?, queued? }
+//   → 409 { error: 'already_answered' | 'not_ready' } · 404 { error: 'not_found' } · 400 / 401 { error } · 500 { error: 'retry' }
+// NEVER throws — resolves { ok:true } | { ok:false, error }.
+export async function sendX2Site({ phone, action, text = null, messageId = null }) {
+  return postX2Answer('site', { phone, requestId: undefined, action, text, messageId });
+}
+
+async function postX2Answer(path, { phone, requestId, action, text, messageId }) {
   if (!process.env.BOOSTER_BOT_LOOKUP_SECRET) return { ok: false, error: 'not_configured' };
   const phoneNorm = normalizeIlPhone(phone);
   if (!phoneNorm) return { ok: false, error: 'bad_phone' };
   try {
-    const res = await fetch(`${BASE()}/api/bot/x2/change`, {
+    const res = await fetch(`${BASE()}/api/bot/x2/${path}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
-      body: JSON.stringify({ phone_norm: phoneNorm, request_id: requestId, action, ...(text ? { text } : {}), ...(messageId ? { message_id: messageId } : {}) }),
+      body: JSON.stringify({ phone_norm: phoneNorm, ...(requestId !== undefined ? { request_id: requestId } : {}), action, ...(text ? { text } : {}), ...(messageId ? { message_id: messageId } : {}) }),
       signal: AbortSignal.timeout(CHANGE_TIMEOUT_MS),
     });
     const data = await res.json().catch(() => ({}));

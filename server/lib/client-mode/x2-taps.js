@@ -13,8 +13,10 @@
 //     "יש הערה"     (x2c:note)      → "מה לשנות באתר?"
 //
 //   under "האתר מוכן" (Booster's x2_site_ready, [חדש 18]):
-//     "כן, להעלות"     (x2w:up)       → "העברתי לדיוה" and Diva a line "לאשר עלייה" (Booster does not take it yet)
-//     "יש לי תיקונים"  (x2w:fix)      → [חדש 15] "מה לשנות?"; the next text goes to Diva with the approved short thanks
+//     "כן, להעלות"     (x2w:up)       → to Booster (/api/bot/x2/site, action publish; Booster sends Diva the line) →
+//                                      "העברתי לדיוה"; Booster did not take it → the same answer and Lizi's line to Diva
+//     "יש לי תיקונים"  (x2w:fix)      → [חדש 15] "מה לשנות?"; the next text goes to Booster as the notes (one fix task
+//                                      there) with the approved short thanks; Booster did not take it → Lizi's line to Diva
 //   the address, after the sketch is approved (x2-sketch.js, stage 12):
 //     "יש לנו כתובת"   (x2n:own)      → [חדש 17] "מה הכתובת?"; the next text goes to Diva, as above
 //     "כתובת חדשה" / "כתובת חינם"     → "העברתי לדיוה" and Diva a line with the choice
@@ -78,9 +80,10 @@ async function io() {
   const { notifyDiva, KIND } = await import('./notify.js');
   const { supabase } = await import('../supabase.js');
   const { standdownActive } = await import('../coexistence.js');
-  const { sendX2Change } = await import('../booster-client.js');
+  const { sendX2Change, sendX2Site } = await import('../booster-client.js');
   return {
     sendChange: sendX2Change,
+    sendSite: sendX2Site,
     // The request of the "השינוי מוכן" the button was on (x2_outbox_log); null → Booster takes the lead's one ready request.
     async readyRequest(businessId, phone, waMessageId) {
       const { data, error } = await supabase.from('x2_outbox_log').select('event_id, key')
@@ -126,6 +129,11 @@ export async function handleX2Tap({ businessId, from, phone, tap, name = null, c
     const r = await out.sendChange({ phone, requestId, action: 'publish', messageId }).catch(() => ({ ok: false }));
     if (r?.ok || r?.error === 'already_answered') tell = null;
   }
+  if (tap === B.siteUp.id && out.sendSite) {
+    // "כן, להעלות" goes to Booster, which sends Diva the line itself; taken (or taken before) → no line from Lizi.
+    const r = await out.sendSite({ phone, action: 'publish', messageId }).catch(() => ({ ok: false }));
+    if (r?.ok || r?.error === 'already_answered') tell = null;
+  }
   const sent = await out.sendText({ to: from, text: a.text, businessId });
   await out.saveOut({
     business_id: businessId, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
@@ -152,8 +160,12 @@ export async function handleChangeNotes({ businessId, from, phone, message, name
     if (now - Date.parse(last.created_at) > NOTES_WINDOW_MS) return false;
     if (await out.standdown(from, { businessId }).catch(() => false)) return false;
     if (mark) {
-      // [חדש 15] under "האתר מוכן", [חדש 17]: Booster takes neither yet — the words go to Diva, the client the short thanks.
-      await out.notify(`${name ?? 'לקוח/ה'} (…${String(from).slice(-4)}) ${MARKS[mark]}:\n${text.slice(0, 1000)}`);
+      // [חדש 15] under "האתר מוכן": the words go to Booster as the notes (one fix task, Diva's line is Booster's).
+      // Not taken, and [חדש 17] (Booster does not take the address yet): the words go to Diva. The client: the short thanks.
+      const r = mark === 'x2_site_fix:' && out.sendSite
+        ? await out.sendSite({ phone, action: 'notes', text, messageId: message.id ?? null }).catch(() => ({ ok: false }))
+        : null;
+      if (!r?.ok) await out.notify(`${name ?? 'לקוח/ה'} (…${String(from).slice(-4)}) ${MARKS[mark]}:\n${text.slice(0, 1000)}`);
       const row = { business_id: businessId, session_id: from, message_type: 'text', client_refs: null, handled: 'client_mode' };
       await out.saveOut({ ...row, direction: 'in', wa_message_id: message.id ?? null, text }).catch(() => {});
       const sent = await out.sendText({ to: from, text: SKETCH_FAILED, businessId });

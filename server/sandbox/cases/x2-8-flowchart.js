@@ -230,6 +230,31 @@ export default [
     ],
   },
   {
+    id: 'x2-141', row: 'live', name: '"האתר מוכן" ואז "כן, להעלות": נרשם בבוסטר ו"תודה! העברתי לדיוה", בלי שורה מליזי',
+    world: W(), steps: [
+      enter(),
+      { stage: 'building', tick: HOUR, booster: ['x2_site_ready', { name: 'דיוה', business: 'עסק בדיקה', url: SKETCH_URL }], expect: { titles: ['כן, להעלות', 'יש לי תיקונים'] } },
+      { tap: ['x2w:up', 'כן, להעלות'], expect: { text: 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.', booster: 'sendX2Site', diva: false } },
+    ],
+  },
+  {
+    id: 'x2-142', row: 'live', name: '"האתר מוכן", "יש לי תיקונים" ואז התיקונים: לבוסטר, "תודה! העברתי לדיוה", בלי שורה מליזי',
+    world: W(), steps: [
+      enter(),
+      { stage: 'building', tick: HOUR, booster: ['x2_site_ready', { name: 'דיוה', business: 'עסק בדיקה', url: SKETCH_URL }], expect: { titles: ['כן, להעלות', 'יש לי תיקונים'] } },
+      { tap: ['x2w:fix', 'יש לי תיקונים'], expect: { match: 'מה לשנות' } },
+      { say: 'להגדיל את הלוגו בראש הדף', expect: { text: 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.', booster: 'sendX2Site', diva: false } },
+    ],
+  },
+  {
+    id: 'x2-143', row: 'live', name: '"כן, להעלות" כשבוסטר למטה: אותה תשובה ושורה אלייך',
+    world: W(), steps: [
+      enter(),
+      { stage: 'building', tick: HOUR, booster: ['x2_site_ready', { name: 'דיוה', business: 'עסק בדיקה', url: SKETCH_URL }], expect: { titles: ['כן, להעלות', 'יש לי תיקונים'] } },
+      { fail: { booster: 'down' }, tap: ['x2w:up', 'כן, להעלות'], cell: 'down', expect: { text: 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.', booster: 'sendX2Site', diva: true } },
+    ],
+  },
+  {
     id: 'x2-109', row: 'live', name: 'בקשת עדכון [חדש 20]: "עד 5 שינויים בבקשה", רשימה ו"כן, לבצע" · "לתקן את הרשימה"',
     world: W(), steps: [
       enter(),
