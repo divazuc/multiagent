@@ -437,10 +437,16 @@ test('conversation: any other text → the reminder with the stage line; the sec
   const s = texts.whereStopped({ place: 'start' });
   assert.deepEqual(w.sent.at(-1), { kind: 'buttons', to: FROM, text: `${texts.REMIND_OPENING}\n${s.text}`, buttons: s.buttons });
   assert.equal(w.notes.length, 0);
+  // a second text within a minute is part of the same burst: one answer (flowchart 23.12, x2-119)
+  const n = w.sent.length;
+  await w.say(txt('רגע'));
+  assert.equal(w.sent.length, n);
+  w.tick(2 * 60 * 1000);
   await w.say(txt('😀'));
   assert.equal(w.sent.at(-1).text, texts.X2_STUCK);
   assert.deepEqual(w.sent.at(-1).buttons.map((b) => b.id), [s.buttons[0].id, 'x2:question', 'x2q:diva']);
   assert.equal(w.notes.length, 0);
+  w.tick(2 * 60 * 1000);
   await w.say(txt('שלום'));
   assert.equal(w.sent.at(-1).text, texts.X2_STUCK);
   assert.equal(w.notes.length, 1);

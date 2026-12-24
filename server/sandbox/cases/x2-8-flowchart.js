@@ -249,7 +249,7 @@ export default [
     id: 'x2-111', row: 'live', name: 'תמונה אחרי המנוי: נשמרת ושואלים לאן',
     world: W(), steps: [
       enter(),
-      { ...live, tick: HOUR, image: true, cell: 'image', notBuilt: F('עוד מקרים', 'תמונה אחרי המנוי: נשמרת ושואלים לאן'), expect: { answered: true, match: 'לאן|איפה' } },
+      { ...live, tick: HOUR, image: true, cell: 'image', viaAgent: true, expect: { answered: true, match: 'לאן|איפה' } },
     ],
   },
   {

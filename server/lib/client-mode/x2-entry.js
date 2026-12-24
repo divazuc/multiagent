@@ -639,7 +639,8 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   const what = (text || `(${message?.type ?? 'הודעה'})`).slice(0, 300);
   // Several messages in a row (flowchart 23.12, x2-119): the reminder just sent answers them all — no second one, and
   // it is not a second unclear message ([חדש 25] is for one written after the reminder was read).
-  if (recent && row.unclear_count > 0 && now - Date.parse(row.last_unsure_at) < BURST_MS) return 'burst';
+  // Text only: a voice note or a photo right after still gets its answer.
+  if (message?.type === 'text' && recent && row.unclear_count > 0 && now - Date.parse(row.last_unsure_at) < BURST_MS) return 'burst';
   if (recent && row.unclear_count === -1) {
     row.unclear_count = 0;
     await save();
