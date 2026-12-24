@@ -169,3 +169,14 @@ node sandbox/real/paid-by-hand.mjs                                          # cu
 LIZI_SERVER_DIR=<old>/server node sandbox/real/paid-by-hand.mjs --expect-fail   # before c1fd019: 6/6 fail (welcome on "היי", questionnaire link + code on the button), exit 0
 ```
 Only this script honours `LIZI_SERVER_DIR`; matrix / mismatch / path still load the handler's test seams from this worktree.
+
+## A cancel after N days, with real dates on both sides (`refund-days.mjs`, task 315f7bcd)
+
+```
+node sandbox/real/refund-days.mjs        # 3 kinds of client × 29 / 30 / 31 / 45 days → out/refund-days.json, exit 1 on a failed cell
+```
+
+Booster's `paid_at` and `first_payment_at` are moved back BEFORE the bridge round, so Booster computes the refund date
+itself (lead-view.ts, first payment + 30 days) and the portal gets it. Moving only `paid_at` after the payment (as the
+full path once did) leaves the portal's date of the payment day: `first_payment_at` wins. 25.12: 12/12 — a full refund
+only at 29 days; at 30, 31 and 45 never, nor ever for a client paid by hand whom the portal does not know.
