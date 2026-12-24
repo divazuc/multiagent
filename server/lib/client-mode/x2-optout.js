@@ -15,7 +15,7 @@
 // "write to Diva" state live in this process only: after a restart the next message goes on as any other.
 
 import { normalizeIlPhone } from '../booster-client.js';
-import { PAID_STATUSES, X2_PREPAID_STATUSES, isOptOut } from './x2-entry.js';
+import { X2_PREPAID_STATUSES, isOptOut, payingLead } from './x2-entry.js';
 import { X2_OPTOUT_PAID, X2_OPTOUT_PAID_BUTTONS, X2_OPTOUT_WRITE, X2_WAIT_OK, stageOf } from './x2-texts.js';
 
 export const WRITE_MS = 24 * 3600 * 1000; // "כן, לכתוב לדיוה" waits a day for the message
@@ -59,9 +59,11 @@ export async function isPaying({ businessId, from, phone, isContact }, out) {
     if ((await out.session(businessId, phone))?.cancelled_at) return false;
   } catch (e) { console.error('[x2-optout] session read failed:', e.message); }
   try {
-    const status = (await out.lookupLead(from))?.status ?? null;
-    if (PAID_STATUSES.has(status)) return true;
-    if (X2_PREPAID_STATUSES.has(status) || status === 'x2_purged') return false;
+    const lead = await out.lookupLead(from);
+    const status = lead?.status ?? null;
+    // x2_cancelled is served to its period's end, x2_payment_failed / x2_down too: still paying (payingLead).
+    if (payingLead(lead)) return true;
+    if (X2_PREPAID_STATUSES.has(status) || ['x2_purged', 'x2_refund', 'x2_closed'].includes(status)) return false;
   } catch (e) { console.error('[x2-optout] lead lookup failed:', e.message); }
   try { return Boolean(await isContact?.()); } catch { return false; }
 }

@@ -264,6 +264,24 @@ test('"לא, להמשיך" (an old lead message) from a paying client → back t
   assert.equal(await optout.handlePaidOptOut({ businessId: BIZ, from: FROM, message: tap('x2:optno', 'לא, להמשיך') }), 'lead');
 });
 
+// Real environment r2-e (24.12): x2_cancelled (served to its period's end) unknown to the portal got the questionnaire.
+test('"לא, להמשיך" — x2_cancelled / x2_payment_failed / x2_down are still paying; refund and closed are not', async () => {
+  const cases = { x2_cancelled: true, x2_payment_failed: true, x2_down: true, x2_refund: 'lead', x2_closed: 'lead' };
+  for (const [status, want] of Object.entries(cases)) {
+    const sent = [];
+    optout._setDepsForTest({
+      menus: { menusOn: () => false },
+      lastQuestion: { openQuestionOf: () => null, KEEP_MS: 1 },
+      io: {
+        async sendText({ text }) { sent.push(text); }, async sendButtons({ text }) { sent.push(text); },
+        async resend() {}, async notify() {}, async standdown() { return false; },
+        async lookupLead() { return { status }; }, async session() { return null; },
+      },
+    });
+    assert.equal(await optout.handlePaidOptOut({ businessId: BIZ, from: FROM, message: tap('x2:optno', 'לא, להמשיך') }), want, status);
+  }
+});
+
 // ── the code: promised only when the portal gives one ───────────────────────
 let lastX2Deps = null;
 const x2Deps = () => lastX2Deps;
