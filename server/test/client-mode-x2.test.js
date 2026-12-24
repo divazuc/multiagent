@@ -58,7 +58,8 @@ function world({ payCheck, x2On = true, clientMode = true, contact = null, lead 
 
   x2._setDbForTest({
     async getSession(b, p) { if (sessionErr) throw sessionErr; return sessions.get(`${b}|${p}`) ?? null; },
-    async saveSession(row) { sessions.set(`${row.business_id}|${row.phone}`, { ...row }); },
+    // an upsert keeps the columns the row does not carry (confirmed_at …), as Supabase does
+    async saveSession(row) { const k = `${row.business_id}|${row.phone}`; sessions.set(k, { ...(sessions.get(k) ?? {}), ...row }); },
   });
   x2._setDepsForTest({
     now: () => now,
@@ -793,6 +794,12 @@ async function welcomedYesterday(w) {
   w.tick(10 * 3600 * 1000);
 }
 
+// A lead that pays AFTER the welcome: Booster's status flips from checkout to the paid one.
+function paysLater(status) {
+  const st = { v: 'x2_checkout' };
+  return { lead: () => ({ status: st.v }), flip: () => { st.v = status; } };
+}
+
 test('wantsResume / wantsEdit: the site button and close wordings, never a price or cancel question', () => {
   for (const t of [SITE_TEXT, 'אני רוצה להמשיך', 'איך חוזרים לשאלון?', 'אפשר קישור לתשלום', 'רוצה לשלם', 'הקישור לא עובד',
     'אני רוצה לחזור לשאלון', 'אפשר לעדכן תשובה בשאלון?']) assert.equal(x2.wantsResume(t), true, t);
@@ -879,10 +886,12 @@ test('come back: "קוד חדש" a day later, the code long expired → the link
 });
 
 test('come back: after payment → the site status (key status), no questionnaire link', async () => {
-  const w = world({ lead: { status: 'x2_sketching' } });
+  const p = paysLater('x2_sketching');
+  const w = world({ lead: p.lead });
   menusMod._setDepsForTest({ fetchXState: async () => ({ status: 'x2_sketching', stage: 3, business_name: 'סטודיו בדיקה' }) });
   try {
     await welcomedYesterday(w);
+    p.flip();
     await w.say(txt(SITE_TEXT));
     const reply = w.sent.at(-1);
     assert.equal(reply.text, texts.paidStatusText({ status: 'x2_sketching', stage: 3, business_name: 'סטודיו בדיקה' }));
@@ -891,14 +900,16 @@ test('come back: after payment → the site status (key status), no questionnair
   } finally { menusMod._setDepsForTest(null); }
 });
 
-test('come back: after payment, no state from the portal → the "not sure" question and a line to Diva', async () => {
-  const w = world({ lead: { status: 'x2_paid' } });
+test('come back: after payment, the portal does not know the phone → the site status from Booster, no questionnaire', async () => {
+  const p = paysLater('x2_paid');
+  const w = world({ lead: p.lead });
   menusMod._setDepsForTest({ fetchXState: async () => null });
   try {
     await welcomedYesterday(w);
+    p.flip();
     await w.say(txt(SITE_TEXT));
-    assert.equal(w.sent.at(-1).text, texts.X2_UNKNOWN_MSG);
-    assert.equal(w.notes.at(-1).kind, 'question');
+    assert.equal(w.sent.at(-1).text, texts.paidStatusText({ status: 'x2_paid' }));
+    assert.equal(w.codeCalls.length, 1);
   } finally { menusMod._setDepsForTest(null); }
 });
 
@@ -971,10 +982,12 @@ test('paid claim: a lead that never reached the payment (questionnaire not compl
 });
 
 test('paid claim: Booster has the payment → the site status, nothing pending', async () => {
-  const w = world({ lead: { status: 'x2_paid' } });
+  const p = paysLater('x2_paid');
+  const w = world({ lead: p.lead });
   menusMod._setDepsForTest({ fetchXState: async () => ({ status: 'x2_paid', stage: 3, business_name: 'סטודיו בדיקה' }) });
   try {
     await welcomedYesterday(w);
+    p.flip();
     await w.say(txt('השלמתי את התשלום'));
     assert.equal(w.sent.at(-1).text, texts.paidStatusText({ status: 'x2_paid', stage: 3, business_name: 'סטודיו בדיקה' }));
     assert.equal(w.session().pay_claim_at, undefined);
@@ -1049,4 +1062,62 @@ test('session save: before the flow-state migration, the row is saved again with
   assert.equal(saved.length, 1);
   for (const c of x2.FLOW_COLUMNS) assert.ok(!(c in saved[0]), c);
   assert.ok(saved[0].welcome_sent_at);
+});
+
+// ── a client Booster marks paid by hand, the portal does not know the phone (Diva 24.12 12:42, lead 49327767) ──
+// "היי", "שאלון", "לשלם", an old lead button, "השלמתי את התשלום": never the questionnaire, never a payment link, never a code.
+const PAID_AFTER = ['x2_paid', 'x2_sketching', 'x2_sketch_review', 'x2_sketches_sent', 'x2_revisions', 'x2_building', 'x2_live'];
+const seedPaidSession = (w, extra = {}) => w.sessions.set(`${BIZ}|${PHONE}`, {
+  business_id: BIZ, phone: PHONE, name: 'דיוה', created_at: new Date(T0 - DAY).toISOString(), welcome_sent_at: new Date(T0 - DAY).toISOString(),
+  last_code_at: new Date(T0 - 20 * 3600 * 1000).toISOString(), last_unsure_at: null, confirmed_at: new Date(T0 - 3600 * 1000).toISOString(), ...extra,
+});
+const FIRSTS = [
+  () => txt('היי'), () => txt('שאלון'), () => txt('לשלם'), () => txt('השלמתי את התשלום'), () => txt(SITE_TEXT),
+  () => tap('x2:start', 'יאללה, מתחילים'), () => tap('x2:code', 'לשלוח קוד חדש'), () => tap('x2:paylink', 'כן, לשלוח קישור'),
+];
+
+for (const status of PAID_AFTER) {
+  test(`paid by hand in Booster (${status}), portal does not know the phone → the site status, never the questionnaire or a payment`, async () => {
+    const w = world({ lead: { status } });
+    menusMod._setDepsForTest({ fetchXState: async () => null });
+    try {
+      seedPaidSession(w);
+      for (const make of FIRSTS) {
+        const before = w.sent.length;
+        await w.say(make());
+        const out = w.sent.slice(before);
+        assert.ok(out.length >= 1, 'no silence');
+        assert.equal(w.codeCalls.length, 0);
+        for (const m of out) {
+          assert.notEqual(m.kind, 'code');
+          assert.doesNotMatch(m.text ?? '', /הנה הקישור לשאלון|divazuc\.com\/express|מוכן לתשלום|עצרנו לפני/);
+        }
+        assert.equal(out.at(-1).text, texts.paidStatusText({ status }));
+      }
+    } finally { menusMod._setDepsForTest(null); }
+  });
+}
+
+test('paid_at from Booster alone (a status that is not a paid one) → the site status, no questionnaire', async () => {
+  const w = world({ lead: { status: 'x2_checkout', paidAt: '2026-12-22T13:57:00Z' } });
+  menusMod._setDepsForTest({ fetchXState: async () => ({ status: 'x2_paid', stage: 3 }) });
+  try {
+    seedPaidSession(w);
+    await w.say(txt('היי'));
+    assert.equal(w.codeCalls.length, 0);
+    assert.equal(w.sent.at(-1).text, texts.paidStatusText({ status: 'x2_paid', stage: 3 }));
+  } finally { menusMod._setDepsForTest(null); }
+});
+
+test('Booster cannot be read, the session shows a confirmed payment → never "unpaid": the approved sentence and one line to Diva', async () => {
+  const w = world({ leadLookupErr: new Error('booster down') });
+  seedPaidSession(w);
+  for (const make of FIRSTS) {
+    await w.say(make());
+    assert.equal(w.codeCalls.length, 0);
+    assert.ok(!w.sent.some((m) => m.kind === 'code'));
+    assert.doesNotMatch(w.sent.at(-1).text, /הנה הקישור לשאלון|divazuc\.com\/express|מוכן לתשלום/);
+  }
+  assert.equal(w.sent.at(-1).text, texts.X2_UNSURE);
+  assert.equal(w.notes.length, 1); // once inside the 30 minutes, not on every message
 });

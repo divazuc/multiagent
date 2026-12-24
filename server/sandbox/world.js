@@ -34,6 +34,8 @@ export const STAGES = {
   questionnaire: { lead: { status: 'x2_filling', requiredMissing: ['logo'], price: null }, contact: false },
   pay: { lead: { status: 'x2_checkout', requiredMissing: [], price: 1490, business: 'עסק בדיקה' }, contact: false },
   paid: { lead: { status: 'x2_paid' }, contact: true },
+  // Marked paid by hand in Booster, the portal does not know the phone (Diva 24.12 12:42, lead 49327767): X2 flow, never client mode.
+  paid_by_hand: { lead: { status: 'x2_sketch_review' }, contact: false },
   // After the confirm, before "הסקיצות מוכנות" (Booster x2_sketching, stage 3).
   sketching: { lead: { status: 'x2_sketching' }, contact: true },
   sketches: { lead: { status: 'x2_sketches_sent' }, contact: true },

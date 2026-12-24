@@ -421,6 +421,52 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     return 'later';
   }
 
+  // 0d. Booster says the lead PAID (any status from x2_paid on, or a paid_at) — also when the portal does not know the
+  //     phone (a payment Diva marked by hand in Booster, 24.12 12:42): never the questionnaire, never a payment link, not
+  //     for "היי", "שאלון", "לשלם", an old lead button or "השלמתי את התשלום". The site's real stage, in the approved
+  //     status text. Booster cannot be read (or has no lead) while this session shows a confirmed payment
+  //     (confirmed_at): not "unpaid" either — the approved "אבדוק עם דיוה" sentence and one line to Diva.
+  //     After "לדבר עם דיוה" the free talk goes to her as before (section 2) — the guard waits for the way back.
+  const talkingToDiva = row.talk_diva_at && now - Date.parse(row.talk_diva_at) < TALK_DIVA_HOURS * 3600 * 1000
+    && !tap && !(x2 || wantsStart(text) || wantsResume(text) || asksForCode(text) || claimsPaid(text));
+  if (!talkingToDiva && !(asksForDiva(text) || tap === 'x2q:diva' || menuId === 'x2q:diva')) {
+    let paidLead = claim.lead ?? null;
+    let readable = true;
+    if (!paidLead) {
+      try { paidLead = await (deps.lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from); } catch (e) {
+        readable = false;
+        console.error('[x2] lead lookup failed (paid guard):', e.message);
+      }
+      if (readable) { leadRead = true; leadNow = paidLead; }
+    }
+    const isPaid = Boolean(paidLead) && paidLead.status !== 'x2_purged' && (placeOf(paidLead) === 'paid' || Boolean(paidLead.paidAt));
+    if (isPaid) {
+      let state = null;
+      try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }
+      // The portal has no state for this phone (not a contact, or down): the answer comes from Booster's status, and Diva
+      // gets one line (not on every message) — the portal should know a paying client.
+      const portalState = Boolean(state && (state.stage ?? stageOf(state.status)));
+      if (!portalState) state = { status: paidLead.status };
+      if (state.stage ?? stageOf(state.status)) {
+        if (!portalState && !(row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS)) {
+          row.last_unsure_at = iso;
+          await out.notify('question', `${who} שילם/ה לפי בוסטר (${paidLead.status}) והפורטל לא מכיר אותו/ה כלקוח (או לא ענה). ליזי ענתה לו/ה את מצב האתר לפי בוסטר, בלי שאלון ובלי תשלום. כדאי לבדוק שהפורטל מכיר את הטלפון.`);
+        }
+        await save();
+        await out.sendButtons({ to: from, text: paidStatusText(state, { business: paidLead.business ?? null }), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        return 'paid_status';
+      }
+    }
+    if (isPaid || (!paidLead && claim.session?.confirmed_at)) {
+      const recentUnsure = row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS;
+      row.last_unsure_at = iso;
+      await save();
+      await out.sendText({ to: from, text: X2_UNSURE, businessId });
+      if (!recentUnsure) await out.notify('question', `${who} שילם/ה (${isPaid ? `בבוסטר: ${paidLead.status}` : 'לפי הסיכום שליזי שמרה, ובוסטר לא נקרא'}) וכתב/ה לליזי ("${(text || message?.type || '').slice(0, 120)}"), וליזי לא מצאה את מצב האתר. ליזי לא שלחה שאלון או תשלום. כדאי לענות לו/ה בעצמך.`);
+      return 'unsure';
+    }
+  }
+
   // 1. The first message: the welcome ([חדש 1]) with its two buttons — the link and the code come after
   //    "יאללה, מתחילים" ([חדש 30]).
   //    A tap of "יאללה, מתחילים" / "לשלוח קוד חדש" on an old welcome (a deleted draft) is the start itself: below.

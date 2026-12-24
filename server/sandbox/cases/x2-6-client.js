@@ -10,6 +10,17 @@ const MENU_ASK = 'במה אוכל לעזור\\?';
 
 export default [
   {
+    id: 'x2-160', row: 'live', name: 'שולם ונסמן ידנית בבוסטר, הפורטל לא מכיר: "היי", "שאלון", "לשלם", כפתור ישן, "השלמתי את התשלום" — מצב האתר, בלי שאלון ובלי תשלום',
+    world: W(), steps: [
+      enter(),
+      ...[['היי', 'hi'], ['שאלון', 'free'], ['לשלם', 'free'], ['השלמתי את התשלום', 'free']].map(([t, cell], i) => ({
+        ...(i === 0 ? { stage: 'paid_by_hand', tick: HOUR } : { tick: MIN }), say: t, cell,
+        expect: { match: '^האתר שלכם נמצא עכשיו בשלב 3', notMatch: 'הנה הקישור לשאלון|divazuc\\.com/express|מוכן לתשלום', codes: 0, answered: true },
+      })),
+      { tick: MIN, tap: ['x2:start', 'יאללה, מתחילים'], cell: 'old', expect: { match: '^האתר שלכם נמצא עכשיו בשלב 3', codes: 0 } },
+    ],
+  },
+  {
     id: 'x2-68', row: 'live', name: '"השינוי מוכן" ואז "כן, לפרסם": נרשם בבוסטר ו"תודה! העברתי לדיוה"; לחיצה שנייה: בלי שורה',
     world: client(), steps: [
       enter(),
