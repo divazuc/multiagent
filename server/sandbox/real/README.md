@@ -134,3 +134,25 @@ that were empty at boot are truncated and her in-memory caches emptied through t
 state is cached 10 minutes in `x2-menus.js`: a fast reseed otherwise answered with the previous cell's stage). The
 client agent's 30 s quiet window is 1.5 s here. Not sent: the portal's own sign-in (`/x/login/request` asks Cloudflare
 Turnstile — an outside call; the self-test's "unmounted" note covers `login.ts`, but `express/area.ts` uses it too).
+
+## Cases that do not agree, and one full path (`mismatch.mjs`, `path.mjs`, task ce04ac05)
+
+```
+node sandbox/real/mismatch.mjs --list                                   # 54 cases in 8 groups
+node sandbox/real/mismatch.mjs --groups hand --out part-hand            # one batch, under 10 minutes (~13 s a case)
+node sandbox/real/mismatch.mjs --report                                 # → out/mismatch.json + mismatch.md (a case run again replaces the earlier run)
+node sandbox/real/path.mjs --variant both                               # first message … cancel inside / after 30 days (~8 min) → out/path-both.json + .md
+```
+
+- `mismatch.mjs`: paid by hand, the portal does not know the phone (no round) or knows it as a contact, the portal lags
+  (a round, then Booster moves with none), Booster / the portal refused (a refused connection on Lizi's side), an
+  x2_sessions row 40 days old or with a confirmed start, two leads on one phone, back after a cancel, the phone stored
+  in four other formats. Judged by the matrix's five rules (`matrix.mjs` `judge`), plus: the stage told matches
+  Booster's status, and a free question reaches Diva with its own text (not only a generic line).
+- `path.mjs`: Diva's own Booster buttons on the real route (`/api/lead-actions/<id>/x2`: paid, sketches_approve,
+  site_ready, cancel_refund_done — a local request passes Booster's guard), so Booster → Lizi runs for real. What only
+  Morning, the sketch site or Booster's domain step does is written to the lead row (materials_completed_at,
+  x2_sketch_host on loopback, x2_live). The one-code-a-minute guard is waited out for real (62 s), never moved.
+  Booster's "שולם" opens a client card named after the business (x2-project.ts); `clearSeed` removes it too.
+- The shared Booster test DB can be stopped by another worktree in the middle of a run (seen 24.12): the run then ends
+  with `fetch failed` on 127.0.0.1:54421. `node scripts/test-db.mjs up` in the Booster clone starts it again (empty).

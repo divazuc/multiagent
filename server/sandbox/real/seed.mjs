@@ -87,7 +87,10 @@ export async function phoneOwners(sb = db()) {
 
 export async function clearSeed({ sync = true } = {}) {
   const sb = db();
-  const ours = await sb.select('clients', `select=id&name=like.${encodeURIComponent(NAME)}*`);
+  // …plus the card Booster's own "שולם" opens for a paying express lead (x2-project.ts x2ClientId: named after the
+  // business, tagged as an express client) — path.mjs presses that button; the name holds PWTEST.
+  const ours = [...await sb.select('clients', `select=id&name=like.${encodeURIComponent(NAME)}*`),
+    ...await sb.select('clients', `select=id&name=like.${encodeURIComponent('עסק בדיקה PWTEST')}*&phone=eq.0528250088`)];
   const ids = ours.map((c) => c.id);
   // The local portal D1 belongs to this harness alone: the leads its WhatsApp-lead rows made in Booster are ours too.
   const portalLeads = d1('SELECT id FROM x_leads').map((r) => r.id);
@@ -104,6 +107,8 @@ export async function clearSeed({ sync = true } = {}) {
   }
   if (ids.length) {
     const inList = `in.(${ids.join(',')})`;
+    const projects = await sb.select('projects', `select=id&client_id=${inList}`).catch(() => []);
+    if (projects.length) await sb.remove('tasks', `project_id=in.(${projects.map((x) => x.id).join(',')})`).catch(() => null);
     for (const t of ['client_portals', 'client_contacts', 'projects']) await sb.remove(t, `client_id=${inList}`).catch(() => null);
     await sb.remove('clients', `id=${inList}`);
   }

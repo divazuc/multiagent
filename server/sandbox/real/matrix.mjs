@@ -184,5 +184,8 @@ function report() {
   console.info(lines.slice(0, 4 + ROWS.length + 2).join('\n'));
 }
 
-if (argv.includes('--report')) report();
-else await runBatch();
+// Only as a script: mismatch.mjs imports judge() from here.
+if (process.argv[1] && path.basename(process.argv[1]) === 'matrix.mjs') {
+  if (argv.includes('--report')) report();
+  else await runBatch();
+}
