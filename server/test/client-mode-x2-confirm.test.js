@@ -471,14 +471,12 @@ test('direction in the retry: Booster now refuses it → dropped, Diva hears it 
   assert.equal(w.sent.length, 0);
 });
 
-test('"הסר" while the summary waits: not an addition, and kept (opted_out_at) so [חדש 12] stays quiet — Diva in the chat too', async () => {
+test('"הסר" while the summary waits: not an addition, and the [חדש 12] reminder is closed (not opted_out_at) — Diva in the chat too', async () => {
   for (const standdown of [false, true]) {
     const w = waiting({ standdown });
     assert.equal(await w.say(txt('הסר')), false);
     assert.equal(w.calls.length + w.sent.length, 0);
-    assert.equal(w.session.opted_out_at, new Date(T0).toISOString());
-    const first = w.session.opted_out_at;
-    await w.say(txt('הסר'));
-    assert.equal(w.session.opted_out_at, first);
+    assert.equal(w.session.confirm_reminded_at, new Date(T0).toISOString());
+    assert.equal(w.session.opted_out_at, undefined); // x2-entry.js sets it, and then marks the lead in Booster
   }
 });

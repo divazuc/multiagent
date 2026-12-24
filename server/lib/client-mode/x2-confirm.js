@@ -222,12 +222,13 @@ async function handleLocked({ businessId, from, phone, message, name = null }, n
   }
   if (!session?.confirm_wait_at) return false;
   // "הסר" is not an addition to the summary: the normal flow answers it. After the payment that flow is the client
-  // agent, which marks nothing — so it is kept here (opted_out_at, also when Diva is in the chat), and [חדש 12] stays
-  // quiet: no more reminders (flowchart 23.12, x2-102b).
+  // agent, which marks nothing — so the [חדש 12] reminder is closed here (confirm_reminded_at, also when Diva is in the
+  // chat): no more reminders (flowchart 23.12, x2-102b). Not opted_out_at: x2-entry.js owns it, and marks the lead in
+  // Booster only when it sets it first.
   if ((await import('./x2-entry.js')).isOptOut(message)) {
-    if (!session.opted_out_at) {
-      await db.update(businessId, phone, { opted_out_at: new Date(now).toISOString() })
-        .catch((e) => console.error('[x2-confirm] "הסר" not kept:', e.message));
+    if (!session.confirm_reminded_at) {
+      await db.update(businessId, phone, { confirm_reminded_at: new Date(now).toISOString() })
+        .catch((e) => console.error('[x2-confirm] "הסר": the reminder not closed:', e.message));
     }
     return false;
   }
