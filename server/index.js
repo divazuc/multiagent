@@ -93,6 +93,7 @@ app.post('/studio/rpc', async (req, res) => {
   const { fn, args } = req.body ?? {};
   try {
     const { runStudioOp, isAdminOnlyOp } = await import('./lib/studio.js');
+    if (typeof fn !== 'string') return res.status(400).json({ ok: false, error: 'bad fn' });
     if (isAdminOnlyOp(fn) && !hasAdminKey(req)) {
       return res.status(401).json({ ok: false, error: 'unauthorized' });
     }

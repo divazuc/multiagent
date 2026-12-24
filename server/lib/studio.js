@@ -696,7 +696,8 @@ const ops = {
 export const isAdminOnlyOp = (fn) => typeof fn === 'string' && fn.startsWith('tester');
 
 export async function runStudioOp(fn, args) {
-  const handler = ops[fn];
+  // a string own key only — an array ['testerRuns'] would coerce to the key and skip the admin-only check
+  const handler = typeof fn === 'string' && Object.hasOwn(ops, fn) ? ops[fn] : null;
   if (!handler) {
     const err = new Error(`unknown studio op: ${fn}`);
     err.status = 400;

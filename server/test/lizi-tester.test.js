@@ -157,3 +157,9 @@ test('testerRun / testerCase: statuses against the round before, before / after 
   assert.equal(again.cases[0].flags, 1);
   assert.equal((await runStudioOp('testerCase', ['r2', 'x2-1'])).flags.length, 1);
 });
+
+test('an op name that is not a string never reaches a tester op (no bypass of the admin-only check)', async () => {
+  assert.equal(isAdminOnlyOp(['testerRuns']), false);
+  await assert.rejects(runStudioOp(['testerRuns'], []), /unknown studio op/);
+  await assert.rejects(runStudioOp('toString', []), /unknown studio op/);
+});
