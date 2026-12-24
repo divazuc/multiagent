@@ -32,6 +32,27 @@ const pending = new Map(); // `${businessId}:${from}` → { timer, running, agai
 // ── seams ────────────────────────────────────────────────────────────────────
 let db = null;
 export function _setDbForTest(fake) { db = fake; }
+// A photo / file with no text, or a bare greeting, and the open question it may not leave (x2-last-question.js): the
+// last question with buttons Lizi sent in this chat that the client has not answered yet (Diva 23.12 22:06–22:10).
+// Free answers of the agent in between leave it open; a typed answer to it ("כן", "לא", a button's title) closes it.
+const MEDIA_ONLY = new Set(['image', 'document', 'video']);
+const ASKS_TO_DO = /לבצע\?|לפתוח\?/;
+// A question, not a change: price, time, how — the agent answers it (x2-65), also while the sketch choice waits.
+const ASKS_NOT_NOTES = /כמה|מחיר|עולה|₪|מתי|איך|למה|האם|^\s*מה\s|^\s*מי\s|איפה|דיוה|לבטל|ביטול|החזר/;
+// "היי", "שלום?", "הי ליזי", "בוקר טוב" — nothing but a greeting (tester 24.12, x2-65 / 74 / 81 / 82).
+const GREETING_ONLY = /^\s*(?:היי+|הי|שלום|אהלן|הלו+|בוקר טוב|צהריים טובים|ערב טוב)[\s,]*(?:ליזי)?[\s.,!?]*$/;
+// A bare "why" ("למה", "רגע, למה?", "למה בדיוק"): in a cancel confirmation the question itself says what happens.
+const WHY_ONLY = /^\s*(?:רגע[\s,]*)?(?:אבל\s+)?למה(?:\s+(?:בדיוק|זה|ככה))?[\s.,!?]*$/;
+async function openQuestion(businessId, from, message) {
+  try {
+    const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
+    const q = lq.openQuestionOf(businessId, from);
+    if (!q || q.kind !== 'buttons') return null;
+    if (message && lq.answeredByText(q, message, (await import('./guards.js')).isPlainYes)) { q.answered = true; return null; }
+    return q;
+  } catch { return null; }
+}
+
 let deps = {};
 export function _setDepsForTest(d) { deps = d ?? {}; }
 export function _pendingForTest() { return pending; }
@@ -130,6 +151,27 @@ export function splitTurn(rows, now = Date.now()) {
   return { burst, history };
 }
 
+async function expressKnown(from) {
+  try {
+    const menus = deps.menus ?? await import('./x2-menus.js');
+    return Boolean(await menus.expressState(from));
+  } catch { return false; }
+}
+
+// A question about where things stand — short, about the sketches / the site / readiness / time.
+const STATUS_Q = /^(?:היי,?\s*|שלום,?\s*)?(?:מתי|מה עם|מה קורה עם|מה המצב|כמה זמן)[^\n]{0,40}(?:סקיצ|אתר|מוכנ|מוכן|יגיע|מצב)|^(?:היי,?\s*)?מה המצב\??$/;
+
+// The express state from Booster and its stage (1–6); unknown → null.
+async function expressStatus(from) {
+  try {
+    const menus = deps.menus ?? await import('./x2-menus.js');
+    const state = await menus.expressState(from);
+    const { stageOf } = await import('./x2-texts.js');
+    const stage = state ? (state.stage ?? stageOf(state.status)) : null;
+    return stage ? { state, stage } : null;
+  } catch { return null; }
+}
+
 // E2 (LIZI_X2_MENUS=on): a paying express client gets Lizi's express book
 // (x2-book.js, Diva's scripts of 02.12) on top of the 06.11 one. Not an express
 // client, or the portal cannot tell: the 06.11 book, as today.
@@ -187,12 +229,104 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     await sketch.recordSketchNotes({ businessId, from, contact, note: message.slice(0, 2000), messageId: last.wa_message_id ?? `${from}:${last.created_at}` });
     return null;
   }
+  // The answer to the extra sketch's direction question (after its payment) is the direction — to Booster.
+  if (lastOut?.message_type === sketch.SKETCH_DIRECTION_TYPE && message) {
+    const last = burst.at(-1);
+    await sketch.recordSketchDirection({ businessId, from, contact, note: message.slice(0, 2000), messageId: last.wa_message_id ?? `${from}:${last.created_at}` });
+    return null;
+  }
 
   let reply;
   let requestId = null;
   let silence = false;
   let buttons = null;
-  if (clients.length !== 1) {
+  // Express clients (tester 4b #12, #11, 23.12), fixed answers before the agent, only Diva's approved wording:
+  //   "נציג" / an explicit wish to talk to Diva → the handoff sentence, a line to Diva, and Lizi quiet in the chat;
+  //   only stickers → "בסדר גמור. אני כאן אם תצטרכו משהו." with the menu.
+  const x2Biz = process.env.LIZI_X2 === 'on' && businessId === process.env.LIZI_X2_BUSINESS_ID;
+  let status = null;
+  let openQ = null;
+  const x2Texts = x2Biz ? await import('./x2-texts.js') : null;
+  const { asksForDiva } = x2Biz ? await import('./x2-entry.js') : {};
+  // A typed answer to the open question closes it, whoever answers the turn (the agent, as before).
+  if (x2Biz && message) openQ = await openQuestion(businessId, from, message);
+  const mediaOnly = burst.every((r) => MEDIA_ONLY.has(r.message_type) && !r.text && !r.media?.[0]?.caption);
+  const greeting = x2Biz && GREETING_ONLY.test(message);
+  if (greeting && !openQ && (status = await expressStatus(from))) {
+    // A bare greeting, no open question (x2-81 "שלום?"): a live client gets the greeting and the main menu, one not
+    // live yet the current stage — as for an old button. The menu module sends and records it itself.
+    const menus = deps.menus ?? await import('./x2-menus.js');
+    const id = status.stage === 6 ? 'x2m:menu' : 'x2m:status';
+    const r = menus.menusOn?.() === false ? null : await menus.handlePaidMenu({
+      businessId, from, contact, message: { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id, title: '' } } }, text: null,
+    }, now).catch((e) => { console.error('[client-mode] greeting menu failed — the agent answers:', e.message); return null; });
+    if (r?.handled) return r.done;
+  }
+  if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
+    reply = x2Texts.X2_HANDOFF_DIVA;
+    silence = true;
+    const { notifyDiva, KIND } = await import('./notify.js');
+    await notifyDiva({ kind: KIND.contact, client: who, text: `${who} (…${String(from).slice(-4)}) מחכה שתיצרי איתו/ה קשר. ההודעה: "${message.slice(0, 300)}"` }, { sendTelegram }).catch(() => {});
+  } else if (greeting && openQ) {
+    // A bare greeting while a question waits (Diva 23.12 22:07–22:10, x2-65 / x2-74): the question again, its buttons too.
+    reply = openQ.args.text;
+    buttons = openQ.args.buttons;
+  } else if (x2Biz && openQ?.ids?.has('x2x:yes') && WHY_ONLY.test(message)) {
+    // "למה" in the middle of a cancel confirmation (tester x2-74~2): the approved question answers it (what is cancelled,
+    // what is refunded, what is deleted) — Lizi sends it again with the same buttons, never "מה הכוונה?".
+    reply = openQ.args.text;
+    buttons = openQ.args.buttons;
+  } else if (x2Biz && openQ?.ids?.has('x2x:yes') && (await import('./x2-cancel.js')).asksAboutRefund(message)) {
+    // "כמה אקבל בחזרה?" in the middle of a cancel confirmation (tester x2-74 turn 4): a fixed answer from the approved
+    // facts by the client's real state, then the same question with its buttons. No approved wording for the state →
+    // Diva's "not sure" sentence, the question to her, and the question again.
+    const C = await import('./x2-cancel.js');
+    let state = null;
+    try { state = await (deps.menus ?? await import('./x2-menus.js')).expressState(from); } catch { state = null; }
+    const text = C.refundAnswer(openQ.args.text, state, now);
+    buttons = openQ.args.buttons;
+    if (text) reply = text;
+    else {
+      reply = `${x2Texts.X2_UNSURE}\n\n${C.cancelQuestionOf(openQ.args.text)}`;
+      const { notifyDiva, KIND } = await import('./notify.js');
+      await notifyDiva({ kind: KIND.question, client: who, text: `💸 ${who} (…${String(from).slice(-4)}) שאל/ה באמצע אישור הביטול: "${message.slice(0, 300)}". אין לליזי נוסח מאושר למצב שלו/ה (${state ? 'תקופת ההחזר נסגרה או שההחזר נוצל מאז השאלה' : 'מצב הלקוח לא נקרא מבוסטר'}), ולכן כדאי לענות לו/ה בעצמך. ליזי חזרה על שאלת האישור.` }, { sendTelegram }).catch(() => {});
+    }
+  } else if (x2Biz && STATUS_Q.test(message) && (status = await expressStatus(from))) {
+    // "מתי זה מוכן?" / "מה עם הסקיצות?" / "מה המצב?" (tester 4b #3): never "no open request" or "not sure".
+    // The sketches in the works (stage 3) → the approved "the work on the sketches already started"; any other
+    // stage → the approved status message (x2 script "status") with its buttons, as for a returning client.
+    if (status.stage === 3) reply = x2Texts.X2_CONFIRM_ALREADY;
+    else {
+      reply = x2Texts.paidStatusText(status.state, { business: clients[0]?.client_name ?? null });
+      buttons = [x2Texts.MENU_BUTTONS.request, x2Texts.MENU_BUTTONS.materials];
+    }
+  } else if (x2Biz && openQ?.ids?.has('x2s:1') && message && !ASKS_NOT_NOTES.test(message)) {
+    // Changes written before a sketch was chosen (22.12 16:42, x2-60): the notes to Diva, and the choice again with its
+    // buttons — the approved SKETCH_PICK. A question (price, when, how) still goes to the agent.
+    reply = sketch.SKETCH_PICK;
+    buttons = sketch.SKETCH_PICK_BUTTONS;
+    const { notifyDiva, KIND } = await import('./notify.js');
+    await notifyDiva({ kind: KIND.question, client: who, text: `✏️ ${who} (…${String(from).slice(-4)}) כתב/ה תיקונים לסקיצות לפני שבחר/ה סקיצה, והם לא נרשמו בבוסטר:\n${message.slice(0, 1000)}` }, { sendTelegram }).catch(() => {});
+  } else if (x2Biz && burst.every((r) => r.message_type === 'sticker')) {
+    reply = x2Texts.X2_WAIT_OK;
+    buttons = [x2Texts.MENU_BUTTONS.menu];
+  } else if (x2Biz && mediaOnly && (openQ ??= await openQuestion(businessId, from, null))) {
+    // A photo or a file with no text while a question waits (Diva 23.12 22:06, x2-74 / 81 / 82): never "what to do
+    // with it?". In a change request ("לבצע?") it stays with the request (attached when it opens); in a cancel
+    // confirmation (or any other) it goes to Diva. Either way Lizi asks the open question again, its buttons too.
+    reply = openQ.args.text;
+    buttons = openQ.args.buttons;
+    if (!ASKS_TO_DO.test(openQ.args.text)) {
+      const { notifyDiva, KIND } = await import('./notify.js');
+      await notifyDiva({ kind: KIND.question, client: who, text: `📎 ${who} (…${String(from).slice(-4)}) שלח/ה ${burst.map((r) => mediaLabel(r.media?.[0] ?? { type: r.message_type })).join(' ')} בלי טקסט, באמצע השאלה "${openQ.args.text.split('\n').at(-1).slice(0, 120)}". הקובץ בשיחה; ליזי חזרה על השאלה.` }, { sendTelegram }).catch(() => {});
+    }
+  } else if (x2Biz && mediaOnly && (status ??= await expressStatus(from))?.state?.charge_failed) {
+    // A photo with no text after a failed charge, no question open (Diva 23.12 22:06, x2-82): it goes to Diva, and
+    // the client gets the approved "העברתי לדיוה" — never "what to do with it?".
+    reply = sketch.SKETCH_FAILED;
+    const { notifyDiva, KIND } = await import('./notify.js');
+    await notifyDiva({ kind: KIND.question, client: who, text: `📎 ${who} (…${String(from).slice(-4)}) שלח/ה ${burst.map((r) => mediaLabel(r.media?.[0] ?? { type: r.message_type })).join(' ')} בלי טקסט, אחרי שהחיוב החודשי לא עבר. הקובץ בשיחה.` }, { sendTelegram }).catch(() => {});
+  } else if (clients.length !== 1) {
     // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).
     const { notifyDiva, KIND } = await import('./notify.js');
     await notifyDiva({
@@ -212,7 +346,10 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     const tools = deps.tools ?? makePortalTools({
       phone: normalizeIlPhone(from), clientRef: c.client_ref, who: `${who} (${c.client_name ?? c.client_ref})`, sendTelegram, attachments,
     });
-    const met = rows.some((r) => r.direction === 'out') || (await store.hasAnswered?.(businessId, from)) !== false;
+    // A paying express client met Lizi already (the welcome, the code, the payment messages — not all of them are
+    // rows here): never the full intro again in the middle of the conversation (tester 4b #8).
+    const met = rows.some((r) => r.direction === 'out') || (await store.hasAnswered?.(businessId, from)) !== false
+      || (x2Biz && await expressKnown(from));
     const res = await runClientAgent({
       message, quoted_request_id: quoted, first_meeting: !met,
       media: burst.flatMap((r) => r.media ?? []),

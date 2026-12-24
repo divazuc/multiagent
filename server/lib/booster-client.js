@@ -175,6 +175,111 @@ export async function sendX2RequestChoice({ phone, requestId = null, choice }) {
   }
 }
 
+// "השינוי מוכן" answered (spec row 6, 23.12): "כן, לפרסם" / the text after "יש הערות" go to Booster, which records them on the
+// request (notes → one fix task). Lizi only carries the client's answer.
+//   POST /api/bot/x2/change
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm: '05XXXXXXXX', request_id: uuid | null, action: 'publish' | 'notes', text?, message_id? }
+//   → 200 { ok: true, action, repeat?, task_id?, queued? }
+//   → 409 { error: 'already_answered' | 'not_ready' | 'ambiguous' } · 404 { error: 'not_found' } · 400 / 401 { error } · 500 { error: 'retry' }
+// NEVER throws — resolves { ok:true } | { ok:false, error } ('already_answered' is the caller's to treat as taken).
+export const CHANGE_TIMEOUT_MS = 8000;
+
+export async function sendX2Change({ phone, requestId = null, action, text = null, messageId = null }) {
+  return postX2Answer('change', { phone, requestId, action, text, messageId });
+}
+
+// "האתר מוכן" answered (Booster e4ac1a51, 24.12): "כן, להעלות" / the text after "יש לי תיקונים" go to Booster, which sends
+// Diva the line itself (publish) or opens one fix task (notes). The same shape as /change, without a request id.
+//   POST /api/bot/x2/site
+//   body { phone_norm: '05XXXXXXXX', action: 'publish' | 'notes', text?, message_id? }
+//   → 200 { ok: true, action, repeat?, task_id?, queued? }
+//   → 409 { error: 'already_answered' | 'not_ready' } · 404 { error: 'not_found' } · 400 / 401 { error } · 500 { error: 'retry' }
+// NEVER throws — resolves { ok:true } | { ok:false, error }.
+export async function sendX2Site({ phone, action, text = null, messageId = null }) {
+  return postX2Answer('site', { phone, requestId: undefined, action, text, messageId });
+}
+
+async function postX2Answer(path, { phone, requestId, action, text, messageId }) {
+  if (!process.env.BOOSTER_BOT_LOOKUP_SECRET) return { ok: false, error: 'not_configured' };
+  const phoneNorm = normalizeIlPhone(phone);
+  if (!phoneNorm) return { ok: false, error: 'bad_phone' };
+  try {
+    const res = await fetch(`${BASE()}/api/bot/x2/${path}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({ phone_norm: phoneNorm, ...(requestId !== undefined ? { request_id: requestId } : {}), action, ...(text ? { text } : {}), ...(messageId ? { message_id: messageId } : {}) }),
+      signal: AbortSignal.timeout(CHANGE_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok === true) return { ok: true };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
+// A specific question of an express client that Lizi passes on to Diva ([חדש 40], Booster 2931ce9b): Booster keeps it
+// on the lead with a "עניתי" button and sends Diva its own line; "עניתי" comes back as the x2_diva_answered event.
+//   POST /api/bot/x2/question
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm: '05XXXXXXXX', text, message_id? }
+//   → 200 { ok: true, question_id, repeat? } · 404 { error: 'not_found' } · 400 / 401 { error } · 500 { error: 'retry' }
+// NEVER throws — resolves { ok:true, questionId } | { ok:false, error }. Not ok → Lizi sends Diva her own line.
+export const QUESTION_TIMEOUT_MS = 5000;
+
+export async function questionX2Lead({ phone, text, messageId = null }) {
+  if (!process.env.BOOSTER_BOT_LOOKUP_SECRET) return { ok: false, error: 'not_configured' };
+  const phoneNorm = normalizeIlPhone(phone);
+  if (!phoneNorm) return { ok: false, error: 'bad_phone' };
+  try {
+    const res = await fetch(`${BASE()}/api/bot/x2/question`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({ phone_norm: phoneNorm, text, ...(messageId ? { message_id: messageId } : {}) }),
+      signal: AbortSignal.timeout(QUESTION_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok === true) return { ok: true, questionId: data.question_id ?? null };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
+// "תבדוק עכשיו אם שולם" (spec rows 1-3, 23.12): Booster runs its 10-minute Morning round now, for this phone's lead only,
+// and marks the payment itself. Lizi only asks; it never marks a lead paid.
+//   POST /api/bot/x2/pay-check
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm: '05XXXXXXXX' }
+//   → 200 { paid: boolean, status } · 429 { error: 'too_soon', paid: false, status, retry_after } (once a minute per lead)
+//   → 404 { error: 'not_found' } · 400 / 401 { error } · 500 { error: 'retry' }
+// NEVER throws — resolves { ok:true, paid, status } | { ok:false, error } (error 'not_configured' without the secret;
+// 404 / 5xx / timeout = the route is missing or down: the caller falls back to the by-ref status).
+export const PAY_CHECK_TIMEOUT_MS = 8000;
+
+export async function payCheckX2Lead({ phone }) {
+  if (!process.env.BOOSTER_BOT_LOOKUP_SECRET) return { ok: false, error: 'not_configured' };
+  const phoneNorm = normalizeIlPhone(phone);
+  if (!phoneNorm) return { ok: false, error: 'bad_phone' };
+  try {
+    const res = await fetch(`${BASE()}/api/bot/x2/pay-check`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({ phone_norm: phoneNorm }),
+      signal: AbortSignal.timeout(PAY_CHECK_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && typeof data.paid === 'boolean') return { ok: true, paid: data.paid, status: typeof data.status === 'string' ? data.status : null };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
 // A lead's "לא מעוניינים" / "הסר" (decisions 02.12, Diva 03.12): Lizi marks it
 // in Booster herself, so Diva does not tap "להסיר מההודעות" by hand. Booster
 // stops its own reminders and purge warnings for the lead; the purge date stays.
@@ -207,10 +312,12 @@ export async function optOutX2Lead({ phone, at }) {
 // a choice, notes or the approval, mapped by Booster onto the personal area's path.
 //   POST /api/bot/x2/sketch
 //   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
-//   body { phone_norm, action: 'choice'|'notes'|'approve', n?: 1|2, text?, message_id }
+//   body { phone_norm, action: 'choice'|'notes'|'approve'|'direction', n?: 1|2, text?, message_id }
 //   → 200 { ok: true, repeat? }  — a repeat of the same message_id does nothing twice
-//   → 404 not_found · 409 not_sketch_step · 400 no_sketch | no_sketch_chosen | no_text | bad_* · 500 retry
-// NEVER throws — resolves { ok:true } | { ok:false, error }.
+//     direction (text, after the extra sketch was paid, spec 2026-12-23): { ok: true, task_id } — one task "סקיצה 3"
+//   → 404 not_found · 409 not_sketch_step | no_extra_sketch | already_given
+//   → 400 no_sketch | no_sketch_chosen | no_text | bad_* · 500 retry
+// NEVER throws — resolves { ok:true, data } | { ok:false, error }.
 export const SKETCH_TIMEOUT_MS = 5000;
 
 export async function sketchX2Lead({ phone, action, n = null, text = null, messageId }) {
@@ -221,9 +328,11 @@ export async function sketchX2Lead({ phone, action, n = null, text = null, messa
       body: JSON.stringify({ phone_norm: normalizeIlPhone(phone), action, ...(n ? { n } : {}), ...(text ? { text } : {}), message_id: messageId }),
       signal: AbortSignal.timeout(SKETCH_TIMEOUT_MS),
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.ok === true) return { ok: true };
-    return { ok: false, error: data.error ?? `http_${res.status}` };
+    let json = true;
+    const data = await res.json().catch(() => { json = false; return {}; });
+    if (res.ok && data.ok === true) return { ok: true, data };
+    // 200 without { ok: true } is not a save (as x2StartAction).
+    return { ok: false, error: data.error ?? (res.ok && !json ? `http_${res.status}_not_json` : `http_${res.status}`) };
   } catch (e) {
     const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
     return { ok: false, error: timedOut ? 'timeout' : 'network' };
@@ -253,9 +362,11 @@ export async function x2StartAction({ phone, action, text, kind, messageId }) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(X2_START_TIMEOUT_MS),
     });
-    const data = await res.json().catch(() => ({}));
+    let json = true;
+    const data = await res.json().catch(() => { json = false; return {}; });
     if (res.ok && data.ok === true) return { ok: true, data };
-    return { ok: false, error: data.error ?? `http_${res.status}` };
+    // 200 without { ok: true } is not a save (22.12: a page, not Booster's answer → http_200_not_json).
+    return { ok: false, error: data.error ?? (res.ok && !json ? `http_${res.status}_not_json` : `http_${res.status}`) };
   } catch (e) {
     const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
     return { ok: false, error: timedOut ? 'timeout' : 'network' };

@@ -1,9 +1,12 @@
 import { supabase } from './supabase.js';
 import { recordSentMessageId } from './sent-ids.js';
+import { x2Outbound } from './client-mode/x2-texts.js';
+import { rememberQuestion } from './client-mode/x2-last-question.js';
 
 const GRAPH_API = 'https://graph.facebook.com/v21.0';
 
 export async function sendWhatsAppMessage({ to, text, businessId }) {
+  ({ text } = x2Outbound({ text })); // Lizi's rule for every message (x2-texts.js): no voice line
   try {
     const { data: biz } = await supabase
       .from('businesses')
@@ -104,6 +107,8 @@ export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', 
     // reminders, follow-ups) echo back on coexistence numbers too, and they
     // are exactly what auto-'contacted' the owner's own lead row in the pilot.
     recordSentMessageId(data?.messages?.[0]?.id);
+    rememberQuestion(to, data?.messages?.[0]?.id, 'template', { to, templateName, langCode, bodyParams, buttonPayloads, buttonParams, businessId },
+      buttons.filter((b) => b.sub_type === 'quick_reply').map((b) => String(b.value)));
     return data;
   } catch (e) {
     console.error('[wa-send] template fetch error:', e.message);
@@ -113,6 +118,8 @@ export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', 
 // Reply buttons inside the 24-hour window (up to 3, title up to 20 characters).
 // The tap comes back as an interactive button_reply carrying the button's id.
 export async function sendWhatsAppButtons({ to, text, buttons, businessId }) {
+  ({ text, buttons } = x2Outbound({ text, buttons })); // no voice line, no "הכל עובד" / "הכל בסדר"
+  if (!buttons?.length) return sendWhatsAppMessage({ to, text, businessId });
   try {
     const { data: biz } = await supabase
       .from('businesses')
@@ -150,6 +157,7 @@ export async function sendWhatsAppButtons({ to, text, buttons, businessId }) {
     const data = await res.json();
     if (!res.ok) console.error('[wa-send] buttons API error:', JSON.stringify(data));
     recordSentMessageId(data?.messages?.[0]?.id);
+    rememberQuestion(to, data?.messages?.[0]?.id, 'buttons', { to, text, buttons, businessId }, buttons.map((b) => b.id));
     return data;
   } catch (e) {
     console.error('[wa-send] buttons fetch error:', e.message);
@@ -177,6 +185,7 @@ export function listBody({ to, text, button, rows }) {
 }
 
 export async function sendWhatsAppList({ to, text, button, rows, businessId }) {
+  ({ text, buttons: rows } = x2Outbound({ text, buttons: rows }));
   try {
     const { data: biz } = await supabase
       .from('businesses')
@@ -204,6 +213,7 @@ export async function sendWhatsAppList({ to, text, button, rows, businessId }) {
     const data = await res.json();
     if (!res.ok) console.error('[wa-send] list API error:', JSON.stringify(data));
     recordSentMessageId(data?.messages?.[0]?.id);
+    rememberQuestion(to, data?.messages?.[0]?.id, 'list', { to, text, button, rows, businessId }, rows.map((r) => r.id));
     return data;
   } catch (e) {
     console.error('[wa-send] list fetch error:', e.message);

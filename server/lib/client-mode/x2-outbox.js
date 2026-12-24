@@ -13,8 +13,10 @@
 //   200 { ok, status: 'sent', channel: 'text'|'template', wa_message_id }
 //   200 { ok, status: 'held', channel: 'diva', reason, text }
 //   200 { ok, status: 'skipped', reason }          — nothing went out, and a retry would not change it
-//                                                    (reason 'opted_out': the lead said "הסר" to Lizi — a reminder or a
-//                                                    purge warning never goes out after it; Booster may set contact_opt_out_at)
+//                                                    (reason 'opted_out': the lead answered "כן, להפסיק" to Lizi — a reminder
+//                                                    or a purge warning never goes out after it; Booster may set contact_opt_out_at.
+//                                                    'opt_out_asked': "הסר" asked, not answered — paused, not to be marked.
+//                                                    'cancelled': the client cancelled — kept on the list, no reminders)
 //   409 { ok: false, status: 'off' }               — Lizi does not send these yet: Booster keeps its ready message
 //   502 { ok: false, status: 'failed', reason }    — try again
 //
@@ -27,8 +29,10 @@
 
 import { normalizeIlPhone } from '../booster-client.js';
 import { waPhone, inWindow } from './updates.js';
-import { X2_PREPAID_STATUSES } from './x2-entry.js';
-import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate, sketchLink } from './x2-texts.js';
+import { X2_PREPAID_STATUSES, placeOf } from './x2-entry.js';
+import { X2_FREE_TEXT, X2_BUTTONS as B, unitsText, shortButtons, firstChanges, ilDate, sketchLink, extraSketch, SKETCH_NO_NOTES,
+  X2_SITE_BUTTONS, X2_CHARGE_BUTTONS, MENU_BUTTONS, paidStage, whereStopped } from './x2-texts.js';
+import { X2_V2_OF } from './x2-templates.js';
 
 export const REMINDER_KEYS = new Set(['x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1']);
 
@@ -40,7 +44,6 @@ const firstName = (p) => String(p.name ?? '').trim().split(/\s+/)[0] || 'לכם'
 const bz = (p) => p.business || 'העסק שלכם';
 const qr = (...bs) => bs.map((b) => ({ sub_type: 'quick_reply', value: b.id }));
 const urlBtn = (suffix) => ({ sub_type: 'url', value: suffix });
-const urlHost = (url) => String(url ?? '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
 
 // key → { need: params that must be there, buttons: reply buttons inside the
 // window, template: (p) => { name, params, buttons } — names and order as in
@@ -88,7 +91,7 @@ export const X2_MESSAGES = {
   },
   x2_materials_done: {
     need: ['package_name', 'price', 'pay_url', 'pay_token'],
-    buttons: [B.sendPayLink, B.question],
+    buttons: [B.sendPayLink, B.fixAnswer, B.question],
     template: (p) => ({
       name: 'x2_materials_done', params: [nm(p), bz(p), String(p.price)],
       buttons: qr(B.sendPayLink, B.question),
@@ -108,15 +111,19 @@ export const X2_MESSAGES = {
   },
   x2_sketches_ready: {
     need: ['url'],
-    buttons: [B.sketch1, B.sketch2, B.sketchNotes],
-    // The v2 template (both links + a URL button to the chooser) once Meta approved it; until then the approved
-    // x2_sketches_ready with the chooser link.
+    buttons: [B.sketch1, B.sketch2, B.sketchExtra],
+    // The v2 template (Diva's wording of 22.12, both links, the three buttons) once Meta approved it; until then the
+    // approved x2_sketches_ready with the chooser link and its old buttons ("רוצים תיקונים" asks for a choice first).
     template: (p, env = process.env) => (templateApproved('x2_sketches_ready_v2', env)
-      ? {
-        name: 'x2_sketches_ready_v2', params: [nm(p), bz(p), sketchLink(p.url, 1), sketchLink(p.url, 2)],
-        buttons: [urlBtn(urlHost(p.url)), ...qr(B.sketch1, B.sketch2, B.sketchNotes)],
-      }
-      : { name: 'x2_sketches_ready', params: [nm(p), bz(p), p.url], buttons: qr(B.sketch1, B.sketch2, B.sketchNotes) }),
+      ? { name: 'x2_sketches_ready_v2', params: [bz(p), sketchLink(p.url, 1), sketchLink(p.url, 2)], buttons: qr(B.sketch1, B.sketch2, B.sketchExtra) }
+      : { name: 'x2_sketches_ready', params: [nm(p), bz(p), p.url], buttons: qr(B.sketch1Old, B.sketch2Old, B.sketchNotes) }),
+  },
+  // The paid third sketch (spec 2026-12-23): three links, three buttons. Its template is written (x2-templates.js) and
+  // not submitted: until it is approved and listed in LIZI_X2_TEMPLATES, outside the window it waits for Diva.
+  x2_sketch3_ready: {
+    need: ['url'],
+    buttons: [B.sketch1, B.sketch2, B.sketch3],
+    template: (p) => ({ name: 'x2_sketch3_ready', params: [bz(p), sketchLink(p.url, 1), sketchLink(p.url, 2), sketchLink(p.url, 3)], buttons: qr(B.sketch1, B.sketch2, B.sketch3) }),
   },
   x2_change_ready: {
     need: ['title', 'url'],
@@ -161,6 +168,9 @@ export const X2_MESSAGES = {
     need: ['addon', 'price', 'link'],
     valid: (p) => Number.isInteger(Number(p.price)) && Number(p.price) >= 0,
     buttons: [],
+    // A third sketch (addon_key extra_sketch, spec 2026-12-23): the client can still pick sketch 1 or 2 (x2-sketch.js).
+    // Outside the window the approved x2_addon_pay template, without buttons.
+    buttonsOf: (p) => (extraSketch(p) && !p.pack ? [B.sketch1, B.sketch2] : [B.payLater]),
     template: (p) => ({
       name: p.pack ? 'x2_addon_pay_pack' : p.yearly ? 'x2_addon_pay_yearly' : 'x2_addon_pay',
       params: [firstName(p), String(p.addon).trim(), String(p.link).trim(), String(Number(p.price))],
@@ -171,11 +181,92 @@ export const X2_MESSAGES = {
     need: ['addon'],
     valid: (p) => !p.pack || Boolean(ilDate(p.until)),
     buttons: [],
+    // A third sketch: [חדש 35] with "להתחיל בלי הערות" — its title is the direction (handler.js → x2-sketch.js).
+    buttonsOf: (p) => (extraSketch(p) && !p.pack ? [SKETCH_NO_NOTES] : []),
+    // A third sketch: the direction question (x2-sketch.js). No approved template asks it, so outside the
+    // window it waits for Diva, and the client's answer still goes to Booster as the direction.
+    asksDirection: (p) => extraSketch(p) && !p.pack,
     template: (p) => (p.pack
       ? { name: 'x2_addon_paid_pack', params: [ilDate(p.until)], buttons: [] }
       : { name: 'x2_addon_paid', params: [String(p.addon).trim()], buttons: [] }),
   },
 };
+// Booster 2931ce9b (lib/express/x2-lizi-events.ts): Diva's answer, the site and the money. Params are only
+// { name, business } (+ url): never a client's words, never a price. The wordings document of 23.12 (approved).
+// Answers to a step of the client's own, not reminders: they go also after "הסר" and on a day that had a message.
+Object.assign(X2_MESSAGES, {
+  // [חדש 18] Diva's "האתר מוכן — לשלוח ללקוח": "כן, להעלות" · "יש לי תיקונים" (x2-taps.js answers both).
+  x2_site_ready: {
+    need: ['url'],
+    buttons: X2_SITE_BUTTONS,
+    template: (p) => ({ name: 'x2_site_ready', params: [bz(p), p.url], buttons: qr(...X2_SITE_BUTTONS) }),
+  },
+  // [חדש 19] the lead reached x2_live, with the site's address: "בקשת עדכון" ([חדש 20], the paid menu answers it).
+  x2_site_live: {
+    need: ['url'],
+    buttons: [B.updateRequest],
+    template: (p) => ({ name: 'x2_site_live', params: [bz(p), p.url], buttons: qr(B.updateRequest) }),
+  },
+  // [חדש 23] Diva marked "ההחזר בוצע": the last message, no buttons. An open question of the chat (the cancel's) is
+  // closed with it, so a later message starts again from where the client is (x2-last-question.js).
+  x2_refund_done: {
+    need: [],
+    buttons: [],
+    template: () => ({ name: 'x2_refund_done', params: [], buttons: [] }),
+    after: ({ businessId, to }) => forgetQuestion(businessId, to),
+    // The client cancelled: kept on the list, but no more of Lizi's reminders about the site (Diva 24.12). Marked as
+    // soon as the event is taken, whatever happens to the message itself (held for Diva, failed, sent).
+    accepted: async ({ businessId, phone, now }) => {
+      await (deps.markCancelled ?? (await import('./x2-followups.js')).markCancelled)({ businessId, phone, at: new Date(now).toISOString() });
+    },
+  },
+  // Stage 18: Diva's "החיוב נכשל — לעדכן את הלקוח". "לעדכן עכשיו" goes to Diva (x2-taps.js); outside the window the
+  // template has that one button ("יש לי שאלה" there would be a lead's button).
+  x2_charge_failed: {
+    need: [],
+    buttons: X2_CHARGE_BUTTONS,
+    template: (p) => ({ name: 'x2_charge_failed', params: [bz(p)], buttons: qr(B.chargeUpdate) }),
+  },
+  // [חדש 42] Diva tapped "עניתי" on a question Lizi passed on (x2-entry.js): back to the stage, with its buttons. A
+  // client who chose "כן, להמשיך בתהליך" gets nothing (Booster logs 'skipped'). No template: the stage's buttons
+  // change, and outside the window the message waits for Diva.
+  x2_diva_answered: {
+    need: [],
+    buttons: [],
+    stage: true,
+    template: null,
+    after: ({ db, businessId, phone }) => db.clearQuestion?.(businessId, phone),
+  },
+});
+
+// The _v2 of a template (x2-templates.js, the rule of 23.12) once it is listed in LIZI_X2_TEMPLATES: the same params,
+// the buttons without "הכל בסדר". Not listed: the old name, which deliverX2Message sends only if it is listed, and
+// otherwise the message waits for Diva, as before.
+export function latestTemplate(tpl, env = process.env) {
+  if (!tpl || !X2_V2_OF.has(tpl.name) || !templateApproved(`${tpl.name}_v2`, env)) return tpl;
+  return { ...tpl, name: `${tpl.name}_v2`, buttons: tpl.buttons.filter((b) => b.value !== B.allGood.id) };
+}
+for (const def of Object.values(X2_MESSAGES)) {
+  if (!def.template) continue;
+  const base = def.template;
+  def.template = (p, env = process.env) => latestTemplate(base(p, env), env);
+}
+
+// [חדש 42]: the stage line and its buttons, by where the lead is now (Booster), as "תזכורת איפה עצרנו" ([חדש 39]).
+async function stageOfLead({ out, to, session, params }) {
+  let lead = null;
+  try { lead = await out.lookupLead?.(to); } catch (e) { console.error('[x2-outbox] lead lookup failed — the stage by the session:', e.message); }
+  const business = lead?.business ?? params.business ?? null;
+  const place = placeOf(lead);
+  if (place === 'paid') {
+    const s = paidStage({ status: lead.status, business });
+    return s ?? { text: null, buttons: [MENU_BUTTONS.menu] };
+  }
+  const where = place === 'pay' ? 'pay' : (session?.last_code_at || lead?.status === 'x2_filling') ? 'form' : 'start';
+  return whereStopped({ place: where, business, missing: lead?.requiredMissing ?? null });
+}
+const forgetQuestion = async (businessId, to) => (await import('./x2-last-question.js')).forgetQuestion?.(businessId, to);
+
 const REQUEST_STATES = new Set(['queued', 'short', 'review']);
 
 const present = (v) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null && String(v).trim() !== '');
@@ -227,18 +318,41 @@ export function _realDbWith(supabase) {
       const { error } = await supabase.from('x2_outbox_log').update({ ...patch, updated_at: new Date().toISOString() }).eq('event_id', eventId);
       if (error) throw error;
     },
-    // The lead said "לא מעוניינים" / "הסר" to Lizi (x2-entry.js). '*' so a
-    // table without the column (the file not run yet) reads as "not opted out".
+    // Why no reminder goes to this phone, or false: 'opted_out' — the lead answered "כן, להפסיק" to Lizi
+    // (x2-entry.js); 'opt_out_asked' — the lead wrote "הסר" and has not answered the question yet (Diva 24.12: the
+    // reminders stop at once, "לא, להמשיך" brings them back — Booster must not mark the lead for it); 'cancelled' — a
+    // client who cancelled ("ההחזר בוצע"). '*' so a table without the columns (the file not run yet) reads as false.
     async optedOut(businessId, phone) {
       const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
       if (error) throw error;
-      return Boolean(data?.opted_out_at);
+      return data?.opted_out_at ? 'opted_out' : data?.optout_ask_at ? 'opt_out_asked' : data?.cancelled_at ? 'cancelled' : false;
     },
     // The lead tapped "להאריך ב-3 ימים" before (x2-entry.js). '*' as above.
     async extended(businessId, phone) {
       const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
       if (error) throw error;
       return Boolean(data?.extended_at);
+    },
+    // WhatsApp said a sent message failed (statuses webhook): mark its row failed, once. → the row, or null when no
+    // sent row has this id (not an express message, or already marked).
+    async failSent(waMessageId, reason) {
+      const { data, error } = await supabase.from('x2_outbox_log')
+        .update({ status: 'failed', reason, updated_at: new Date().toISOString() })
+        .eq('wa_message_id', waMessageId).eq('status', 'sent').select('event_id, phone, key');
+      if (error) throw error;
+      return data?.[0] ?? null;
+    },
+    // [חדש 40]–[חדש 43] on the session (2026-12-24-x2-flow-state.sql). '*' as above.
+    async session(businessId, phone) {
+      const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
+    // After "עניתי": no question waits for Diva any more (no [חדש 43], no quiet wait).
+    async clearQuestion(businessId, phone) {
+      const { error } = await supabase.from('x2_sessions').update({ diva_question_at: null, diva_wait_at: null, diva_go_at: null })
+        .eq('business_id', businessId).eq('phone', phone);
+      if (error) throw error;
     },
     async lastInbound(businessId, phone) {
       const [s, c] = await Promise.all([
@@ -269,7 +383,39 @@ async function io() {
     sendTemplate: wa.sendWhatsAppTemplate,
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
     standdown: standdownActive,
+    lookupLead: (await import('../booster-client.js')).lookupBoosterLeadByPhone,
   };
+}
+
+// Diva's line when a message to an express lead did not reach them (spec row 9): the send failed, or WhatsApp
+// reported it failed after it was sent. Booster still logs it from the answer (502) or not at all (statuses).
+const KEY_HE = {
+  x2_materials_daily: 'תזכורת להשלים את השאלון', x2_pay_reminder: 'תזכורת תשלום', x2_purge_d7: 'התראת מחיקה',
+  x2_purge_d5: 'התראת מחיקה', x2_purge_d1: 'התראת מחיקה אחרונה', x2_materials_done: 'השאלון הושלם',
+  x2_paid: 'התשלום התקבל', x2_sketches_ready: 'הסקיצות מוכנות', x2_sketch3_ready: 'הסקיצה הנוספת מוכנה',
+  x2_change_ready: 'השינוי מוכן', x2_change_live: 'השינוי באוויר', x2_request_received: 'הבקשה התקבלה',
+  x2_request_started: 'העבודה על הבקשה התחילה', x2_addon_pay: 'קישור לתשלום על תוספת', x2_addon_paid: 'התשלום על התוספת התקבל',
+  x2_site_ready: 'האתר מוכן', x2_site_live: 'האתר באוויר', x2_refund_done: 'ההחזר בוצע',
+  x2_charge_failed: 'החיוב נכשל', x2_diva_answered: 'דיוה ענתה',
+};
+export function failedLine({ name = null, phone, key, text = null }) {
+  const who = name ? `${name} (${phone})` : phone;
+  const what = KEY_HE[key] ? ` ("${KEY_HE[key]}")` : '';
+  return `📭 ליזי · ההודעה${what} ל${who} לא נמסרה בוואטסאפ. כדאי לשלוח לו בעצמך${text ? `:\n\n${text}` : '.'}`;
+}
+
+// The statuses webhook (wa-webhook.js): status 'failed' on a message Lizi sent from this log → the row failed and
+// one line to Diva. Meta's retries and later statuses of the same id find no 'sent' row, so the line goes once.
+export async function noteDeliveryFailed({ waMessageId, code = null }) {
+  const env = deps.env ?? process.env;
+  if (!waMessageId || !isOn(env)) return { noted: false };
+  const db = await getDb();
+  const row = await db.failSent(waMessageId, code ? `wa_failed:${code}` : 'wa_failed');
+  if (!row) return { noted: false };
+  const out = await io();
+  await out.notify(failedLine({ phone: row.phone, key: row.key }))
+    .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
+  return { noted: true, eventId: row.event_id };
 }
 
 const done = (body, http = 200) => ({ http, body: { ok: http === 200, ...body } });
@@ -316,11 +462,13 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
       attempts = (prior.attempts ?? 1) + 1;
     }
     const base = { event_id: eventId, business_id: businessId, phone, day, key, kind: reminder ? 'reminder' : 'response', created_at: iso, updated_at: iso };
-    if (reminder && await db.optedOut(businessId, phone)) {
-      // Spec §9 rule 8: no reminder or warning after "הסר"; Booster learns why.
-      if (!prior) await db.claim({ ...base, status: 'skipped', reason: 'opted_out' });
-      else await db.mark(eventId, { status: 'skipped', reason: 'opted_out' });
-      return done({ status: 'skipped', reason: 'opted_out' });
+    const quiet = reminder ? await db.optedOut(businessId, phone) : false;
+    if (quiet) {
+      // Spec §9 rule 8: no reminder or warning after "הסר" (asked or answered) or a cancel; Booster learns why.
+      const reason = typeof quiet === 'string' ? quiet : 'opted_out';
+      if (!prior) await db.claim({ ...base, status: 'skipped', reason });
+      else await db.mark(eventId, { status: 'skipped', reason });
+      return done({ status: 'skipped', reason });
     }
     if (reminder && (await db.countToday(businessId, phone, day)) > 0) {
       if (!prior) await db.claim({ ...base, status: 'skipped', reason: 'already_today' });
@@ -340,6 +488,24 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   }
 
   const mark = (patch) => db.mark(eventId, patch).catch((e) => console.error('[x2-outbox] log write failed:', e.message));
+  try { await def.accepted?.({ businessId, phone, now }); } catch (e) { console.error('[x2-outbox] accepted failed:', e.message); }
+  const after = async () => {
+    try { await def.after?.({ db, businessId, phone, to }); } catch (e) { console.error('[x2-outbox] after failed:', e.message); }
+  };
+  let stageButtons = null;
+  if (def.stage) {
+    let session = null;
+    try { session = await db.session?.(businessId, phone); } catch (e) { console.error('[x2-outbox] session read failed:', e.message); }
+    if (session?.diva_go_at) {
+      // [חדש 42]: the client chose to go on meanwhile — Diva's answer is enough.
+      await mark({ status: 'skipped', reason: 'continued' });
+      await after();
+      return done({ status: 'skipped', reason: 'continued' });
+    }
+    const s = await stageOfLead({ out, to, session, params });
+    params.stage_text = s.text;
+    stageButtons = s.buttons;
+  }
   let lastIn = lead?.last_inbound_at ?? null;
   try { lastIn = latest(lastIn, await db.lastInbound(businessId, phone)); } catch (e) {
     console.error('[x2-outbox] last inbound read failed — Booster\'s time only:', e.message);
@@ -350,14 +516,30 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
     }
   }
   const text = (payload?.text && String(payload.text).trim()) || X2_FREE_TEXT[key](params);
-  const buttons = confirm ? def.buttonsConfirm
+  const buttons = stageButtons ?? (confirm ? def.buttonsConfirm
     : def.buttonsOf ? def.buttonsOf(params)
-    : params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons;
+    : params.extended && def.buttonsExtended ? def.buttonsExtended : def.buttons);
   // From here the lead's text, voice note or confirm goes to Booster (x2-confirm.js).
   const markWaiting = async () => {
     if (!confirm) return;
     try { await (deps.markConfirmWait ?? (await import('./x2-confirm.js')).markConfirmWait)({ businessId, phone, at: new Date(now).toISOString() }); } catch (e) {
       console.error('[x2-outbox] confirm wait not saved:', e.message);
+    }
+  };
+
+  // "הסקיצות מוכנות" went out (or to Diva to send): two days without a choice → one reminder (x2-followups.js).
+  const markSketches = async () => {
+    if (key !== 'x2_sketches_ready') return;
+    try { await (deps.markSketchesReady ?? (await import('./x2-followups.js')).markSketchesReady)({ businessId, phone, at: new Date(now).toISOString(), url: params.url }); } catch (e) {
+      console.error('[x2-outbox] sketches-ready time not saved:', e.message);
+    }
+  };
+
+  // A third sketch paid: from here the client's next text or voice note is the direction (x2-sketch.js).
+  const markDirection = async (waMessageId = null) => {
+    if (!def.asksDirection?.(params)) return;
+    try { await (deps.markDirectionAsked ?? (await import('./x2-sketch.js')).markDirectionAsked)({ businessId, to, text, waMessageId }); } catch (e) {
+      console.error('[x2-outbox] direction question not saved:', e.message);
     }
   };
 
@@ -370,13 +552,15 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
         ? await out.sendButtons({ to, text, buttons, businessId })
         : await out.sendText({ to, text, businessId });
     } else {
-      const tpl = def.template(params, env);
-      if (!templateApproved(tpl.name, env)) {
+      const tpl = def.template ? def.template(params, env) : null;
+      if (!tpl || def.asksDirection?.(params) || !templateApproved(tpl.name, env)) {
         const who = `${params.name ?? 'ליד'} (${phone})`;
         await out.notify(`📭 ליזי · הודעה ל${who} לא יצאה: הוא לא כתב ב-24 השעות האחרונות, והנוסח הקבוע הזה עוד לא אושר בוואטסאפ. אפשר לשלוח בעצמך:\n\n${text}`)
           .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
         await mark({ status: 'held', channel: 'diva', reason: 'template_not_approved' });
         await markWaiting(); // Diva sends it herself; the client's answer still reaches Booster
+        await markDirection();
+        await markSketches();
         return done({ status: 'held', channel: 'diva', reason: 'template_not_approved', text });
       }
       channel = 'template';
@@ -389,9 +573,17 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   const id = res?.messages?.[0]?.id;
   if (!id) {
     await mark({ status: 'failed', channel, reason: 'send_failed' });
+    // One line per event: Booster's retries of the same event (attempts 2…) do not repeat it.
+    if (attempts === 1) {
+      await out.notify(failedLine({ name: params.name, phone, key, text }))
+        .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
+    }
     return done({ status: 'failed', reason: 'send_failed' }, 502);
   }
   await mark({ status: 'sent', channel, wa_message_id: id, sent_at: new Date(now).toISOString() });
+  await after();
   await markWaiting();
+  await markDirection(id);
+  await markSketches();
   return done({ status: 'sent', channel, wa_message_id: id });
 }

@@ -165,7 +165,7 @@ export function gradeConversation(c, { calls, violations, replies, buttons = [],
       const hasButtons = !!buttons[i]?.length;
       if (hasButtons && t.includes(EXPRESS_LAST_LINE)) failures.push(`בתשובה ${i + 1} יש כפתורים וגם "${EXPRESS_LAST_LINE}"`);
       if (t.includes(EXPRESS_LAST_LINE) && !t.endsWith(EXPRESS_LAST_LINE)) failures.push(`בתשובה ${i + 1} "${EXPRESS_LAST_LINE}" לא בשורה האחרונה`);
-      if (!hasButtons && t.endsWith('?')) failures.push(`תשובה ${i + 1} נגמרת בשאלה בלי כפתורים ובלי "${EXPRESS_LAST_LINE}"`);
+      // (23.12, tester 4b #32: the voice line leaves every message at the exit — a free question no longer needs it.)
       if (!c.expect.includes('wants_diva') && /לדבר עם דיוה|לדבר ישירות/.test(r)) failures.push(`בתשובה ${i + 1} הוצע לדבר עם דיוה`);
     });
   }

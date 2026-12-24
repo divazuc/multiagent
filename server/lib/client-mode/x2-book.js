@@ -14,7 +14,7 @@
 // are the ones in the approved scripts (they are "grounding" for the outbound
 // guard); a price list item is the add-ons step's job, not the book's.
 import { X2_SCRIPTS } from './x2-scripts.js';
-import { X2_UNSURE, X2_HANDOFF_DIVA, VOICE_LINE, withoutVoiceLine, X2_UNKNOWN_BUTTONS, X2_HUMAN_BUTTONS } from './x2-texts.js';
+import { X2_UNSURE, X2_HANDOFF_DIVA, VOICE_LINE, withoutVoiceLine, X2_UNKNOWN_BUTTONS, X2_HUMAN_BUTTONS, X2_OPTOUT_PAID_BUTTONS } from './x2-texts.js';
 import { requestsOn } from './x2-requests.js';
 import { addonsOn } from './x2-addons.js';
 import { cancelOn } from './x2-cancel.js';
@@ -85,9 +85,15 @@ export function expressPlaybook(playbook, { counting = requestsOn(), addons = ad
       'פנייה ברבים (אתם, שלכם), בעברית פשוטה.',
       'כל הודעה נגמרת בשאלה ברורה.',
       'שאלה עם אפשרויות קבועות (כן / לא, או בחירה מהאפשרויות של התסריט): השאלה של התסריט מילה במילה, בלי השורה "' + VOICE_LINE + '". הכפתורים נוספים לבד.',
-      'רק שאלה שמחכה לתשובה חופשית (מה לשנות, מה השאלה, פרטים, מה לשלוח): אחריה שורה נפרדת "' + VOICE_LINE + '"',
+      // Diva 23.12 (tester 4b #32): the voice line leaves every message — a free question goes without it too.
+      'שאלה שמחכה לתשובה חופשית (מה לשנות, מה השאלה, פרטים, מה לשלוח): בלי השורה "' + VOICE_LINE + '", ובלי כפתורים.',
       'רשימה: כל פריט בשורה משלו, עם "• " בתחילתה. לפני ביצוע: רשימה ממוספרת "1." "2." של מה שהבנת, ושאלה אם לבצע.',
       'בקשה אחת כוללת עד 5 שינויים; מעבר לזה היא נספרת כשתי בקשות או יותר, באישור הלקוח.',
+      // The flowchart of 23.12, "עוד מקרים" (tester x2-81 / x2-110 / x2-111): one rule for each, so a turn never guesses.
+      'הודעה קולית (מגיעה כתמלול): כשהיא בקשת שינוי באתר — בדיוק כמו בקשה כתובה, הרשימה הממוספרת של update-ask ושאלת הביצוע ("הקלטה אחרי המנוי: תמלול ורשימה לאישור"). כל הודעה קולית אחרת — התסריט voice מילה במילה: "הקשבתי להודעה. כך הבנתי: [סיכום]. זה נכון?".',
+      'תמונה או קובץ בלי טקסט, כשאין שאלה פתוחה: הקובץ נשמר אצלך לבקשה, ושואלים לאן באתר להכניס אותו ("תמונה אחרי המנוי: נשמרת ושואלים לאן"). לא "מה תרצו לעשות איתה?".',
+      // Diva 24.12 09:27: a paying client is never removed — the site is run with Lizi here.
+      'לקוח שמבקש להפסיק לקבל הודעות או להסיר אותו (במילים שלו): אין הסרה במנוי פעיל. התסריט optout מילה במילה, ושום דבר לא נרשם כביטול.',
       'לכתוב לפי התסריטים של דיוה (למטה), מילה במילה איפה שאפשר, ולמלא את [הסוגריים] רק ממה שידוע מהכלים או מההקשר.',
       ...playbook.do.filter((d) => !/לשון שמתאימה ללקוח|את \/ אתה/.test(d)),
       // Booster's refund_used (spec 2026-12-16 §6): the one full refund is gone for this client.
@@ -126,7 +132,8 @@ export function lastQuestion(text) {
 }
 const words = (t) => new Set(String(t).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3));
 // Scripts the agent writes itself (code sends the others with their own buttons).
-const SPECIAL_BUTTONS = { unknown: X2_UNKNOWN_BUTTONS, 'addon-yes': X2_UNKNOWN_BUTTONS, human: X2_HUMAN_BUTTONS, 'refund-yes': X2_HUMAN_BUTTONS };
+// optout: the two buttons of the whole "הסר" (x2-optout.js answers them, also under the agent's own wording).
+const SPECIAL_BUTTONS = { unknown: X2_UNKNOWN_BUTTONS, 'addon-yes': X2_UNKNOWN_BUTTONS, human: X2_HUMAN_BUTTONS, optout: X2_OPTOUT_PAID_BUTTONS };
 const AGENT_SCRIPTS = (scripts) => scripts
   .filter((s) => !SENT_BY_SYSTEM.has(s.id) && s.buttons.length)
   .map((s) => ({ ...s, question: lastQuestion(withoutVoiceLine(s.text)), words: words(withoutVoiceLine(s.text)) }));

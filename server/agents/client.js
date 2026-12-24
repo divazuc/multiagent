@@ -40,11 +40,12 @@ import {
 } from '../lib/client-mode/x2-requests.js';
 import { isPlainYes, lastAssistantText } from '../lib/client-mode/guards.js';
 import { cleanAddons, matchAddon, quoteText, QUOTE_BUTTONS, parseQuote, ordersAddon, orderLine } from '../lib/client-mode/x2-addons.js';
-import { X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, withoutVoiceLine } from '../lib/client-mode/x2-texts.js';
+import { X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, withoutVoiceLine, dateText } from '../lib/client-mode/x2-texts.js';
 import { choiceReply } from '../lib/client-mode/x2-book.js';
 import {
   inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_YES_TEXT, REFUND_YES_BUTTONS, KEEP_TEXT, KEEP_BUTTONS,
   askedRefund, confirmsRefund, keepsSite, refundLine,
+  askedCancel, paidThrough, cancelText, CANCEL_BUTTONS, cancelDoneText, cancelLine,
 } from '../lib/client-mode/x2-cancel.js';
 
 export const CLIENT_MODEL = 'claude-sonnet-5-5';
@@ -362,9 +363,25 @@ async function addonTurn({ message, history, call, askDiva, who, state }) {
 // Inside the window the yes is also recorded in the portal (kind refund) for
 // Booster to pull; a failed record changes nothing for the client or Diva.
 async function cancelTurn({ message, history, askDiva, call, who, refund, now }) {
-  if (!askedRefund(lastAssistantText(history))) return null;
+  const last = lastAssistantText(history);
+  // Not entitled to the refund (Diva 23.12): her [cancel] question was asked; the yes → one line to her.
+  if (askedCancel(last)) {
+    if (keepsSite(message)) return { reply: KEEP_TEXT, buttons: KEEP_BUTTONS };
+    if (!confirmsRefund(message)) return null;
+    const until = paidThrough(refund?.paid_at, now);
+    if (!until) return null;
+    const res = await askDiva({ reason: 'cancel', summary: cancelLine(who, { until, paidAt: refund?.paid_at, business: refund?.business, used: refund?.used === true }) });
+    if (res?.ok === false) return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+    // The date is code's (the paid period, terms 5.5/5.6), as Lizi writes it.
+    return { reply: cancelDoneText(until), buttons: null, ground: { paid_through: until, paid_through_text: dateText(until) } };
+  }
+  if (!askedRefund(last)) return null;
   if (keepsSite(message)) return { reply: KEEP_TEXT, buttons: KEEP_BUTTONS };
   if (!confirmsRefund(message)) return null;
+  if (refund?.used === true) { // never the refund line once it was used: a regular cancel to Diva
+    await askDiva({ reason: 'cancel', summary: `${who}: מבקש/ת לבטל את המנוי. ההחזר המלא כבר נוצל בהצטרפות קודמת, ולכן זה ביטול רגיל בלי החזר.` });
+    return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+  }
   const until = refund?.until ?? null;
   if (inRefundWindow(until, now) === true) {
     try {
@@ -372,8 +389,8 @@ async function cancelTurn({ message, history, askDiva, call, who, refund, now })
     } catch { /* Diva's line below still carries it */ }
   }
   const res = await askDiva({ reason: 'cancel', summary: refundLine(who, { until, paidAt: refund?.paid_at, business: refund?.business, now }) });
-  // After the window, or Diva did not get it: no promise of a refund.
-  if (res?.ok === false || inRefundWindow(until, now) === false) return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+  // Fail closed: a refund is promised only inside a known window, refund not used, and Diva got the line.
+  if (res?.ok === false || refund?.used === true || inRefundWindow(until, now) !== true) return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
   return { reply: REFUND_YES_TEXT, buttons: REFUND_YES_BUTTONS };
 }
 
@@ -526,6 +543,15 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
       state.cancelSub = { reply: REFUND_TEXT, buttons: REFUND_BUTTONS };
       return { ok: true, sent_to_client: true };
     }
+    // Not entitled (after the 30 days, or the refund used): Diva's [cancel] question with the
+    // end of the paid period (Diva 23.12 22:08); its yes is cancelTurn's. Unknown date → Diva.
+    const through = inRefundWindow(until, now) === false || playbook.refund?.used ? paidThrough(playbook.refund?.paid_at, now) : null;
+    if (through) {
+      const reply = cancelText(through);
+      grounding.push({ paid_through: through, paid_through_text: dateText(through), script: reply });
+      state.cancelSub = { reply, buttons: CANCEL_BUTTONS };
+      return { ok: true, sent_to_client: true };
+    }
     if (playbook.refund?.used) {
       await askDiva({ reason: 'cancel', summary: `${who}: מבקש/ת לבטל את המנוי. ההחזר המלא כבר נוצל בהצטרפות קודמת, ולכן זה ביטול רגיל בלי החזר: "${String(words || message).slice(0, 300)}"` });
       state.cancelSub = { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
@@ -545,6 +571,7 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
   // E2d: the answer to the refund question — no model turn.
   if (playbook?.cancel) {
     const done = await cancelTurn({ message, history, askDiva, call, who: client?.name ?? 'לקוח', refund: playbook.refund, now });
+    if (done?.ground) grounding.push(done.ground);
     if (done) {
       return {
         reply: done.reply, buttons: done.buttons, cost_usd: 0, escalated: state.asked, silence: false,
@@ -626,6 +653,9 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
     if (state.addon) reply = state.addon.reply;
     if (state.cancelSub) reply = state.cancelSub.reply;
     if (state.echo) reply = echoText(state.echo, { perMonth: Number(quota?.requests_month) || undefined });
+    // A reply that is only an internal name ("ask_diva", tester x2-74~4) never reaches the client:
+    // it becomes the hold line below, and Diva gets it once (ask_diva is not sent twice).
+    if (reply && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/i.test(reply.replace(/^[\s`'"*[(<{]+|[\s`'".:!*[\]()<>{}]+$/g, ''))) reply = null;
 
     // Outbound guard: no price / hours / date the portal did not give. One rewrite.
     // The echoed list repeats the client's own words, it promises nothing.
@@ -647,7 +677,8 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
   if (!reply) reply = await hold('unclear', `${who}: הבוט לא הצליח לענות. ההודעה: "${message}"`);
 
   // A 4th question in a row is a hand-off, not another question.
-  if (questions >= MAX_CLARIFY && !state.asked && !state.opened && /\?\s*\S{0,3}\s*$/.test(reply)) {
+  // Never over an answer code wrote (its text and buttons go together: tester x2-74, the cancel question again).
+  if (questions >= MAX_CLARIFY && !state.asked && !state.opened && !state.cancelSub && !state.addon && !state.echo && /\?\s*\S{0,3}\s*$/.test(reply)) {
     await askDiva({ reason: 'unclear', summary: `${who}: לא ברור מה צריך גם אחרי ${questions} שאלות. ההודעה האחרונה: "${message}"` });
     reply = isWorkingHours(now) ? playbook.voice.escalation_phrase : playbook.voice.after_hours_phrase;
   }

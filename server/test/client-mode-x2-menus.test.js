@@ -59,6 +59,7 @@ function world({ menusOn = true, contact = null, lead = null, state = null, stat
   gate._setTapForTest(null);
   gate._setX2HandlerForTest(null);
   gate._setMenuForTest(null);
+  gate._setChangeNotesForTest(async () => false); // no real Booster/Supabase call per message
 
   x2._setDbForTest({
     async getSession(b, p) { return sessions.get(`${b}|${p}`) ?? null; },
@@ -120,7 +121,9 @@ test('texts: plural, no "אנחנו", no service name; a choice ends with its qu
   ];
   // These want a free answer: the question, then the voice line.
   const free = [texts.X2_WRITE_PROMPT, ...Object.values(texts.X2_MATERIALS_PROMPT), texts.X2_REQUEST_PROMPT];
-  for (const s of [...choices, ...free, texts.X2_ASK]) assert.doesNotMatch(s, /אנחנו|חבילות אקספרס|undefined|null|NaN/, s);
+  // "בקשת עדכון" in the paid menu: Diva's short ask, no voice line (the 5-changes limit is in it)
+  assert.equal(texts.X2_UPDATE_ASK, 'מה לשנות באתר? כתבו לי כאן, עד 5 שינויים בבקשה.');
+  for (const s of [...choices, ...free, texts.X2_ASK, texts.X2_UPDATE_ASK]) assert.doesNotMatch(s, /אנחנו|חבילות אקספרס|undefined|null|NaN/, s);
   for (const s of choices) assert.ok(s.endsWith('?') && !s.includes(texts.VOICE_LINE), s);
   for (const s of free) assert.ok(s.endsWith(`?\n${texts.VOICE_LINE}`), s);
   assert.ok(texts.X2_ASK.endsWith(`? ${texts.VOICE_LINE}`));
@@ -165,32 +168,37 @@ test('listBody: one section, the button and the rows as WhatsApp wants them', ()
 });
 
 // ── before payment (the entry flow) ─────────────────────────────────────────
-test('switch off: "תפריט" in the entry flow is still the "not sure" sentence', async () => {
+test('switch off: "תפריט" in the entry flow is like any other text — the reminder, no menu', async () => {
   const w = world({ menusOn: false });
   await w.say(txt('X2-L'));
   await w.say(txt('תפריט'));
-  assert.equal(w.sent.at(-1).text, texts.X2_UNSURE);
+  assert.ok(w.sent.at(-1).text.startsWith(texts.REMIND_OPENING));
   assert.ok(!w.sent.some((s) => s.kind === 'list'));
 });
 
-test('before payment: "היי" opens the menu; a real question gets the "not sure" sentence and Diva', async () => {
+test('before payment: "היי" is the reminder, "תפריט" opens the menu; a real question goes to Diva ([חדש 40])', async () => {
   const w = world();
   await w.say(txt('X2-L'));
   await w.say(txt('היי'));
+  assert.ok(w.sent.at(-1).text.startsWith(texts.REMIND_OPENING));
+  assert.equal(w.notes.length, 0);
+  assert.ok(!w.sent.some((s) => s.kind === 'list'));
+  await w.say(txt('תפריט'));
   const menu = w.sent.at(-1);
   assert.equal(menu.kind, 'list');
   assert.deepEqual(menu.rows, texts.MENU_PREPAID);
   assert.match(menu.text, /^שלום דיוה, כאן ליזי/);
   await w.say(txt('אפשר אתר בשלוש שפות?'));
-  assert.equal(w.sent.at(-1).text, texts.X2_UNKNOWN_MSG);
-  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_UNKNOWN_BUTTONS);
+  assert.equal(w.sent.at(-1).text, texts.X2_DIVA_QUESTION);
+  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_DIVA_QUESTION_BUTTONS);
   assert.equal(w.notes.at(-1).kind, 'question');
-  // "כן, אוסיף" → the prompt; the next message reaches Diva without the sentence again
+  // an old "כן, אוסיף" → the prompt; the next message reaches Diva without the sentence again
   await w.say(btn('x2u:add', 'כן, אוסיף'));
   assert.equal(w.sent.at(-1).text, texts.X2_WRITE_PROMPT);
   const before = w.sent.length;
   await w.say(txt('בעברית, אנגלית ורוסית'));
-  assert.equal(w.sent.length, before);
+  assert.equal(w.sent.length, before + 1); // the client is never left with nothing (tester 4b #2, 23.12)
+  assert.equal(w.sent.at(-1).text, 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.');
   assert.match(w.notes.at(-1).text, /אנגלית ורוסית/);
   await w.say(btn('x2u:wait', 'לא, מחכים'));
   assert.equal(w.sent.at(-1).text, texts.X2_WAIT_OK);
@@ -215,23 +223,25 @@ test('before payment: מצב ההזמנה with no lead in Booster → "not sure"
   assert.match(w.notes.at(-1).text, /מצב ההזמנה/);
 });
 
-test('before payment: להמשיך בשאלון → the link and a new code; יש לי שאלה → the question', async () => {
+test('before payment: להמשיך בשאלון → the link and a new code (the welcome sent none); יש לי שאלה → the list of questions', async () => {
   const w = world();
   await w.say(txt('X2-L'));
-  const codes = w.sent.filter((s) => s.kind === 'code').length;
+  assert.equal(w.sent.filter((s) => s.kind === 'code').length, 0);
   await w.say(row('x2m:resume', 'להמשיך בשאלון'));
-  // a code a minute at most: the welcome's code was just sent, so no new one yet
-  assert.equal(w.sent.filter((s) => s.kind === 'code').length, codes);
+  assert.equal(w.sent.filter((s) => s.kind === 'code').length, 1);
+  assert.equal(w.sent.at(-2).text, texts.x2Resume({ link: 'https://divazuc.com/express/questionnaire', newCode: true }));
   await w.say(row('x2m:question', 'יש לי שאלה'));
-  assert.equal(w.sent.at(-1).text, texts.X2_ASK);
+  assert.equal(w.sent.at(-1).kind, 'list');
+  assert.equal(w.sent.at(-1).text, texts.X2_QUESTIONS_ASK);
+  assert.deepEqual(w.sent.at(-1).rows, texts.X2_QUESTION_ROWS);
 });
 
-test('before payment: an explicit wish for Diva still gets the handoff sentence', async () => {
+test('before payment: an explicit wish for Diva gets the free-talk sentence with "לחזור לתהליך"', async () => {
   const w = world();
   await w.say(txt('X2-L'));
   await w.say(txt('אני רוצה לדבר עם דיוה'));
-  assert.equal(w.sent.at(-1).text, texts.X2_HUMAN_MSG);
-  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_HUMAN_BUTTONS);
+  assert.equal(w.sent.at(-1).text, texts.X2_TALK_DIVA);
+  assert.deepEqual(w.sent.at(-1).buttons, texts.X2_TALK_DIVA_BUTTONS);
   assert.equal(w.notes.at(-1).kind, 'contact');
 });
 
@@ -274,7 +284,7 @@ test('after payment: materials and a request get their prompt; the next message 
   await w.say(row('x2m:mat:photos', 'תמונות'));
   assert.equal(w.sent.at(-1).text, texts.X2_MATERIALS_PROMPT.photos);
   await w.say(btn('x2m:request', 'לבקש עדכון'));
-  assert.equal(w.sent.at(-1).text, texts.X2_REQUEST_PROMPT);
+  assert.equal(w.sent.at(-1).text, texts.X2_UPDATE_ASK);
   await w.say(txt('להחליף את הטלפון בכותרת'));
   assert.equal(w.agentTurns.length, 1);
 });
@@ -333,10 +343,11 @@ test('fetchXState: signed GET, 404 = not an express client, a state without stat
 });
 
 // ── Lizi's book for express clients (x2-scripts.js, x2-book.js) ──────────────
-test('scripts: the 31 of Diva\'s export, each ends with the voice line (a choice goes out without it), plural, no "אנחנו"', async () => {
+test('scripts: the 31 of Diva\'s export and "optout" (24.12), each ends with the voice line (a choice goes out without it), plural, no "אנחנו"', async () => {
   const { X2_SCRIPTS, scriptOf } = await import('../lib/client-mode/x2-scripts.js');
-  assert.equal(X2_SCRIPTS.length, 31);
-  assert.equal(new Set(X2_SCRIPTS.map((s) => s.id)).size, 31);
+  assert.equal(X2_SCRIPTS.length, 32);
+  assert.equal(new Set(X2_SCRIPTS.map((s) => s.id)).size, 32);
+  assert.equal(texts.withoutVoiceLine(scriptOf('optout').text), texts.X2_OPTOUT_PAID); // Diva's wording of 24.12
   for (const s of X2_SCRIPTS) {
     assert.ok(s.text.endsWith(texts.VOICE_LINE), s.id);
     assert.doesNotMatch(s.text, /אנחנו|חבילות אקספרס/, s.id);
@@ -381,3 +392,120 @@ test('price guard: only the scripts\' own sums are grounded, any other sum is ca
   assert.deepEqual(findUngroundedCommitments('בלוג עולה 390 ₪ + מע"מ', g), ['390 ₪']);
   assert.deepEqual(findUngroundedCommitments('זה 150 ש"ח', g), ['ש"ח', '150 ש"ח']);
 });
+
+test('after payment: "השלמתי את התשלום" → the site status from the state, not an agent turn', async () => {
+  const w = world({ contact: CONTACT, state: PAID });
+  assert.equal(await w.say(txt('השלמתי את התשלום')), true);
+  assert.match(w.sent.at(-1).text, /שלב 6 מתוך 6/);
+  assert.equal(w.agentTurns.length, 0);
+});
+
+test('after payment: "החיוב לא עבר" → the approved "העברתי לדיוה" and a line to Diva, no new opening, no agent turn (tester 4b #10)', async () => {
+  const w = world({ contact: CONTACT, state: PAID });
+  assert.equal(await w.say(txt('קיבלתי הודעה שהחיוב נכשל')), true);
+  assert.equal(w.sent.at(-1).text, 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.');
+  assert.equal(w.notes.length, 1);
+  assert.match(w.notes[0].text, /החיוב החודשי לא עבר/);
+  assert.equal(w.agentTurns.length, 0);
+  for (const t of ['החיוב לא עבר', 'התשלום החודשי לא עבר, מה עושים?', 'הכרטיס נדחה']) assert.equal(menus.chargeFailed(t), true, t);
+  assert.equal(menus.chargeFailed('שילמתי'), false);
+  assert.equal(menus.chargeFailed('מתי החיוב הבא?'), false);
+});
+
+// ── an old button (Diva 23.12 22:07–22:10, tester 4b #16) ──────────────────
+const lq = await import('../lib/client-mode/x2-last-question.js');
+const tapOn = (id, title, context) => ({ ...btn(id, title), context: { id: context } });
+const Q = { to: FROM, text: 'לבצע את השינויים?', buttons: [{ id: 'x2r:yes', title: 'כן, לבצע' }, { id: 'x2r:fix', title: 'לתקן את הרשימה' }], businessId: BIZ };
+
+test('old button with an open question: the same question again, its buttons, no agent turn; then a tap on it is answered', async () => {
+  lq._clearForTest();
+  const w = world({ contact: CONTACT, state: PAID });
+  const resent = [];
+  gate._setResendForTest(async (q) => { resent.push(q); return { messages: [{ id: 'wamid.Q2' }] }; });
+  lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, Q.buttons.map((b) => b.id), T0);
+  assert.equal(await w.say(tapOn('x2:start', 'יאללה, מתחילים', 'wamid.OLD')), true);
+  assert.equal(resent.length, 1);
+  assert.deepEqual(resent[0].args, Q);
+  assert.equal(w.agentTurns.length, 0);
+  // A tap on the question itself: not old — it goes on as before, and the question is answered.
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0), null);
+  assert.equal(lq.lastQuestionOf(BIZ, FROM, T0).answered, true);
+  gate._setResendForTest(null);
+});
+
+test('old button, no open question: a live client gets the main menu, one not live yet the current stage', async () => {
+  for (const [state, kind] of [[PAID, 'list'], [{ ...PAID, status: 'x2_sketches_sent', stage: 4 }, 'buttons']]) {
+    lq._clearForTest();
+    const w = world({ contact: CONTACT, state });
+    lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, Q.buttons.map((b) => b.id), T0);
+    lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0); // answered
+    assert.equal(await w.say(tapOn('x2a:no', 'לא עכשיו', 'wamid.OLD')), true);
+    assert.equal(w.sent.at(-1).kind, kind);
+    if (kind === 'list') assert.deepEqual(w.sent.at(-1).rows.map((r) => r.id), texts.MENU_PAID.map((r) => r.id));
+    else assert.match(w.sent.at(-1).text, /שלב 4 מתוך 6/);
+    assert.equal(w.agentTurns.length, 0);
+  }
+});
+
+test('an agent\'s button tapped on a message that never had it (the welcome, the menu), nothing open: a live client gets the main menu, never the agent (tester 24.12, x2-80)', async () => {
+  for (const [id, title] of [['x2r:yes', 'כן, לבצע'], ['x2b:yes', 'כן'], ['close:yes', 'כן, מאושר'], ['x2a:no', 'לא עכשיו']]) {
+    lq._clearForTest();
+    const w = world({ contact: CONTACT, state: PAID });
+    const welcome = { to: FROM, text: 'מתחילים?', buttons: [{ id: 'x2:start', title: 'יאללה, מתחילים' }], businessId: BIZ };
+    lq.rememberQuestion(FROM, 'wamid.W', 'buttons', welcome, ['x2:start'], T0);
+    assert.equal(await w.say(tapOn(id, title, 'wamid.W')), true, id);
+    assert.equal(w.sent.at(-1).kind, 'list', id);
+    assert.deepEqual(w.sent.at(-1).rows.map((r) => r.id), texts.MENU_PAID.map((r) => r.id));
+    assert.equal(w.agentTurns.length, 0, id);
+  }
+  // A question of the client's still open, and the tap on another message's button: that question again.
+  lq._clearForTest();
+  lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, Q.buttons.map((b) => b.id), T0);
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2b:yes', 'כן', 'wamid.Q'), T0).act, 'resend');
+  // Its own button on it: the answer, as before.
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0), null);
+  // A real closing tap (with its request) keeps its own handler.
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('close:yes:r1', 'כן, מאושר', 'wamid.OLD'), T0), null);
+});
+
+test('old button rule: Booster\'s own decisions, no context, or nothing known → as before', () => {
+  lq._clearForTest();
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0), null); // nothing known (a restart)
+  lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, ['x2r:yes'], T0);
+  for (const id of ['x2s:1', 'x2r:part', 'x2c:publish', 'x2p:go', 'x2m:menu']) assert.equal(lq.oldTap(BIZ, FROM, tapOn(id, 't', 'wamid.OLD'), T0), null, id);
+  assert.equal(lq.oldTap(BIZ, FROM, btn('x2b:yes', 'כן'), T0), null);
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0 + lq.KEEP_MS + 1), null);
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0).act, 'resend');
+  assert.equal(lq.oldTap('another-business', FROM, tapOn('x2b:yes', 'כן', 'wamid.OLD'), T0), null); // per business
+  // The same question sent again: a tap on its earlier copy answers it; the same button of ANOTHER message does not.
+  lq.rememberQuestion(FROM, 'wamid.Q2', 'buttons', Q, ['x2r:yes'], T0);
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.OTHER'), T0).act, 'resend');
+  assert.equal(lq.oldTap(BIZ, FROM, tapOn('x2r:yes', 'כן, לבצע', 'wamid.Q'), T0), null);
+  assert.equal(lq.lastQuestionOf(BIZ, FROM, T0).answered, true);
+});
+
+test('a lead\'s button from a client, nothing open (tester 24.12, x2-86): the stage, never the agent or the lead\'s question', async () => {
+  lq._clearForTest();
+  const w = world({ contact: CONTACT, state: PAID });
+  const welcome = { to: FROM, text: 'מתחילים?', buttons: [{ id: 'x2:start', title: 'יאללה, מתחילים' }, { id: 'x2:question', title: 'יש לי שאלה' }], businessId: BIZ };
+  lq.rememberQuestion(FROM, 'wamid.W', 'buttons', welcome, welcome.buttons.map((b) => b.id), T0);
+  assert.equal(await w.say(tapOn('x2:start', 'יאללה, מתחילים', 'wamid.W')), true);
+  assert.equal(w.sent.at(-1).kind, 'list'); // live: the main menu
+  assert.equal(w.agentTurns.length, 0);
+});
+
+test('open question: a menu does not take its place; a typed answer closes it; a lead\'s question is never open for a client', () => {
+  lq._clearForTest();
+  lq.rememberQuestion(FROM, 'wamid.Q', 'buttons', Q, Q.buttons.map((b) => b.id), T0);
+  lq.rememberQuestion(FROM, 'wamid.M', 'buttons', { to: FROM, text: 'צריך עוד משהו?', buttons: [{ id: 'x2m:request', title: 'בקשת עדכון' }], businessId: BIZ }, ['x2m:request'], T0 + 1);
+  const q = lq.openQuestionOf(BIZ, FROM, T0 + 2);
+  assert.equal(q?.waId, 'wamid.Q');
+  assert.equal(lq.answeredByText(q, 'רגע, למה?', () => false), false);
+  assert.equal(lq.answeredByText(q, 'כן, לבצע', () => false), true);
+  assert.equal(lq.answeredByText(q, 'לא, תודה', () => false), true);
+  assert.equal(lq.answeredByText(q, 'לא הבנתי למה', () => false), false);
+  lq._clearForTest();
+  lq.rememberQuestion(FROM, 'wamid.W', 'buttons', { to: FROM, text: 'מתחילים?', buttons: [{ id: 'x2:start', title: 'יאללה, מתחילים' }], businessId: BIZ }, ['x2:start'], T0);
+  assert.equal(lq.openQuestionOf(BIZ, FROM, T0 + 1), null);
+});
+

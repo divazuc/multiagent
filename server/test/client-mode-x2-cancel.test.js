@@ -52,17 +52,41 @@ test('Diva\'s wording: the refund question and its yes, buttons up to 20 charact
   assert.match(C.REFUND_TEXT, /יימחק/);
   assert.match(C.REFUND_TEXT, /מאשרים את הביטול\?/);
   assert.deepEqual(C.REFUND_BUTTONS.map((b) => b.title), ['כן, לבטל ולקבל החזר', 'להמשיך עם האתר']);
-  for (const t of [C.REFUND_TEXT, C.REFUND_YES_TEXT, C.KEEP_TEXT]) {
+  for (const t of [C.REFUND_TEXT, C.KEEP_TEXT, C.cancelText('2026-12-01')]) {
     assert.ok(t.endsWith('?') && !t.includes(VOICE_LINE), t); // Diva 06.12: a choice, buttons only
     assert.doesNotMatch(t, /אנחנו|חבילות אקספרס/);
   }
-  for (const b of [...C.REFUND_BUTTONS, ...C.REFUND_YES_BUTTONS, ...C.KEEP_BUTTONS]) assert.ok([...b.title].length <= 20, b.title);
+  for (const b of [...C.REFUND_BUTTONS, ...C.CANCEL_BUTTONS, ...C.KEEP_BUTTONS]) assert.ok([...b.title].length <= 20, b.title);
+  // Diva 23.12 22:08: the buttons by the refund entitlement; "להישאר" is gone.
+  assert.deepEqual(C.CANCEL_BUTTONS.map((b) => b.title), ['כן, לבטל', 'להמשיך עם האתר']);
+  // Diva 23.12 22:10, word for word.
+  assert.equal(C.REFUND_YES_TEXT, 'בקשת הביטול התקבלה, ולא יהיו חיובים נוספים. החזר מלא על דמי המנוי יבוצע בתוך 14 יום, לאמצעי התשלום שבו שילמתם, ואעדכן אתכם כאן כשהוא בוצע. האתר יורד מהאוויר עם הביטול.');
+  assert.equal(C.REFUND_YES_BUTTONS, null);
+  assert.equal(C.cancelDoneText('2026-12-01'), 'בקשת הביטול התקבלה, ולא יהיו חיובים נוספים בהוראת הקבע. המנוי שלכם פעיל עד 1.12.2026, סוף התקופה ששילמתם עליה, והאתר נשאר באוויר עד אז.');
+  assert.equal(C.cancelText('2026-12-01'), 'אפשר לבטל בכל רגע. האתר יישאר באוויר עד 1.12.2026, סוף התקופה ששולמה, ואז יירד. לבטל את המנוי?');
+});
+
+test('the end of the paid period: the day before the next charge by the first payment\'s day; 29–31 → the 28th + the 5.6 days', () => {
+  const at = (iso) => Date.parse(iso);
+  assert.equal(C.paidThrough('2026-10-02T10:00:00+03:00', at('2026-11-10T11:00:00+02:00')), '2026-12-01');
+  assert.equal(C.paidThrough('2026-10-15T10:00:00+03:00', at('2026-11-10T11:00:00+02:00')), '2026-11-14');
+  assert.equal(C.paidThrough('2026-10-15T10:00:00+03:00', at('2026-11-15T11:00:00+02:00')), '2026-12-14'); // a charge day counts as charged
+  assert.equal(C.paidThrough('2026-10-31T10:00:00+02:00', at('2026-11-10T11:00:00+02:00')), '2026-11-30'); // 27th + 3 days
+  assert.equal(C.paidThrough('2026-10-29T10:00:00+02:00', at('2027-01-30T11:00:00+02:00')), '2027-02-28'); // 27.2 + 1
+  assert.equal(C.paidThrough('2026-10-31T10:00:00+02:00', at('2027-01-30T11:00:00+02:00')), '2027-03-02'); // 27.2 + 3
+  assert.equal(C.paidThrough('2026-11-30T23:30:00+02:00', at('2026-12-10T11:00:00+02:00')), '2026-12-29'); // joined the 30th: 27.12 + 2
+  assert.equal(C.paidThrough('2026-12-01T00:30:00+02:00', at('2026-12-10T11:00:00+02:00')), '2026-12-31'); // just after midnight Israel = the 1st
+  assert.equal(C.paidThrough('2026-11-20T10:00:00+02:00', at('2026-12-28T11:00:00+02:00')), '2027-01-19'); // over the year
+  assert.equal(C.paidThrough(null, NOW), null);
 });
 
 test('yes / keep: the button titles and plain words', () => {
   assert.equal(C.askedRefund(C.REFUND_TEXT), true);
   assert.equal(C.askedRefund('לבטל את "באנר"?'), false);
-  for (const y of ['כן, לבטל ולקבל החזר', 'כן', 'מאשרים', 'לבטל']) assert.equal(C.confirmsRefund(y), true, y);
+  for (const y of ['כן, לבטל ולקבל החזר', 'כן, לבטל', 'כן', 'מאשרים', 'לבטל']) assert.equal(C.confirmsRefund(y), true, y);
+  assert.equal(C.askedCancel(C.cancelText('2026-12-01')), true);
+  assert.equal(C.askedCancel(C.REFUND_TEXT), false);
+  assert.equal(C.askedRefund(C.cancelText('2026-12-01')), false);
   for (const n of ['להמשיך עם האתר', 'לא', 'רגע, עוד לא', 'בעצם להישאר']) assert.equal(C.confirmsRefund(n), false, n);
   assert.equal(C.keepsSite('להמשיך עם האתר'), true);
 });
@@ -130,8 +154,46 @@ test('the yes after the window closed (asked yesterday): Diva with a warning, no
   assert.equal(p.calls.filter((c) => c.tool === 'record_cancel').length, 0);
 });
 
-test('after 30 days, or unknown: to Diva as before, the "not sure" sentence, no refund', async () => {
-  for (const refund of [AFTER, null]) {
+test('after 30 days: Diva\'s [cancel] question with the end of the paid period, "כן, לבטל" · "להמשיך עם האתר", nothing to Diva yet', async () => {
+  const p = portal();
+  script(toolUse('cancel_subscription', { words: 'לבטל את המנוי' }));
+  const r = await run(p, { message: 'אני רוצה לבטל את המנוי' }, book(AFTER));
+  assert.equal(r.reply, C.cancelText('2026-12-01'));
+  assert.deepEqual(r.buttons, C.CANCEL_BUTTONS);
+  assert.equal(diva(p).length, 0);
+  assert.doesNotMatch(r.reply, /החזר/);
+});
+
+test('after 30 days, "כן, לבטל": no model turn, Diva\'s wording with the date, one Morning action to Diva, no refund', async () => {
+  const p = portal();
+  const seen = script();
+  const history = [{ role: 'user', content: 'רוצים לבטל' }, { role: 'assistant', content: C.cancelText('2026-12-01') }];
+  const r = await run(p, { message: 'כן, לבטל', history }, book(AFTER));
+  assert.equal(seen.length, 0);
+  assert.equal(r.reply, 'בקשת הביטול התקבלה, ולא יהיו חיובים נוספים בהוראת הקבע. המנוי שלכם פעיל עד 1.12.2026, סוף התקופה ששילמתם עליה, והאתר נשאר באוויר עד אז.');
+  assert.equal(r.buttons, null);
+  assert.equal(diva(p).length, 1);
+  assert.equal(diva(p)[0].args.reason, 'cancel');
+  assert.match(diva(p)[0].args.summary, /לבטל את הוראת הקבע/);
+  assert.match(diva(p)[0].args.summary, /האתר באוויר עד: 1\.12\.2026/);
+  assert.doesNotMatch(diva(p)[0].args.summary, /לזכות את העסקה/);
+  assert.equal(p.calls.filter((c) => c.tool === 'record_cancel').length, 0);
+  const k = await run(portal(), { message: 'להמשיך עם האתר', history }, book(AFTER));
+  assert.equal(k.reply, C.KEEP_TEXT);
+});
+
+test('a joiner on the 31st: the date and Diva\'s line carry the 5.6 days', async () => {
+  const p = portal();
+  script();
+  const late = { until: '2026-10-01T23:59:00+02:00', paid_at: '2026-08-31T10:00:00+03:00' };
+  const history = [{ role: 'assistant', content: C.cancelText('2026-11-30') }];
+  const r = await run(p, { message: 'כן, לבטל', history }, book(late));
+  assert.match(r.reply, /פעיל עד 30\.11\.2026/);
+  assert.match(diva(p)[0].args.summary, /כולל 3 ימי הטבה, סעיף 5\.6/);
+});
+
+test('unknown dates: to Diva as before, the "not sure" sentence, no refund', async () => {
+  for (const refund of [null, { until: null, paid_at: null }]) {
     const p = portal();
     script(toolUse('cancel_subscription', { words: 'לבטל את המנוי' }));
     const r = await run(p, { message: 'אני רוצה לבטל את המנוי' }, book(refund));
@@ -231,8 +293,9 @@ test('refund_used: no window, never the paid_at fallback; the refund row answers
   assert.match(C.REFUND_USED_TEXT, /פעם אחת בלבד, והוא כבר נוצל/);
 
   const w = menuWorld({ status: 'x2_live', refund_used: true, paid_at: INSIDE.paid_at }, { LIZI_X2_CANCEL: 'on' });
-  assert.deepEqual(await w.go(), { passOn: true }); // "לבטל את המנוי" → the agent, not the refund question
-  assert.equal(w.sent.length, 0);
+  assert.deepEqual(await w.go(), { handled: true, done: 'cancel_ask' }); // "לבטל את המנוי" → the [cancel] question, not the refund one
+  assert.equal(w.sent[0].text, C.cancelText('2026-11-25'));
+  assert.deepEqual(w.sent[0].buttons, C.CANCEL_BUTTONS);
 
   const r = menuWorld({ status: 'x2_live', refund_used: true }, { LIZI_X2_CANCEL: 'on' });
   const refundTap = { interactive: { list_reply: { id: 'x2m:bill:refund', title: 'החזר' } } };
@@ -241,14 +304,19 @@ test('refund_used: no window, never the paid_at fallback; the refund row answers
   menus._setDepsForTest(null);
 });
 
-test('refund_used: a cancel goes to Diva as a regular one ("ההחזר כבר נוצל"), no refund promise, and the book points to [rejoin]', async () => {
+test('refund_used: a regular cancel ([cancel] question, then "ההחזר כבר נוצל" to Diva), no refund promise, and the book points to [rejoin]', async () => {
   const p = portal();
   script(toolUse('cancel_subscription', { words: 'לבטל ולקבל החזר' }));
   const used = book({ until: null, paid_at: INSIDE.paid_at, used: true });
   const r = await run(p, { message: 'אני רוצה לבטל ולקבל החזר' }, used);
-  assert.equal(r.reply, X2_UNKNOWN_MSG);
+  assert.equal(r.reply, C.cancelText('2026-11-25'));
+  assert.deepEqual(r.buttons, C.CANCEL_BUTTONS);
+  assert.equal(diva(p).length, 0);
+  const y = await run(p, { message: 'כן, לבטל', history: [{ role: 'assistant', content: r.reply }] }, used);
+  assert.match(y.reply, /פעיל עד 25\.11\.2026/);
   assert.equal(diva(p).length, 1);
   assert.match(diva(p)[0].args.summary, /ההחזר המלא כבר נוצל/);
+  assert.doesNotMatch(y.reply, /החזר/);
   assert.equal(p.calls.filter((c) => c.tool === 'record_cancel').length, 0);
   assert.ok(used.do.some((d) => /rejoin/.test(d)));
   assert.ok(!book().do.some((d) => /rejoin/.test(d)));

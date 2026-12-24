@@ -7,8 +7,6 @@
 // Buttons: { qr: title } is a quick reply, { url: title } a URL button whose
 // dynamic suffix is the lead's pay_token (or, with `base`, what follows that base).
 export const X2_PAY_URL_BASE = 'https://divazuc.com/express/start?t=';
-// The sketches' URL button: its dynamic part is the whole host of the temporary address.
-export const X2_SKETCH_URL_BASE = 'https://';
 export const X2_OPT_OUT_FOOTER = 'לא רוצים עוד הודעות? כתבו "הסר"';
 const VOICE = 'אפשר גם לכתוב או להקליט הודעה קולית.';
 const qr = (...titles) => titles.map((t) => ({ qr: t }));
@@ -108,15 +106,79 @@ export const X2_META_TEMPLATES = {
     example: ['דנה', 'סטודיו דנה לפילאטיס', 'https://portal.divdev.co/x/abc'],
     buttons: qr('בוחרים בסקיצה 1', 'בוחרים בסקיצה 2', 'רוצים תיקונים'),
   },
-  // Spec 2026-12-16 §6: both sketch links in the body and a URL button to the chooser page (the root of the
-  // temporary address; {{1}} of the button = its host). A new name, so the approved x2_sketches_ready keeps
-  // going out (with the chooser link) until Meta approves this one and it is listed in LIZI_X2_TEMPLATES.
+  // Diva's wording of 22.12 16:46, word for word: both sketch links and the three buttons (the choice, or a third
+  // sketch). A new name, so the approved x2_sketches_ready keeps going out (with the chooser link) until Meta
+  // approves this one and it is listed in LIZI_X2_TEMPLATES. Not submitted yet.
   x2_sketches_ready_v2: {
     category: 'UTILITY',
-    body: ['שלום {{1}}, כאן ליזי.', 'שתי הסקיצות של {{2}} מוכנות לצפייה:', 'סקיצה 1: {{3}}', 'סקיצה 2: {{4}}',
-      'כל אחת נראית כמו אתר אמיתי, במחשב ובטלפון. איזו אהבתם יותר?'].join('\n'),
-    example: ['דנה', 'סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2'],
-    buttons: [{ url: 'לצפייה בסקיצות', base: X2_SKETCH_URL_BASE, example: 's-a7k2q9.divdev.co' }, ...qr('בוחרים בסקיצה 1', 'בוחרים בסקיצה 2', 'רוצים תיקונים')],
+    body: ['שתי הסקיצות של {{1}} מוכנות!', '', 'סקיצה 1: {{2}}', 'סקיצה 2: {{3}}', '',
+      'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. היא לא סופית: אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.', '',
+      'במידה ואף אחת מהן לא מדברת אליכם, אפשר להזמין סקיצה נוספת ב-99 ₪ + מע"מ, בתשלום חד-פעמי.'].join('\n'),
+    example: ['סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2'],
+    buttons: qr('סקיצה 1', 'סקיצה 2', 'סקיצה נוספת ב-99 ₪'),
+  },
+  // The paid third sketch is ready (spec 2026-12-23 §6, proposed wording). Written, not submitted.
+  x2_sketch3_ready: {
+    category: 'UTILITY',
+    body: ['הסקיצה הנוספת של {{1}} מוכנה!', '', 'סקיצה 1: {{2}}', 'סקיצה 2: {{3}}', 'סקיצה 3: {{4}}', '',
+      'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.'].join('\n'),
+    example: ['סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2', 'https://s-a7k2q9.divdev.co/variation-3'],
+    buttons: qr('סקיצה 1', 'סקיצה 2', 'סקיצה 3'),
+  },
+  // The flowchart of 23.12 (approved 22:12) and its wordings document ("עניתי", "באוויר", "החזר"). Written, not
+  // submitted (the list: lizi-wa-bot/אפיונים/2026-12-24-ליזי-נוסחים-ותבניות-להגשה.md, section ב).
+  // [חדש 12] a day after the summary (x2-followups.js).
+  x2_confirm_reminder: {
+    category: 'UTILITY',
+    body: 'שלום {{1}}, הכל מוכן לסקיצות של {{2}}, ואני מחכה רק לאישור שלכם. מתחילים?',
+    example: ['דנה', 'סטודיו דנה לפילאטיס'],
+    buttons: qr('מאושר, נצא לדרך', 'רוצים להוסיף משהו'),
+  },
+  // [חדש 39] Lizi's two reminders (x2-followups.js), Diva's wordings approved 24.12 09:28 ("כן, להכין"). Written, not
+  // submitted. A lead's reminder carries the opt-out footer like the other lead reminders; the sketches one goes to a
+  // paying client, who is never removed (Diva 24.12), so no footer.
+  // A day after the opening, the questionnaire not started.
+  x2_start_reminder: {
+    category: 'MARKETING',
+    body: 'רק מזכירה שאנחנו עדיין באמצע התהליך, ואפשר להמשיך אותו כאן. עצרנו לפני השאלון, שלוקח כ-5 דקות. מתחילים?',
+    example: [],
+    footer: X2_OPT_OUT_FOOTER,
+    buttons: qr('יאללה, מתחילים', 'יש לי שאלה'),
+  },
+  // Two days after "הסקיצות מוכנות" without a choice. Meta takes no line break inside a variable: one per link.
+  x2_sketches_reminder: {
+    category: 'UTILITY',
+    body: ['שתי הסקיצות של {{1}} מחכות לבחירה שלכם:', 'סקיצה 1: {{2}}', 'סקיצה 2: {{3}}', 'מה בוחרים?'].join('\n'),
+    example: ['סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co/variation-1', 'https://s-a7k2q9.divdev.co/variation-2'],
+    buttons: qr('סקיצה 1', 'סקיצה 2', 'סקיצה נוספת ב-99 ₪'),
+  },
+  // [חדש 18] Booster's x2_site_ready.
+  x2_site_ready: {
+    category: 'UTILITY',
+    body: 'האתר של {{1}} מוכן: {{2}}. להעלות אותו לאוויר?',
+    example: ['סטודיו דנה לפילאטיס', 'https://s-a7k2q9.divdev.co'],
+    buttons: qr('כן, להעלות', 'יש לי תיקונים'),
+  },
+  // [חדש 19] Booster's x2_site_live.
+  x2_site_live: {
+    category: 'UTILITY',
+    body: 'מזל טוב, האתר של {{1}} באוויר: {{2}}. מעכשיו יש לכם עד 10 עדכונים בחודש, ומבקשים אותם כאן.',
+    example: ['סטודיו דנה לפילאטיס', 'https://danapilates.co.il'],
+    buttons: qr('בקשת עדכון'),
+  },
+  // [חדש 23], extended (the recommended option of the document). No buttons.
+  x2_refund_done: {
+    category: 'UTILITY',
+    body: 'ההחזר בוצע, והכסף חוזר לאמצעי התשלום שבו שילמתם. המנוי בוטל, ולא יהיו חיובים נוספים. תודה שניסיתם אותנו!',
+    example: [],
+    buttons: [],
+  },
+  // Stage 18, Diva's [failed] without the last day and the link (Booster does not send them today).
+  x2_charge_failed: {
+    category: 'UTILITY',
+    body: 'החיוב החודשי של {{1}} לא עבר. כדי שהאתר יישאר באוויר צריך לעדכן אמצעי תשלום. לעדכן עכשיו?',
+    example: ['סטודיו דנה לפילאטיס'],
+    buttons: qr('לעדכן עכשיו'),
   },
   x2_change_ready: {
     category: 'UTILITY',
@@ -213,12 +275,30 @@ export const X2_META_TEMPLATES = {
   },
 };
 
-export const varCount = (body) => new Set(body.match(/\{\{\d+\}\}/g) ?? []).size;
+// The rule of 23.12: no voice line and no "הכל בסדר" in a template. An approved template does not change at Meta, so
+// each of these goes in again under a new name (_v2): the same wording without the line (the list:
+// lizi-wa-bot/אפיונים/2026-12-24-ליזי-כל-התבניות-להגשה.html), the same variables, the buttons without "הכל בסדר".
+// x2-outbox.js sends the _v2 once it is listed in LIZI_X2_TEMPLATES; until then the old name, as before.
+// x2_sketches_ready_v2 is its own wording (22.12, above), not one of these.
+export const X2_V2_OF = new Set(['x2_materials_reminder', 'x2_materials_reminder_2', 'x2_pay_reminder', 'x2_purge_d7',
+  'x2_purge_d5', 'x2_materials_done', 'x2_paid', 'x2_paid_confirm', 'x2_change_ready', 'x2_change_live',
+  'x2_request_queued', 'x2_request_review', 'x2_request_started', 'x2_addon_pay', 'x2_addon_pay_yearly',
+  'x2_addon_pay_pack', 'x2_addon_paid', 'x2_addon_paid_pack']);
+export const X2_ALL_GOOD = 'הכל בסדר';
+const withoutVoice = (body) => body.split('\n').filter((l) => l !== VOICE)
+  .map((l) => l.replace(' אפשר לכתוב או להקליט הודעה קולית.', '')).join('\n');
+for (const name of X2_V2_OF) {
+  const t = X2_META_TEMPLATES[name];
+  X2_META_TEMPLATES[`${name}_v2`] = { ...t, body: withoutVoice(t.body), buttons: t.buttons.filter((b) => b.qr !== X2_ALL_GOOD) };
+}
+
+export const varCount =(body) => new Set(body.match(/\{\{\d+\}\}/g) ?? []).size;
 
 // The Graph API request body of one template.
 export function metaPayload(name) {
   const t = X2_META_TEMPLATES[name];
-  const components = [{ type: 'BODY', text: t.body, example: { body_text: [t.example] } }];
+  // A body without variables (x2_refund_done) goes without an example: Meta refuses an empty one.
+  const components = [{ type: 'BODY', text: t.body, ...(t.example.length ? { example: { body_text: [t.example] } } : {}) }];
   if (t.footer) components.push({ type: 'FOOTER', text: t.footer });
   if (t.buttons.length) components.push({
     type: 'BUTTONS',

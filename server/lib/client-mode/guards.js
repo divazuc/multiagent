@@ -13,7 +13,8 @@ const COMMITMENT_PATTERNS = [
   // The sum itself: once one sum is given (an express script's price), the bare
   // sign is in the grounding, and only the amount tells two prices apart.
   /\d[\d,.]*\s*(?:₪|ש["״]ח|שקלים|שקל)|(?:₪|ש["״]ח)\s*\d[\d,.]*/g,
-  /\d[\d,.]*\s*(?:שעות|שעה)/g,
+  // A number of hours ("3 שעות", "1.5 שעה"), not a list's number before a topic ("1. שעות פעילות", tester x2-109~2).
+  /(?<![\d.,])\d+(?:[.,]\d+)?\s*(?:שעות|שעה)/g,
   new RegExp(`(?:^|[^${HEB}])(שעתיים|יומיים)(?=$|[^${HEB}])`, 'g'),
   /\b\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b/g,
   /עד (?:יום|מחר|סוף|השבוע|שבוע)/g,
@@ -49,10 +50,12 @@ export function lastAssistantText(history = []) {
   return '';
 }
 
-// A plain yes, with no "wait" / "no" in it.
+// A question is never a yes: "למה בדיוק" has "בדיוק" in it (tester x2-74~3, 24.12 — it confirmed a cancel).
+const ASKS = /(?:^|[^֐-׿])(למה|איך|כמה|מתי|האם)(?=$|[^֐-׿])/;
+// A plain yes, with no "wait" / "no" in it, and not a question.
 export function isPlainYes(message) {
   const text = String(message ?? '').trim();
-  return !!text && YES.test(text) && !NOT_YET.test(text);
+  return !!text && YES.test(text) && !NOT_YET.test(text) && !ASKS.test(text);
 }
 
 export function confirmsOpening(message, history) {
@@ -68,7 +71,7 @@ const ASKED_TO_CANCEL = /לבטל|שאבטל|אבטל/;
 export function confirmsCancel(message, history) {
   const text = String(message ?? '').trim();
   if (!text || !ASKED_TO_CANCEL.test(lastAssistantText(history))) return false;
-  return (YES.test(text) || /(?:^|[^֐-׿])(תבטלי|בטלי|לבטל)(?=$|[^֐-׿])/.test(text)) && !NOT_YET.test(text);
+  return (YES.test(text) || /(?:^|[^֐-׿])(תבטלי|בטלי|לבטל)(?=$|[^֐-׿])/.test(text)) && !NOT_YET.test(text) && !ASKS.test(text);
 }
 
 // "תודה" or 👍 after a ready message is not an approval (decisions 06.11 §4):

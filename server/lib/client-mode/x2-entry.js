@@ -36,19 +36,27 @@
 
 import { normalizeIlPhone } from '../booster-client.js';
 import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
+import { SKETCH_FAILED } from './x2-sketch.js';
 import {
-  x2Welcome, x2Resume, X2_CODE_WAIT, X2_ASK, X2_UNSURE, X2_HANDOFF_DIVA,
-  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_HUMAN_MSG, X2_HUMAN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT,
-  WELCOME_BUTTONS, RESEND_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER, X2_ALL_GOOD,
-  X2_FREE_TEXT, MENU_BUTTONS, stageOf, paidStatusText,
+  x2Welcome, x2Resume, x2PayLink, X2_CODE_WAIT, X2_UNSURE,
+  X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_OPTED_OUT, X2_OPTOUT_ASK, X2_OPTOUT_ASK_BUTTONS,
+  X2_QUESTIONS_ASK, X2_QUESTIONS_BUTTON, X2_QUESTION_ROWS, X2_QUESTION_AFTER_BUTTONS, X2_QUESTION_ANSWERS, faqOn, faqTopic,
+  isQuestion, asksToAsk, X2_TALK_DIVA, X2_TALK_DIVA_BUTTONS, TALK_DIVA_HOURS, X2_DIVA_QUESTION, X2_DIVA_QUESTION_BUTTONS, X2_DIVA_WAIT,
+  REMIND_OPENING, whereStopped, X2_STUCK, X2_STUCK_DIVA,
+  WELCOME_BUTTONS, RESEND_BUTTONS, X2_PAY_READY_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER, X2_ALL_GOOD,
+  X2_FREE_TEXT, MENU_BUTTONS, stageOf, paidStatusText, X2_PAY_CHECKING, claimsPaid, X2_PAY_ALREADY_PAID, X2_PAY_CHECK_SLOW,
 } from './x2-texts.js';
 
 export const CODE_GAP_MS = 60 * 1000;           // at most one code request a minute
 export const CODE_TTL_MS = 10 * 60 * 1000;      // the template says 10 minutes
 export const UNSURE_GAP_MS = 30 * 60 * 1000;    // the "not sure" sentence once in 30 minutes
+export const BURST_MS = 60 * 1000;              // "כמה הודעות ברצף: תשובה אחת" (flowchart 23.12): a minute after a reminder
 export const SESSION_DAYS = 30;                 // a lead is purged on day 30 (spec §9)
 export const EXTEND_DAYS = 3;                   // the one extension before the purge (decisions 02.12)
 export const DEFAULT_QUESTIONNAIRE_URL = 'https://divazuc.com/express/questionnaire';
+// The x2_sessions columns of 2026-12-24-x2-flow-state.sql (the flowchart of 23.12).
+export const FLOW_COLUMNS = ['talk_diva_at', 'talk_diva_sent_at', 'diva_question_at', 'diva_wait_at', 'unclear_count', 'ask_at',
+  'diva_question', 'diva_go_at', 'diva_still_at', 'pay_link_at', 'pay_left_at', 'optout_ask_at'];
 
 // Booster statuses of an express lead before payment: still Lizi's X2 flow.
 // From x2_paid on the lead is a portal contact and reaches client mode.
@@ -67,26 +75,28 @@ export function parseX2(text) {
   return null;
 }
 
-export const asksForCode = (text) => /קוד/.test(String(text ?? ''));
+// "קוד", "קוד חדש", "הקוד" — never "קודם" / "הקודמת" (tester 24.12, x2-92: "רציתי לדעת קודם אם…" got a code).
+export const asksForCode = (text) => /קוד(?!ם|מ)/.test(String(text ?? ''));
 // The site's order button again from a lead who already got the welcome
 // ("היי, אני רוצה להתחיל אתר בחבילות אקספרס"): the link and a new code, never the "not sure" sentence.
 export const wantsStart = (text) => /להתחיל אתר|רוצ\S* להתחיל/.test(String(text ?? ''));
 // A lead who comes back (Diva 22.12): the site's questionnaire button ("היי ליזי, אשמח להתחיל את השאלון של חבילות
 // אקספרס") and close wordings — continue, back to the questionnaire, pay, a payment link, update an answer. Never a
-// question about price, refund, cancelling or "when": those keep their own answers.
+// question about price, refund, cancelling or "when": those keep their own answers — nor one the client says is a
+// question ("…ורציתי לשאול לפני שאני משלם", tester 24.12 x2-92): that goes to Diva.
 const RESUME_RE = /שאלון|להמשיך|ממשיכ|נמשיך|להתחיל|מתחיל|לחזור|לשלם|משלמ|תשלום|קישור|לינק/;
 const EDIT_RE = /(?:לעדכן|לשנות|לתקן|לערוך)[\s\S]*(?:תשוב|שאלון|פרט)/;
-const NOT_RESUME_RE = /כמה|מחיר|עלות|החזר|לבטל|ביטול|מתי|מע"?מ/;
+const NOT_RESUME_RE = /כמה|מחיר|עלות|החזר|לבטל|ביטול|מתי|מע"?מ|הנחה/;
 export const wantsResume = (text) => {
   const t = String(text ?? '');
-  return (RESUME_RE.test(t) || EDIT_RE.test(t)) && !NOT_RESUME_RE.test(t);
+  return (RESUME_RE.test(t) || EDIT_RE.test(t)) && !NOT_RESUME_RE.test(t) && !asksToAsk(t);
 };
 // "לעדכן תשובה בשאלון" before paying: always the link and a code — the answers are kept, the questionnaire opens on
 // its summary, and from there any screen can be changed.
 export const wantsEdit = (text) => EDIT_RE.test(String(text ?? '')) && !NOT_RESUME_RE.test(String(text ?? ''));
 
 // Booster statuses after payment (stage 3 on): Lizi answers with the site's status, never the questionnaire.
-const PAID_STATUSES = new Set(['x2_paid', 'x2_sketching', 'x2_sketch_review', 'x2_sketches_sent', 'x2_revisions', 'x2_building', 'x2_live']);
+export const PAID_STATUSES = new Set(['x2_paid', 'x2_sketching', 'x2_sketch_review', 'x2_sketches_sent', 'x2_revisions', 'x2_building', 'x2_live']);
 const COMPLETE_STATUSES = new Set(['x2_materials_done', 'x2_checkout']);
 // Where the lead stopped, from Booster's lead (null = not known → the questionnaire link and a code, which is always
 // right: the questionnaire opens on the screen the lead stopped at, and its summary leads to the payment).
@@ -100,6 +110,17 @@ export function placeOf(lead) {
   const complete = COMPLETE_STATUSES.has(status) || (X2_PREPAID_STATUSES.has(status) && Array.isArray(lead.requiredMissing) && lead.requiredMissing.length === 0);
   if (complete && Number.isFinite(lead.price) && lead.price > 0) return 'pay';
   return 'form';
+}
+// "Did this phone pay?" (spec rows 1-3): Booster's own check first (POST /api/bot/x2/pay-check — it looks at Morning now and
+// marks the payment itself); the route missing, down or rate-limited → the by-ref status, as before. Paid only when
+// Booster says so — never by the client's words. → { paid, lead } (lead = what Booster showed, maybe null); throws only
+// when neither answered (the caller treats that as "could not read Booster").
+export async function checkPaidNow(phone, { payCheck, lookupLead }) {
+  let r = { ok: false };
+  try { if (payCheck) r = await payCheck({ phone }); } catch (e) { console.error('[x2] pay-check failed:', e.message); }
+  if (r?.ok) return { paid: r.paid === true || placeOf({ status: r.status }) === 'paid', lead: { status: r.status } };
+  const lead = await lookupLead(phone);
+  return { paid: placeOf(lead) === 'paid', lead };
 }
 // "הסר" / "לא מעוניינים" as the whole message (spec §9 rule 8) — never a word
 // inside a longer question ("מה קורה אם לא מעוניינים בדומיין?").
@@ -122,6 +143,8 @@ function messageText(message) {
     ?? message?.interactive?.list_reply?.title ?? message?.button?.text ?? message?.[message?.type]?.caption ?? '';
 }
 const tapId = (message) => message?.interactive?.button_reply?.id ?? message?.button?.payload ?? null;
+// "הסר" by a tap (a free button or a template's) or as the whole text, read as step 1 below reads it.
+export const isOptOut = (message) => tapId(message) === 'x2:optout' || wantsOptOut(messageText(message));
 
 // ── test seams ──────────────────────────────────────────────────────────────
 let db = null;
@@ -249,8 +272,32 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     last_inbound_at: iso,
     opted_out_at: session?.opted_out_at ?? null,
     extended_at: session?.extended_at ?? null,
+    // The flowchart of 23.12 (2026-12-24-x2-flow-state.sql): the free talk with Diva ([חדש 6]), a specific question
+    // with Diva ([חדש 40]–[חדש 43]), and the unclear messages in a row ([חדש 25]).
+    talk_diva_at: session?.talk_diva_at ?? null,
+    talk_diva_sent_at: session?.talk_diva_sent_at ?? null,
+    diva_question_at: session?.diva_question_at ?? null,
+    diva_wait_at: session?.diva_wait_at ?? null,
+    // The question itself, "כן, להמשיך בתהליך" ([חדש 42]: then "עניתי" sends nothing) and [חדש 43] sent (x2-followups.js).
+    diva_question: session?.diva_question ?? null,
+    diva_go_at: session?.diva_go_at ?? null,
+    diva_still_at: session?.diva_still_at ?? null,
+    unclear_count: session?.unclear_count ?? 0,
+    ask_at: session?.ask_at ?? null, // "יש לי שאלה": a voice or a photo right after it is the question
+    optout_ask_at: session?.optout_ask_at ?? null, // "הסר" asked, not answered yet: no reminders (24.12)
   };
-  const save = async () => { try { await store.saveSession(row); } catch (e) { console.error('[x2] session save failed:', e.message); } };
+  // Before 2026-12-24-x2-flow-state.sql runs, the new columns are missing and the whole upsert would fail: then the
+  // row is saved again without them, so the opt-out, the code clock and the rest are always kept.
+  const save = async () => {
+    try { await store.saveSession(row); } catch (e) {
+      console.error('[x2] session save failed:', e.message);
+      if (!FLOW_COLUMNS.some((c) => String(e.message ?? '').includes(c))) return;
+      const base = Object.fromEntries(Object.entries(row).filter(([k]) => !FLOW_COLUMNS.includes(k)));
+      // "הסר" asked must not be lost with its column: the stop is kept in opted_out_at ("לא, להמשיך" clears both).
+      if (row.optout_ask_at && !base.opted_out_at) base.opted_out_at = row.optout_ask_at;
+      try { await store.saveSession(base); } catch (e2) { console.error('[x2] session save (without the flow columns) failed:', e2.message); }
+    }
+  };
   const codeGapOk = !row.last_code_at || now - Date.parse(row.last_code_at) >= CODE_GAP_MS;
   const who = `${name ?? 'ליד חדש'} (${phone})`;
 
@@ -277,23 +324,64 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     if (r?.handled) { await save(); return r.done; }
   }
 
-  // 0. "לא מעוניינים" / "הסר": a short confirmation, no more reminders from
-  //    Lizi (x2-outbox.js reads opted_out_at), and the lead marked in Booster
-  //    by Lizi herself (Diva 03.12). Only when Booster could not mark it is
-  //    Diva told once — in Booster when its notifications are on — to do it.
+  // Where the lead stopped ([חדש 39]): Booster's lead, read once per message.
+  let leadRead = false;
+  let leadNow = claim.lead ?? null;
+  const readLead = async () => {
+    if (leadRead || leadNow) return leadNow;
+    leadRead = true;
+    try { leadNow = await (deps.lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from); } catch (e) {
+      console.error('[x2] lead lookup failed:', e.message);
+    }
+    return leadNow;
+  };
+  const stageNow = async () => {
+    const lead = await readLead();
+    const place = placeOf(lead) === 'pay' ? 'pay' : (row.last_code_at || lead?.status === 'x2_filling') ? 'form' : 'start';
+    return whereStopped({ place, business: lead?.business ?? null, missing: lead?.requiredMissing ?? null });
+  };
+  const backToStage = async (opening = false) => {
+    const s = await stageNow();
+    await out.sendButtons({ to: from, text: opening ? `${REMIND_OPENING}\n${s.text}` : s.text, buttons: s.buttons, businessId });
+  };
+
+  // 0. "לא מעוניינים" / "הסר" before payment (Diva 24.12 09:27–09:28): Lizi asks first, and the reminders stop at once
+  //    (optout_ask_at — x2-outbox.js and x2-followups.js read it), also when the lead does not answer.
+  //    "כן, להפסיק" → the short ending, no more messages (opted_out_at), the lead marked in Booster by Lizi herself
+  //    (Diva 03.12; only when Booster could not mark it is Diva told once). "לא, להמשיך" → back where the lead stopped,
+  //    and the reminders come back. Already opted out: the ending again, nothing asked.
+  //    A paying client never reaches here with "הסר" (x2-optout.js, in the gate).
   if (tap === 'x2:optout' || wantsOptOut(text)) {
-    const first = !row.opted_out_at;
-    if (first) row.opted_out_at = iso;
+    if (row.opted_out_at) {
+      await save();
+      await out.sendText({ to: from, text: X2_OPTED_OUT, businessId });
+      return 'opt_out';
+    }
+    row.optout_ask_at = iso;
+    await save();
+    await out.sendButtons({ to: from, text: X2_OPTOUT_ASK, buttons: X2_OPTOUT_ASK_BUTTONS, businessId });
+    return 'opt_out_ask';
+  }
+  if (tap === 'x2:optyes') {
+    row.opted_out_at ??= iso;
+    row.optout_ask_at = null;
     await save();
     await out.sendText({ to: from, text: X2_OPTED_OUT, businessId });
-    const marked = first
-      ? await (deps.optOutLead ?? (await import('../booster-client.js')).optOutX2Lead)({ phone, at: iso })
-      : null;
-    if (first && !marked?.ok) {
+    // Always marked on "כן, להפסיק" (Booster's opt-out is idempotent): opted_out_at alone may be the stop kept before
+    // the 24.12 columns exist, which Booster never heard of.
+    const marked = await (deps.optOutLead ?? (await import('../booster-client.js')).optOutX2Lead)({ phone, at: row.opted_out_at });
+    if (!marked?.ok) {
       console.error('[x2] booster opt-out failed:', marked?.error);
-      await out.notify('question', `${who} ביקש/ה להפסיק לקבל הודעות ("${(text || 'לא מעוניינים').slice(0, 60)}"). ליזי אישרה לו/ה ועצרה את התזכורות, אבל לא הצליחה לסמן את זה בבוסטר. בבוסטר: בליד, "להסיר מההודעות". המחיקה נשארת במועד.`);
+      await out.notify('question', `${who} ביקש/ה להפסיק לקבל הודעות (ענה/תה "כן, להפסיק"). ליזי אישרה לו/ה ועצרה את התזכורות, אבל לא הצליחה לסמן את זה בבוסטר. בבוסטר: בליד, "להסיר מההודעות". המחיקה נשארת במועד.`);
     }
     return 'opt_out';
+  }
+  if (tap === 'x2:optno') {
+    row.optout_ask_at = null;
+    row.opted_out_at = null; // "לא, להמשיך": the lead wants the messages (also when the stop was kept in opted_out_at)
+    await save();
+    await backToStage();
+    return 'opt_out_kept';
   }
 
   // 0b. "להאריך ב-3 ימים" on the last purge warning: once per lead. Booster
@@ -333,31 +421,72 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     return 'later';
   }
 
-  // 1. The first message: the welcome, then the code.
-  if (!row.welcome_sent_at) {
+  // 1. The first message: the welcome ([חדש 1]) with its two buttons — the link and the code come after
+  //    "יאללה, מתחילים" ([חדש 30]).
+  //    A tap of "יאללה, מתחילים" / "לשלוח קוד חדש" on an old welcome (a deleted draft) is the start itself: below.
+  if (!row.welcome_sent_at && tap !== 'x2:start' && tap !== 'x2:code') {
     row.welcome_sent_at = iso;
     await save();
-    await out.sendButtons({ to: from, text: x2Welcome({ name, link }), buttons: WELCOME_BUTTONS, businessId });
+    await out.sendButtons({ to: from, text: x2Welcome({ name }), buttons: WELCOME_BUTTONS, businessId });
     if (asksForDiva(text)) {
       await out.notify('contact', `${who} פנה לליזי וביקש לדבר איתך. ההודעה: "${text.slice(0, 300)}"`);
     }
-    await codeFlow();
     return 'welcome';
   }
+  row.welcome_sent_at ??= iso;
 
-  // 2. An explicit wish to talk to Diva.
-  if (asksForDiva(text)) {
+  const clearTalk = () => { row.talk_diva_at = null; row.talk_diva_sent_at = null; };
+
+  // 1b. Back to the process: "לחזור לתהליך" ([חדש 6]), "להמשיך בתהליך" ([חדש 5]), "כן, להמשיך בתהליך" ([חדש 40]).
+  if (tap === 'x2d:back' || tap === 'x2q:back' || tap === 'x2k:go') {
+    clearTalk();
+    row.diva_wait_at = null;
+    if (tap === 'x2k:go' && row.diva_question_at) row.diva_go_at = iso;
+    row.unclear_count = 0;
     await save();
-    if (menusOn) await out.sendButtons({ to: from, text: X2_HUMAN_MSG, buttons: X2_HUMAN_BUTTONS, businessId });
-    else await out.sendText({ to: from, text: X2_HANDOFF_DIVA, businessId });
-    await out.notify('contact', `${who} מבקש שתיצרי איתו קשר. ההודעה: "${text.slice(0, 300)}"`);
-    return 'handoff';
+    await backToStage();
+    return 'back';
+  }
+  // 1c. "לא, קודם תשובה מדיוה" ([חדש 41]): no reminders while Diva's answer is waited for (x2-outbox.js reads diva_wait_at).
+  if (tap === 'x2k:wait') {
+    row.diva_wait_at = iso;
+    row.diva_go_at = null;
+    await save();
+    await out.sendText({ to: from, text: X2_DIVA_WAIT, businessId });
+    return 'diva_wait';
   }
 
-  // 3. "יש לי שאלה"
-  if (tap === 'x2:question' || menuId === 'x2m:question') {
+  // 2. An explicit wish to talk to Diva, or "לדבר עם דיוה" from the list ([חדש 6]): the first message after it goes to
+  //    her, then Lizi is quiet until "לחזור לתהליך" (or a day later).
+  if (asksForDiva(text) || tap === 'x2q:diva' || menuId === 'x2q:diva') {
+    row.talk_diva_at = iso;
+    row.talk_diva_sent_at = null;
+    row.unclear_count = 0;
     await save();
-    await out.sendText({ to: from, text: X2_ASK, businessId });
+    await out.sendButtons({ to: from, text: X2_TALK_DIVA, buttons: X2_TALK_DIVA_BUTTONS, businessId });
+    await out.notify('contact', `${who} מבקש/ת לדבר איתך${tap ? '' : `. ההודעה: "${text.slice(0, 300)}"`}`);
+    return 'handoff';
+  }
+  // The way back into the process ends the free talk too: the site's message, a code, "להמשיך", "שילמתי".
+  const backInWords = x2 || wantsStart(text) || wantsResume(text) || asksForCode(text) || claimsPaid(text);
+  const talking = row.talk_diva_at && now - Date.parse(row.talk_diva_at) < TALK_DIVA_HOURS * 3600 * 1000;
+  if (talking && backInWords) clearTalk();
+  if (talking && !tap && !backInWords) {
+    const first = !row.talk_diva_sent_at;
+    if (first) {
+      row.talk_diva_sent_at = iso;
+      await out.notify('contact', `${who} כתב/ה לך (אחרי "לדבר עם דיוה"): "${(text || `(${message?.type ?? 'הודעה'})`).slice(0, 300)}"`);
+    }
+    await save();
+    return first ? 'diva_talk' : 'quiet';
+  }
+
+  // 3. "יש לי שאלה" / "עוד שאלה": the list of the questions ([חדש 4]).
+  if (tap === 'x2:question' || menuId === 'x2m:question' || tap === 'x2q:more') {
+    row.unclear_count = 0;
+    row.ask_at = iso;
+    await save();
+    await out.sendList({ to: from, text: X2_QUESTIONS_ASK, button: X2_QUESTIONS_BUTTON, rows: X2_QUESTION_ROWS, businessId });
     return 'ask';
   }
 
@@ -368,11 +497,75 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     return 'all_good';
   }
 
+  // 3c. "השלמתי את התשלום" / "שילמתי" (Diva 22.12): Booster decides, never the client's words. Paid there → the
+  //     site's status, as for a returning paid lead. Not yet → Diva's "אני בודקת" sentence, and x2-paycheck.js checks
+  //     again quietly at 1 and 3 minutes (pay_claim_at): paid → Booster's "התשלום התקבל"; still not at 5 minutes →
+  //     [חדש 8]. Booster could not be read at all → [חדש 10] "הבדיקה מתעכבת" instead (never "לא נקלט"), same checks.
+  let claimBack = false; // "שילמתי" from a lead still in the questionnaire: the way back below (section 4)
+  if (!tap && claimsPaid(text)) {
+    let paid = placeOf(claim.lead ?? null) === 'paid';
+    let unreadable = false;
+    let seen = null;
+    try {
+      const bc = await import('../booster-client.js');
+      ({ paid, lead: seen } = await checkPaidNow(from, { payCheck: deps.payCheck ?? bc.payCheckX2Lead, lookupLead: deps.lookupLead ?? bc.lookupBoosterLeadByPhone }));
+    } catch (e) {
+      console.error('[x2] lead lookup failed:', e.message);
+      unreadable = !paid;
+    }
+    if (paid) {
+      await save();
+      let state = null;
+      try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }
+      if (state && (state.stage ?? stageOf(state.status))) {
+        await out.sendButtons({ to: from, text: paidStatusText(state, { business: claim.lead?.business ?? null }), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        return 'paid_status';
+      }
+    }
+    // Not paid, and the lead never reached the payment (no payment link, no claim yet, the questionnaire not complete
+    // in Booster — tester x2-48~3): no payment check — back where the lead stopped, in the approved wording. A lead
+    // Booster knows → the questionnaire link and a code, as "לא הצלחתי לשלם" (it opens on the screen the lead stopped
+    // at, and its summary leads to the payment); a lead Booster does not know yet → the stage ("עצרנו לפני השאלון").
+    if (!paid && !unreadable && !session?.pay_link_at && !session?.pay_left_at && !session?.pay_claim_at
+      && !COMPLETE_STATUSES.has(seen?.status) && !COMPLETE_STATUSES.has(claim.lead?.status)) {
+      const lead = claim.lead ?? await readLead();
+      if (!COMPLETE_STATUSES.has(lead?.status) && placeOf(lead) !== 'pay') {
+        if (lead?.status) claimBack = true;
+        else {
+          row.unclear_count = 0;
+          await save();
+          await backToStage();
+          return 'back';
+        }
+      }
+    }
+    if (!claimBack) {
+      // Not paid in Booster (or no state to show): the check, once per claim; a second message keeps the first clock.
+      row.pay_claim_at = session?.pay_claim_at ?? iso;
+      if (session?.pay_link_at) row.pay_link_at = null; // the claim answers from here: no [חדש 11] on top of [חדש 8]
+      await save();
+      await out.sendText({ to: from, text: unreadable ? X2_PAY_CHECK_SLOW : X2_PAY_CHECKING, businessId });
+      return unreadable ? 'pay_check_slow' : 'pay_checking';
+    }
+  }
+
+  // 3d. "כבר שילמתי" under [חדש 8] / [חדש 11] → [חדש 9]: no second payment; Diva checks it. Never marked paid here —
+  //     the summary comes with Booster's "התשלום התקבל" once the payment is in.
+  if (tap === 'x2:paidclaim') {
+    // No [חדש 11] after it, ever: a reminder to pay would invite a second payment while Diva checks.
+    row.pay_link_at = null;
+    row.pay_left_at = session?.pay_left_at ?? iso;
+    await save();
+    await out.sendText({ to: from, text: X2_PAY_ALREADY_PAID, businessId });
+    await out.notify('question', `${who} לחץ/ה "כבר שילמתי": ליזי לא מצאה את התשלום בבוסטר אחרי כמה בדיקות. ללקוח נאמר שאין צורך לשלם שוב ושהעברת לבדיקה. כדאי לבדוק במורנינג, ואם התשלום שם, לסמן אותו בליד (הסיכום יוצא לבד).`);
+    return 'paid_claim';
+  }
+
   // 4. The code again: an X2 code, "קוד", "לשלוח קוד חדש", "כן, לשלוח קישור", "מתחילים" after the code expired, or a
   //    lead coming back ("אשמח להתחיל את השאלון", "להמשיך", "לשלם"…) — by where the lead stopped (placeOf).
   const lastCodeLive = row.last_code_at && now - Date.parse(row.last_code_at) < CODE_TTL_MS;
-  const explicitCode = tap === 'x2:code' || tap === 'x2:paylink' || asksForCode(text);
-  const comesBack = menuId === 'x2m:resume' || x2 || wantsStart(text) || (!tap && wantsResume(text));
+  const explicitCode = tap === 'x2:code' || tap === 'x2:paylink' || tap === X2_BUTTONS.fixAnswer.id || asksForCode(text);
+  const comesBack = menuId === 'x2m:resume' || x2 || wantsStart(text) || (!tap && wantsResume(text)) || claimBack;
   const wantsCode = explicitCode || comesBack || (tap === 'x2:start' && !lastCodeLive);
   if (tap === 'x2:start' && lastCodeLive) {
     await save();
@@ -390,7 +583,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     if (place === 'pay') {
       await save();
       const t = X2_FREE_TEXT.x2_materials_done({ name, business: lead.business, price: lead.price });
-      await out.sendButtons({ to: from, text: t, buttons: [X2_BUTTONS.sendPayLink, X2_BUTTONS.question], businessId });
+      await out.sendButtons({ to: from, text: t, buttons: X2_PAY_READY_BUTTONS, businessId });
       return 'pay_ready';
     }
     if (place === 'paid') {
@@ -398,7 +591,7 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       let state = null;
       try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }
       if (state && (state.stage ?? stageOf(state.status))) {
-        await out.sendButtons({ to: from, text: paidStatusText(state), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        await out.sendButtons({ to: from, text: paidStatusText(state, { business: lead?.business ?? null }), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
         return 'status';
       }
       await out.sendButtons({ to: from, text: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS, businessId });
@@ -411,21 +604,72 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   }
   if (wantsCode) {
     if (!codeGapOk) { await save(); return 'quiet'; } // a code is already on its way
-    await out.sendButtons({ to: from, text: x2Resume({ link, newCode: true }), buttons: RESEND_BUTTONS, businessId });
+    // "כן, לשלוח קישור" → [חדש 3] (the link opens the summary, and from there the payment); anything else → [חדש 30].
+    const t = tap === 'x2:paylink' ? x2PayLink({ link }) : x2Resume({ link, newCode: true });
+    row.unclear_count = 0;
+    // [חדש 11]: the payment link went out — half an hour without a payment, one reminder (x2-paycheck.js). Once only.
+    if (tap === 'x2:paylink' && !session?.pay_left_at) row.pay_link_at = iso;
+    await out.sendButtons({ to: from, text: t, buttons: RESEND_BUTTONS, businessId });
     const r = await codeFlow();
     return r === 'sent' ? 'code' : r;
+  }
+
+  // 3a. A question: a row of the list, or the client's own words. One the list answers (LIZI_X2_FAQ=on, the answers
+  //     are not approved yet) → the answer and [חדש 5]; anything else → Diva ([חדש 40]), and the client chooses.
+  const rowId = message?.interactive?.list_reply?.id ?? null;
+  const media = !tap && !rowId && !String(text ?? '').trim() && ['audio', 'image', 'document', 'video'].includes(message?.type);
+  const afterAsk = row.ask_at && now - Date.parse(row.ask_at) < UNSURE_GAP_MS;
+  const topic = rowId && X2_QUESTION_ANSWERS[rowId] ? rowId
+    : (!tap && !rowId && isQuestion(text) && !claimsPaid(text)) ? (faqTopic(text) ?? 'specific')
+      : (media && afterAsk) ? 'specific' : null;
+  if (topic) {
+    row.unclear_count = 0;
+    row.ask_at = null;
+    const answer = topic !== 'specific' && faqOn(deps.env ?? process.env) ? X2_QUESTION_ANSWERS[topic]({ price: (await readLead())?.price }) : null;
+    if (answer && rowId) { // a row of the list: the answer, then "להמשיך בתהליך" · "עוד שאלה" ([חדש 5])
+      await save();
+      await out.sendButtons({ to: from, text: answer, buttons: X2_QUESTION_AFTER_BUTTONS, businessId });
+      return 'answer';
+    }
+    if (answer) { // the client's own words: the answer, then where we stopped (flowchart rules)
+      await save();
+      const s = await stageNow();
+      await out.sendButtons({ to: from, text: `${answer}\n${s.text}`, buttons: s.buttons, businessId });
+      return 'answer';
+    }
+    const question = rowId ? `${message?.interactive?.list_reply?.title ?? ''} (מרשימת השאלות)`
+      : media ? `(${message.type === 'audio' ? 'הקלטה' : 'קובץ'} בוואטסאפ, אחרי "יש לי שאלה")` : text.slice(0, 300);
+    row.diva_question_at = iso;
+    row.diva_wait_at = null;
+    row.diva_question = question;
+    row.diva_go_at = null;
+    row.diva_still_at = null;
+    await save();
+    await out.sendButtons({ to: from, text: X2_DIVA_QUESTION, buttons: X2_DIVA_QUESTION_BUTTONS, businessId });
+    // Booster keeps the question on the lead with "עניתי" and sends Diva its own line (2931ce9b); it did not → Lizi's line.
+    let kept = null;
+    try { kept = await (deps.questionLead ?? (await import('../booster-client.js')).questionX2Lead)({ phone, text: question, messageId: message?.id ?? null }); } catch (e) {
+      kept = { ok: false, error: e.message };
+    }
+    if (!kept?.ok) {
+      const asked = rowId || media ? question : `"${question}"`;
+      await out.notify('question', `${who} שאל/ה את ליזי שאלה שמחכה לתשובה שלך: ${asked}. ליזי אמרה שהעברת לך, ושאלה אם להמשיך בינתיים.`);
+    }
+    return 'diva_question';
   }
 
   // 5. The menus (E2, LIZI_X2_MENUS=on): a menu tap, "תפריט", or a message
   //    with nothing in it → the menu or its fixed answer.
   if (menusOn && menus.isWriteTap(menuId)) {
-    // "כן, אוסיף" / "כן, אכתוב": the next message goes to Diva without the sentence again.
+    // "כן, אוסיף" / "כן, אכתוב" (old messages): the next message goes to Diva as it is (unclear_count -1 marks it).
     row.last_unsure_at = iso;
+    row.unclear_count = -1;
     await save();
     await out.sendText({ to: from, text: X2_WRITE_PROMPT, businessId });
     return 'write';
   }
-  if (menusOn) {
+  // A message with nothing in it is not a menu request any more (flowchart 23.12: "כל טקסט אחר: תזכורת").
+  if (menusOn && (menuId || menus.wantsMenu(text))) {
     const done = await menus.handlePrepaidMenu({
       businessId, from, text, tap: menuId, who, name, link,
       lookupLead: deps.lookupLead,
@@ -433,12 +677,33 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     if (done) { await save(); return done; }
   }
 
-  // 6. Anything else: Diva's "not sure" sentence (once in 30 minutes) and a line to her.
-  const said = row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS;
-  if (!said) row.last_unsure_at = iso;
+  // 6. Anything else ([חדש 39], [חדש 25]): where the lead stopped, with that stage's buttons — no line to Diva. The
+  //    second unclear message in 30 minutes: "כדי שלא ניתקע"; from the third, Diva gets a line too. The message after
+  //    an old "כן, אוסיף" / "כן, אכתוב" goes to Diva, with the approved short thanks (tester 4b #2).
+  const recent = row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS;
+  const what = (text || `(${message?.type ?? 'הודעה'})`).slice(0, 300);
+  // Several messages in a row (flowchart 23.12, x2-119): the reminder just sent answers them all — no second one, and
+  // it is not a second unclear message ([חדש 25] is for one written after the reminder was read).
+  // Text only: a voice note or a photo right after still gets its answer.
+  if (message?.type === 'text' && recent && row.unclear_count > 0 && now - Date.parse(row.last_unsure_at) < BURST_MS) return 'burst';
+  if (recent && row.unclear_count === -1) {
+    row.unclear_count = 0;
+    await save();
+    await out.sendText({ to: from, text: SKETCH_FAILED, businessId });
+    await out.notify('question', `${who} כתב/ה לליזי בזמן מילוי השאלון, אחרי "כן, אוסיף": "${what}"`);
+    return 'unsure';
+  }
+  row.unclear_count = recent ? Math.max(0, row.unclear_count ?? 0) + 1 : 1;
+  row.last_unsure_at = iso;
   await save();
-  if (!said && menusOn) await out.sendButtons({ to: from, text: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS, businessId });
-  else if (!said) await out.sendText({ to: from, text: X2_UNSURE, businessId });
-  await out.notify('question', `${who} כתב לליזי בזמן מילוי השאלון, וליזי לא ידעה לענות: "${(text || `(${message?.type ?? 'הודעה'})`).slice(0, 300)}"`);
-  return 'unsure';
+  const s = await stageNow();
+  if (row.unclear_count === 1) {
+    await out.sendButtons({ to: from, text: `${REMIND_OPENING}\n${s.text}`, buttons: s.buttons, businessId });
+    return 'remind';
+  }
+  await out.sendButtons({ to: from, text: X2_STUCK, buttons: [s.buttons[0], X2_BUTTONS.question, X2_STUCK_DIVA], businessId });
+  if (row.unclear_count >= 3) {
+    await out.notify('question', `${who} כתב/ה לליזי ${row.unclear_count} הודעות ברצף שליזי לא הבינה, לפני המנוי. האחרונה: "${what}"`);
+  }
+  return 'stuck';
 }

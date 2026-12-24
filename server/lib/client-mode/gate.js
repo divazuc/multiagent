@@ -34,6 +34,9 @@ export const ACTIVE_EXPRESS_STATUSES = new Set([
 ]);
 
 export const LOOKUP_CACHE_MS = 10 * 60 * 1000;
+// "Not a contact" is kept only a minute (full-server check #6): an express lead who
+// just paid becomes a portal contact, and must not wait 10 minutes to be seen as one.
+export const NOT_CONTACT_CACHE_MS = 60 * 1000;
 export const PORTAL_TIMEOUT_MS = 3000;
 
 // ── test seams ──────────────────────────────────────────────────────────────
@@ -51,14 +54,24 @@ let tapFn = null;
 export function _setTapForTest(fn) { tapFn = fn; }
 let menuFn = null;
 export function _setMenuForTest(fn) { menuFn = fn; }
+let glitchFn = null;
+export function _setGlitchForTest(fn) { glitchFn = fn; }
 let sketchTapFn = null;
 export function _setSketchTapForTest(fn) { sketchTapFn = fn; }
 let choiceFn = null;
 export function _setChoiceForTest(fn) { choiceFn = fn; }
 let x2HandlerFn = null;
 export function _setX2HandlerForTest(fn) { x2HandlerFn = fn; }
+let resendFn = null;
+export function _setResendForTest(fn) { resendFn = fn; }
 let confirmFn = null;
 export function _setConfirmWaitForTest(fn) { confirmFn = fn; }
+let notesFn = null;
+export function _setChangeNotesForTest(fn) { notesFn = fn; }
+let x2TapFn = null;
+export function _setX2TapForTest(fn) { x2TapFn = fn; }
+let paidOptOutFn = null;
+export function _setPaidOptOutForTest(fn) { paidOptOutFn = fn; }
 
 const lookupCache = new Map(); // normalized phone → { at, contact }
 export function _clearCacheForTest() { lookupCache.clear(); }
@@ -130,7 +143,7 @@ export async function portalLookup(phone, { fetchFn = fetch, env = process.env }
 
 async function cachedLookup(phone, now) {
   const hit = lookupCache.get(phone);
-  if (hit && now - hit.at < LOOKUP_CACHE_MS) return hit.contact;
+  if (hit && now - hit.at < (hit.contact ? LOOKUP_CACHE_MS : NOT_CONTACT_CACHE_MS)) return hit.contact;
   const contact = await (portalLookupFn ?? portalLookup)(phone);
   // Only clean answers are cached — an error must be retried on the next message.
   lookupCache.set(phone, { at: now, contact });
@@ -165,7 +178,10 @@ function messageRow({ businessId, from, message, contact, handled }) {
 
 // Express leads (x2-entry.js, LIZI_X2=on): a sender who is not a portal
 // contact. A failure before the claim → leads; after it the message is ours.
-async function routeX2({ businessId, from, message, profileName }) {
+// asClient: a portal contact (or one we could not check) sent here as a fallback — Diva answering the chat herself
+// (the stand-down) keeps Lizi quiet, as in the client path. A plain lead goes on as before (opt-outs included).
+async function routeX2({ businessId, from, message, profileName, asClient = false }) {
+  if (asClient && await divaInChat(from, businessId)) return true;
   let mod, claim;
   try {
     mod = await import('./x2-entry.js');
@@ -181,6 +197,33 @@ async function routeX2({ businessId, from, message, profileName }) {
     console.error('[client-gate] express handler failed:', e.message);
   }
   return true;
+}
+
+// The portal is down: is this a paying express client? Booster's status after the payment, or Booster down too.
+async function paidOrUnknown(from) {
+  try {
+    const lead = await (boosterLookupFn ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
+    const { X2_PREPAID_STATUSES } = await import('./x2-entry.js');
+    return Boolean(lead?.status) && /^x2_/.test(lead.status) && lead.status !== 'x2_purged' && !X2_PREPAID_STATUSES.has(lead.status);
+  } catch {
+    return true;
+  }
+}
+
+// Booster has this phone as an express lead that has not paid yet. Unreadable → false (as before).
+async function prepaidLead(from) {
+  try {
+    const lookupLead = boosterLookupFn ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone;
+    const lead = await lookupLead(from);
+    return !!lead && (await import('./x2-entry.js')).X2_PREPAID_STATUSES.has(lead.status);
+  } catch { return false; }
+}
+
+async function divaInChat(from, businessId) {
+  try {
+    const isStoodDown = standdownFn ?? (await import('../coexistence.js')).standdownActive;
+    return await isStoodDown(from, { businessId });
+  } catch { return false; } // standdownActive fails soft itself
 }
 
 export async function routeClientMessage({ phoneNumberId, from, message, profileName = null }, now = Date.now()) {
@@ -204,6 +247,23 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   const x2 = process.env.LIZI_X2 === 'on' && Boolean(process.env.LIZI_X2_BUSINESS_ID)
     && biz.id === process.env.LIZI_X2_BUSINESS_ID;
   if (!clientModeOn && !x2) return false;
+  // A reaction (a heart on one of Lizi's messages) is never answered (tester 4b #31).
+  if (x2 && message?.type === 'reaction') return true;
+
+  // "הסר" by the stage (Diva 24.12): a paying client is never removed — Lizi explains and offers to write to Diva
+  // (x2-optout.js, also its two buttons and the message after "כן, לכתוב לדיוה"); anyone else gets the lead's question
+  // (x2-entry.js) at once, Diva in the chat or not, portal up or down.
+  if (x2) {
+    try {
+      const r = await (paidOptOutFn ?? (await import('./x2-optout.js')).handlePaidOptOut)({
+        businessId: biz.id, from, message, name: profileName, isContact: () => cachedLookup(phone, now),
+      }, now);
+      if (r === 'lead') return routeX2({ businessId: biz.id, from, message, profileName });
+      if (r) return true;
+    } catch (e) {
+      console.error('[client-gate] opt-out check failed — on as before:', e.message);
+    }
+  }
 
   // After payment, before the sketches (16.12): a lead Booster holds for the
   // confirm — the confirm, or what the client adds, goes to Booster
@@ -215,17 +275,64 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     } catch (e) {
       console.error('[client-gate] confirm wait check failed — on as before:', e.message);
     }
+    // The express buttons with a fixed answer (x2-taps.js): under "התשלום התקבל", "השינוי מוכן" and
+    // "השינוי עלה לאתר" — for a lead and for a client, client mode on or off.
+    try {
+      const taps = await import('./x2-taps.js');
+      const tap = taps.x2Tap(message);
+      if (tap) {
+        // A lead before the payment tapping a client's button ("כן, לפרסם", x2-85): not an answer of a client — on to
+        // Lizi of the express, which reminds where the lead stopped, with that stage's buttons.
+        if (await prepaidLead(from)) { /* falls through to routeX2 */ } else if (await (x2TapFn ?? taps.handleX2Tap)({
+          businessId: biz.id, from, phone, tap, name: profileName, contextId: message?.context?.id ?? null, messageId: message?.id ?? null,
+        })) return true;
+      } else if (await (notesFn ?? taps.handleChangeNotes)({ businessId: biz.id, from, phone, message, name: profileName })) {
+        return true; // the text after "יש הערות": Booster took it as the change's notes
+      }
+    } catch (e) {
+      console.error('[client-gate] express tap failed — on as before:', e.message);
+    }
   }
 
   let contact;
   try {
     contact = await cachedLookup(phone, now);
   } catch (e) {
-    console.error('[client-gate] portal lookup failed — leads pipeline:', e.message);
-    return false;
+    // Express (23.12, tester 4b #1): the old leads bot never answers an express sender — Lizi of the express does.
+    console.error(`[client-gate] portal lookup failed — ${x2 ? 'express' : 'leads pipeline'}:`, e.message);
+    if (!x2) return false;
+    // [חדש 27]: a paying express client (Booster says so, or Booster cannot be read either) gets "יש אצלי תקלה קטנה",
+    // and the message is tried again after 1, 5 and 15 minutes (x2-glitch.js). A lead before payment: Lizi of the
+    // express, as before (its flow needs no portal).
+    // "הסר" never waits: the opt-out needs no portal and must not be lost with a wait.
+    const optOut = (await import('./x2-entry.js')).isOptOut(message);
+    if (!optOut && await paidOrUnknown(from)) {
+      try {
+        await (glitchFn ?? (await import('./x2-glitch.js')).holdGlitch)({ phoneNumberId, from, message, profileName, businessId: biz.id, reason: e.message }, now);
+        return true;
+      } catch (e2) {
+        console.error('[client-gate] glitch hold failed — express:', e2.message);
+      }
+    }
+    return routeX2({ businessId: biz.id, from, message, profileName, asClient: !optOut }); // "הסר" is kept, Diva in the chat or not
   }
   if (!contact) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
-  if (!clientModeOn) return false; // a client, but client mode is off: leads, as before
+  // A client, but client mode is off: leads, as before — on the express business, Lizi of the express.
+  if (!clientModeOn && x2 && (message?.type === 'interactive' || message?.type === 'button')) {
+    // …and a tap under "הסקיצות מוכנות" still reaches Booster (x2-sketch.js), as with client mode on.
+    if (await divaInChat(from, biz.id)) return true; // Diva is answering this chat herself
+    try {
+      const sketch = await import('./x2-sketch.js');
+      const tap = sketch.sketchTap(message);
+      if (tap) {
+        await (sketchTapFn ?? sketch.handleSketchTap)({ businessId: biz.id, from, contact, tap, messageId: message.id ?? `${from}:${now}` });
+        return true;
+      }
+    } catch (e) {
+      console.error('[client-gate] sketch tap failed (client mode off):', e.message);
+    }
+  }
+  if (!clientModeOn) return x2 ? routeX2({ businessId: biz.id, from, message, profileName, asClient: true }) : false;
 
   try {
     const lookupLead = boosterLookupFn
@@ -233,8 +340,23 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     const lead = await lookupLead(from);
     if (lead && ACTIVE_EXPRESS_STATUSES.has(lead.status)) return false;
   } catch (e) {
-    console.error('[client-gate] booster lead lookup failed — leads pipeline:', e.message);
-    return false;
+    console.error(`[client-gate] booster lead lookup failed — ${x2 ? 'express' : 'leads pipeline'}:`, e.message);
+    // A tap under "הסקיצות מוכנות" comes only from a paying client (x2-64): the sketch answer, which tells the client
+    // "העברתי לדיוה" and Diva what was chosen when Booster cannot take it — never the lead's reminder.
+    if (x2) {
+      try {
+        const sketch = await import('./x2-sketch.js');
+        const tap = sketch.sketchTap(message);
+        if (tap) {
+          if (await divaInChat(from, biz.id)) return true; // Diva is answering this chat herself
+          await (sketchTapFn ?? sketch.handleSketchTap)({ businessId: biz.id, from, contact, tap, messageId: message.id ?? `${from}:${now}` });
+          return true;
+        }
+      } catch (e2) {
+        console.error('[client-gate] sketch tap failed (Booster unreadable):', e2.message);
+      }
+    }
+    return x2 ? routeX2({ businessId: biz.id, from, message, profileName, asClient: true }) : false;
   }
 
   // From here the sender is a client: the message never reaches the leads
@@ -254,6 +376,47 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   }
 
   if (stoodDown) return true; // Diva is answering this chat herself — silence
+  // An old button (Diva 23.12 22:07–22:10, tester 4b #16): the open question again; none open → live: the
+  // main menu, not live yet: the current stage. Nothing known (after a restart): as before.
+  if (x2 && (message?.type === 'interactive' || message?.type === 'button')) {
+    try {
+      const lq = await import('./x2-last-question.js');
+      let old = lq.oldTap(biz.id, from, message, now);
+      // A lead's button from a client (tester 24.12, x2-86: "יאללה, מתחילים" after the payment) answers nothing
+      // here: a client's open question again, otherwise the stage — never the lead's question, never the agent.
+      const tapId = message?.interactive?.button_reply?.id ?? message?.interactive?.list_reply?.id ?? message?.button?.payload ?? '';
+      if (lq.LEAD_ID.test(String(tapId)) && (!old || lq.isLeadQuestion(old.question))) {
+        const open = lq.openQuestionOf(biz.id, from, now);
+        old = open ? { act: 'resend', question: open } : { act: 'stage' };
+      }
+      if (old?.act === 'resend') {
+        const sent = await (resendFn ?? (async (q) => lq.resendQuestion(q, await import('../wa-send.js'))))(old.question);
+        const t = old.question.args?.text ?? null;
+        if (t) {
+          await store.saveClientMessage({
+            business_id: biz.id, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
+            message_type: 'text', text: t, sent_text: t, client_refs: contact?.clients ?? null, handled: 'client_mode',
+          }).catch((e) => console.error('[client-gate] saving the repeated question failed:', e.message));
+        }
+        return true;
+      }
+      if (old?.act === 'stage') {
+        const menus = await import('./x2-menus.js');
+        if (menus.menusOn()) {
+          const { stageOf } = await import('./x2-texts.js');
+          const st = await menus.expressState(from, now);
+          const live = (st?.stage ?? stageOf(st?.status)) === 6;
+          const id = live ? 'x2m:menu' : 'x2m:status';
+          const r = await (menuFn ?? menus.handlePaidMenu)({
+            businessId: biz.id, from, contact, message: { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id, title: '' } } }, text: null,
+          }, now);
+          if (r?.handled) return true;
+        }
+      }
+    } catch (e) {
+      console.error('[client-gate] old button check failed — on as before:', e.message);
+    }
+  }
   // A tap on the three choices under Booster's "received, short" request update:
   // the choice goes to Booster (x2-request-choice.js); null → the agent, as before.
   if (message?.context?.id && (message?.type === 'interactive' || message?.type === 'button')) {
@@ -279,6 +442,16 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     }
   } catch (e) {
     console.error('[client-gate] express menu failed — the agent answers:', e.message);
+  }
+  // "מאושר, נצא לדרך" again after the confirm wait (tester 4b #7): "the sketches already started", not the agent.
+  if (x2) {
+    try {
+      const taps = await import('./x2-taps.js');
+      const tap = taps.x2Tap(message, { client: true });
+      if (tap && await (x2TapFn ?? taps.handleX2Tap)({ businessId: biz.id, from, phone, tap, name: profileName })) return true;
+    } catch (e) {
+      console.error('[client-gate] express client tap failed — on as before:', e.message);
+    }
   }
   // Stage 6: a tap on the closing question ("כן, מאושר" / "עוד לא, צריך תיקונים")
   // gets a fixed answer, not an agent turn.

@@ -7,7 +7,7 @@ import { loadContext } from './lib/context.js';
 import { saveConversation, saveSetupState } from './lib/db.js';
 import { startRun, stepStart, stepDone, completeRun, logUsage } from './lib/logger.js';
 import { sendWhatsAppMessage, sendWhatsAppTemplate } from './lib/wa-send.js';
-import { verifyMetaSignature, classifyMetaPayload, seenMessage, sendUnsupportedFallback } from './lib/wa-webhook.js';
+import { verifyMetaSignature, classifyMetaPayload, seenMessage, sendUnsupportedFallback, handleFailedStatuses } from './lib/wa-webhook.js';
 import { JEWISH_HOLIDAYS } from './lib/holidays.js';
 import { buildModulesContext } from './lib/modules/engine.js';
 import { runModuleActionStep } from './lib/module-action-step.js';
@@ -205,7 +205,11 @@ app.post('/wa-inbound', async (req, res) => {
       return res.status(403).json({ status: 'error', message: 'invalid signature' });
     }
     const { kind, msgId, value, echo } = classifyMetaPayload(req.body);
-    if (kind === 'ignore') return res.json({ status: 'ignored' });
+    if (kind === 'ignore') {
+      res.json({ status: 'ignored' });
+      handleFailedStatuses(value); // a failed delivery of an express message → its log row + one line to Diva
+      return;
+    }
     if (seenMessage(msgId)) return res.json({ status: 'duplicate' });
 
     // Auto-reply immunity bookkeeping (lib/coexistence.js): remember WHEN this
@@ -1486,6 +1490,21 @@ import('./lib/client-mode/shadow.js').then(m => m.startClientDailySummary())
 // — every 2 minutes, inert while no business has client mode on.
 import('./lib/client-mode/updates.js').then(m => m.startClientUpdates())
   .catch(e => console.error('[client-updates] failed to start:', e.message));
+
+// "השלמתי את התשלום" before Booster has it (lib/client-mode/x2-paycheck.js) —
+// checks Booster every 2 minutes; inert unless LIZI_X2=on.
+import('./lib/client-mode/x2-paycheck.js').then(m => m.startPayChecks())
+  .catch(e => console.error('[x2-paycheck] failed to start:', e.message));
+
+// Express confirm / additions Booster did not save yet (lib/client-mode/x2-confirm.js)
+// — every 2 minutes, inert while no session has something waiting.
+import('./lib/client-mode/x2-confirm.js').then(m => m.startConfirmRetry())
+  .catch(e => console.error('[x2-confirm] retry failed to start:', e.message));
+
+// The express follow-ups of the flowchart (lib/client-mode/x2-followups.js): [חדש 12] the confirm reminder and
+// [חדש 43] the question still with Diva every 10 minutes, the [חדש 27] retries every minute; inert unless LIZI_X2=on.
+import('./lib/client-mode/x2-followups.js').then(m => m.startX2Followups())
+  .catch(e => console.error('[x2-followups] failed to start:', e.message));
 
 const PORT = process.env.PORT ?? 8080;
 loadAgents().then(() => {
