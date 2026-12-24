@@ -68,6 +68,17 @@ for (const lead of [
   });
 }
 
+test('refund eligibility is never guessed from Booster\'s status alone (refund_used unknown)', async () => {
+  const { refundUntil } = await import('../lib/client-mode/x2-cancel.js');
+  assert.equal(refundUntil({ status: 'x2_paid', paid_at: new Date().toISOString(), source: 'booster' }), null);
+  assert.ok(refundUntil({ status: 'x2_paid', paid_at: new Date().toISOString() }));
+});
+
+test('a refunded or closed lead with a paid_at is not paying', () => {
+  for (const status of ['x2_refund', 'x2_closed', 'x2_purged']) assert.equal(x2.payingLead({ status, paidAt: '2026-12-01T10:00:00Z' }), false, status);
+  assert.equal(x2.payingLead({ status: 'x2_cancelled', paidAt: '2026-12-01T10:00:00Z' }), true); // served to the period's end
+});
+
 for (const status of ['x2_contacted', 'x2_filling', 'x2_checkout', 'x2_purged']) {
   test(`not paid (${status}), portal does not know → Lizi of the express, as before`, async () => {
     const w = gateWorld({ lead: { status } });

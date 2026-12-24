@@ -27,6 +27,9 @@ export const REFUND_DAYS = 30;
 // The last moment of the full refund (ISO), or null when the state cannot tell.
 export function refundUntil(state) {
   if (state?.refund_used === true) return null;
+  // Booster's status alone (the portal has no state, x2-menus.js): whether the refund was used is not known — never a
+  // window from paid_at; the cancel and the refund questions go to Diva.
+  if (state?.source === 'booster') return null;
   if (state?.refund_until && !Number.isNaN(Date.parse(state.refund_until))) return new Date(state.refund_until).toISOString();
   if (state?.paid_at && !Number.isNaN(Date.parse(state.paid_at))) {
     return new Date(Date.parse(state.paid_at) + REFUND_DAYS * 24 * 3600 * 1000).toISOString();

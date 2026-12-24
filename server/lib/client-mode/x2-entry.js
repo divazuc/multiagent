@@ -100,9 +100,10 @@ export const PAID_STATUSES = new Set(['x2_paid', 'x2_sketching', 'x2_sketch_revi
 // A client still served after paying (Booster's X2_CANCELLABLE): the paid stages, plus a failed monthly charge and a
 // site that went down (matrix 24.12: both got the welcome and the questionnaire like a new lead).
 export const PAYING_STATUSES = new Set([...PAID_STATUSES, 'x2_payment_failed', 'x2_down']);
-// Booster says this lead is a paying client: a paying status, or Booster's paid_at (any status but the purge, as the
-// guard of 24.12 12:53 read it).
-export const payingLead = (lead) => Boolean(lead?.status) && lead.status !== 'x2_purged'
+// Booster says this lead is a paying client: a paying status, or Booster's paid_at on a status that has not ended.
+// x2_cancelled is still served to the end of its period ("בוטל, פעיל עד סוף התקופה"); a refund, a closed site and the
+// purge are not paying any more.
+export const payingLead = (lead) => Boolean(lead?.status) && !['x2_purged', 'x2_refund', 'x2_closed'].includes(lead.status)
   && (PAYING_STATUSES.has(lead.status) || Boolean(lead.paidAt));
 const COMPLETE_STATUSES = new Set(['x2_materials_done', 'x2_checkout']);
 // Where the lead stopped, from Booster's lead (null = not known → the questionnaire link and a code, which is always
