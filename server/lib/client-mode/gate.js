@@ -420,6 +420,18 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   if (x2 && (message?.type === 'interactive' || message?.type === 'button')) {
     try {
       const lq = await import('./x2-last-question.js');
+      // The lead's "יש לי שאלה" from a paying client (buttons 24.12: it got the site's status): the client's own
+      // "יש לי שאלה" — Lizi asks what the question is, and the next message is the question (to Diva when she must).
+      const idNow = message?.interactive?.button_reply?.id ?? message?.button?.payload ?? '';
+      if (idNow === 'x2:question') {
+        const menus = await import('./x2-menus.js');
+        if (menus.menusOn()) {
+          const r = await (menuFn ?? menus.handlePaidMenu)({
+            businessId: biz.id, from, contact, message: { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'x2m:question', title: '' } } }, text: null,
+          }, now);
+          if (r?.handled) return true;
+        }
+      }
       let old = lq.oldTap(biz.id, from, message, now);
       // A lead's button from a client (tester 24.12, x2-86: "יאללה, מתחילים" after the payment) answers nothing
       // here: a client's open question again, otherwise the stage — never the lead's question, never the agent.

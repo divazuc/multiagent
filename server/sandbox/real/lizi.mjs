@@ -9,8 +9,9 @@
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import fs from 'node:fs';
 import path from 'node:path';
-import { EGRESS_LOG, LIZI_CODE, PHONE, PORTS, SECRET_NAME, URLS, isLoopback, readState } from './config.mjs';
+import { BOOSTER_DIR, EGRESS_LOG, LIZI_CODE, PHONE, PORTS, SECRET_NAME, URLS, isLoopback, readState } from './config.mjs';
 
 const FROM = '972528250088'; // Diva's own number, as Meta sends it
 const PNID = 'real-sandbox-pnid';
@@ -53,6 +54,17 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
   const media = new Map(); // id → { bytes, mime }: what a client's photo / file / voice note downloads as
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const bodyOf = (init) => { try { return JSON.parse(init?.body ?? 'null'); } catch { return typeof init?.body === 'string' ? init.body : null; } };
+  // Booster's app/api tree of the clone: a path is a route when each segment is a folder or a [dynamic] one.
+  const boosterHasRoute = (pathname) => {
+    let dir = path.join(BOOSTER_DIR, 'app');
+    for (const seg of pathname.split('/').filter(Boolean)) {
+      if (fs.existsSync(path.join(dir, seg))) { dir = path.join(dir, seg); continue; }
+      const dyn = fs.existsSync(dir) ? fs.readdirSync(dir).find((d) => /^\[.+\]$/.test(d)) : null;
+      if (!dyn) return false;
+      dir = path.join(dir, dyn);
+    }
+    return fs.existsSync(path.join(dir, 'route.ts')) || fs.existsSync(path.join(dir, 'route.js'));
+  };
   globalThis.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url ?? String(input));
     const method = (init.method ?? input?.method ?? 'GET').toUpperCase();
@@ -76,6 +88,13 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
     }
     if (isLoopback(url.hostname)) { // this machine: Booster, the portal, Lizi herself, the test DBs
       const to = Number(url.port) === PORTS.booster ? rec.booster : Number(url.port) === PORTS.portal ? rec.portal : null;
+      // A Booster API route its live code does not have yet (e.g. /api/bot/x2/materials, a handoff of 315f7bcd): a JSON
+      // 404 here, as production answers it — a real call would make `next dev` render its not-found page, whose font
+      // import breaks every later route of that dev server (24.12: all by-ref answers turned into 500).
+      if (Number(url.port) === PORTS.booster && url.pathname.startsWith('/api/') && !boosterHasRoute(url.pathname)) {
+        to.push({ at: Date.now(), method, path: url.pathname + url.search, status: 404, ms: 0, missing: true });
+        return json({ error: 'not_found' }, 404);
+      }
       const started = Date.now();
       const res = await nativeFetch(input, init);
       to?.push({ at: started, method, path: url.pathname + url.search, status: res.status, ms: Date.now() - started });
@@ -150,7 +169,11 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
     tap: (id, title, contextId = `wamid.real-${waSeq}`) => ({ type: 'interactive', interactive: { type: 'button_reply', button_reply: { id, title } }, context: { id: contextId } }),
     voice: (id = `media-${crypto.randomUUID()}`) => ({ type: 'audio', audio: { id, mime_type: 'audio/ogg; codecs=opus', voice: true } }),
     waText: (m) => m?.body?.text?.body ?? m?.body?.interactive?.body?.text ?? (m?.body?.template ? `[template ${m.body.template.name}]` : JSON.stringify(m?.body ?? '').slice(0, 120)),
-    waButtons: (m) => (m?.body?.interactive?.action?.buttons ?? []).map((b) => ({ id: b.reply?.id, title: b.reply?.title })),
+    // reply buttons, and the rows of a list message (the menus: "תפריט", "שליחת חומרים" — 24.12, read as buttons)
+    waButtons: (m) => [
+      ...(m?.body?.interactive?.action?.buttons ?? []).map((b) => ({ id: b.reply?.id, title: b.reply?.title })),
+      ...(m?.body?.interactive?.action?.sections ?? []).flatMap((sec) => sec.rows ?? []).map((r) => ({ id: r.id, title: r.title })),
+    ],
     errors: (lines) => lines.filter((l) => /^\[error\]/.test(l)),
     // The gate keeps "not a contact" a minute. Never move the clock instead: the portal refuses a signature from the future.
     async clearGateCache() { (await import(pathToFileURL(path.join(LIZI_CODE, 'lib/client-mode/gate.js')).href))._clearCacheForTest(); },

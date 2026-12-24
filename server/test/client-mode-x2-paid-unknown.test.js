@@ -438,3 +438,10 @@ test('a cancel still served to the end of its period (x2_cancelled) is not a ret
   assert.equal(x2.REJOIN_STATUSES.has('x2_cancelled'), false);
   assert.equal(x2.payingLead({ status: 'x2_cancelled' }), true); // still a client: never the questionnaire
 });
+
+test('the lead\'s "יש לי שאלה" from a paying client → the client\'s "יש לי שאלה" (what is the question), not the site\'s status', async () => {
+  const w = gateWorld({ lead: { status: 'x2_sketch_review' } });
+  await w.say(tap('x2:question', 'יש לי שאלה'));
+  const asked = w.menuCalls.find((a) => a.message?.interactive?.list_reply?.id === 'x2m:question');
+  assert.ok(asked);
+});

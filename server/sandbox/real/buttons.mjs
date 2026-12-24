@@ -33,12 +33,12 @@ const SKETCH = ['x2_sketch_review', 'x2_sketches_sent', 'x2_revisions'];
 const POST = ['x2_paid', ...SKETCH, 'x2_building', 'x2_live'];
 // id → { at: statuses where the button is meant to work, re: what the reply must contain, label }
 const DO = {
-  'x2m:status': { at: POST, re: STATUS_TEXT }, 'x2m:menu': { at: POST, re: /תפריט|במה אפשר|איך אפשר לעזור/ },
+  'x2m:status': { at: POST, re: STATUS_TEXT }, 'x2m:menu': { at: POST, re: /תפריט|במה אפשר|איך אפשר לעזור|במה אוכל לעזור/ },
   'x2m:materials': { at: POST, re: /חומר|לוגו|תמונות|טקסטים|מה (תרצו|ברצונכם|להוסיף|לשלוח)/ }, 'x2m:request': { at: POST, re: /מה לשנות|בקשת עדכון|מה הבקשה|מה תרצו/ },
   'x2m:question': { at: POST, re: /שאלה|כתבו|מה השאלה/ }, 'x2:question': { at: [...PRE.slice(1), ...POST], re: /שאלה|כתבו|מה השאלה/ },
   'x2m:billing': { at: POST, re: /חיוב|ביטול|מנוי/ }, 'x2m:bill:next': { at: POST, re: /חיוב|₪|תאריך/ }, 'x2m:bill:refund': { at: POST, re: /החזר/ },
   'x2m:bill:cancel': { at: POST, re: /לבטל|ביטול/ }, 'x2m:bill:pack': { at: POST, re: /5 עדכונים|חבילה|₪/ },
-  'x2m:mat:logo': { at: POST, re: /לוגו/ }, 'x2m:mat:photos': { at: POST, re: /תמונות|תמונה/ }, 'x2m:mat:texts': { at: POST, re: /טקסט/ }, 'x2m:mat:other': { at: POST, re: /מה|חומר|שלחו|כתבו/ },
+  'x2m:mat:logo': { at: POST, re: /לוגו/ }, 'x2m:mat:photos': { at: POST, re: /תמונות|תמונה/ }, 'x2m:mat:texts': { at: POST, re: /טקסט|גוגל דוקס|PDF/ }, 'x2m:mat:other': { at: POST, re: /מה|חומר|שלחו|כתבו/ },
   'x2p:add': { at: ['x2_paid'], re: /מה להוסיף/ }, 'x2p:more': { at: ['x2_paid'], re: /מה להוסיף/ }, 'x2p:no': { at: ['x2_paid'], re: /בסדר גמור|מחכים/ }, 'x2p:go': { at: ['x2_paid'], re: /48|סקיצות/ },
   'x2s:1': { at: SKETCH, re: /סקיצה 1/ }, 'x2s:2': { at: SKETCH, re: /סקיצה 2/ }, 'x2s:3': { at: SKETCH, re: /סקיצה 3/ }, 'x2s:extra': { at: SKETCH, re: /99|סקיצה נוספת|קישור/ },
   'x2s:fix': { at: SKETCH, re: /מה לשנות|מה לתקן|איזו סקיצה/ }, 'x2s:notes': { at: SKETCH, re: /מה לשנות|מה לתקן|איזו סקיצה/ }, 'x2s:ok': { at: SKETCH, re: /מעולה|שמחה|תודה|רשמתי/ },
@@ -47,7 +47,7 @@ const DO = {
   'x2n:own': { at: ['x2_building', 'x2_live'], re: /מה הכתובת/ }, 'x2n:new': { at: ['x2_building', 'x2_live'], re: /העברתי לדיוה/ }, 'x2n:free': { at: ['x2_building', 'x2_live'], re: /העברתי לדיוה/ },
   'x2f:update': { at: POST, re: /העברתי לדיוה/ }, 'x2a:later': { at: POST, re: /בסדר גמור/ },
   'x2x:no': { at: POST, re: /ממשיכים|המשיך|בסדר|האתר/ }, 'x2r:wait': { at: POST, re: /חודש הבא|שמורה|בסדר/ },
-  'x2:optout': { at: [...PRE.slice(1), ...POST], re: /להפסיק|הפסק|הסר|בסדר/ }, 'x2:ok': { at: PRE.slice(1), re: /תודה|מעולה|בסדר/ },
+  'x2:optout': { at: [...PRE.slice(1), ...POST], re: /להפסיק|הפסק|הסר|בסדר/ }, // a paying client: "אי אפשר להסיר" (Diva 24.12 09:27) 'x2:ok': { at: PRE.slice(1), re: /תודה|מעולה|בסדר/ },
   'x2:later': { at: PRE.slice(1), re: /קוד חדש|בהמשך|בסדר/ }, 'x2:extend': { at: ['x2_filling', 'x2_checkout'], re: /הארכ|יום|3 ימים/ },
   'x2:start': { at: ['none', 'x2_contacted', 'x2_filling'], re: /שאלון|קישור|קוד/ }, 'x2:paylink': { at: ['x2_checkout'], re: /תשלום|קישור/ }, 'x2:code': { at: ['x2_contacted', 'x2_filling', 'x2_checkout'], re: /קוד|שאלון/ },
 };
@@ -57,7 +57,8 @@ const NOT_FOR_LABEL = new Set(['x2m:status', 'x2m:menu', 'x2m:ok', 'x2p:no', 'x2
 function judgeCell(id, status, paidStatus, step, base) {
   const out = [];
   const d = DO[id];
-  const reply = step.wa.map((w) => w.text).join('\n');
+  // the text and the buttons / list rows of the answer (a menu is a list: "חיוב וביטול" → its rows)
+  const reply = step.wa.map((w) => [w.text, ...(w.buttons ?? []).map((b) => String(b).split('|')[1] ?? '')].join('\n')).join('\n');
   const isStatus = STATUS_TEXT.test(reply);
   const applies = d?.at.includes(status);
   if (applies && d.re && !d.re.test(reply) && !d.re.test(step.tg.join('\n'))) out.push(`R7 "${ALL[id]}" לא עשה מה שכתוב עליו: ${isStatus ? 'חזר מצב האתר' : `ענה "${reply.slice(0, 60).replace(/\n/g, ' ')}"`}`);
