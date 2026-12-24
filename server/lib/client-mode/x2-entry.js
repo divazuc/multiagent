@@ -558,15 +558,29 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     // lead who stopped mid-way writing for the first time here): where the lead stopped, with that stage's buttons —
     // never the welcome again. A plain new contact (x2_contacted, no answers yet) gets the welcome.
     const known = !x2 && !asksForDiva(text) ? await readLead() : null;
+    // A question (or a voice note) as the very first message (matrix R4, 24.12): the opening goes out as always, and the
+    // question reaches Diva — kept on the lead in Booster, else Lizi's own line to her. Nothing new is said to the client.
+    const firstQuestion = async () => {
+      const voice = !tap && !String(text ?? '').trim() && message?.type === 'audio';
+      if (!voice && (tap || !isQuestion(text) || claimsPaid(text) || asksForDiva(text))) return;
+      const question = voice ? '(הקלטה בוואטסאפ, בהודעה הראשונה)' : text.slice(0, 300);
+      let kept = null;
+      try { kept = await (deps.questionLead ?? (await import('../booster-client.js')).questionX2Lead)({ phone, text: question, messageId: message?.id ?? null }); } catch (e) {
+        kept = { ok: false, error: e.message };
+      }
+      if (!kept?.ok) await out.notify('question', `${who} כתב/ה לליזי בהודעה הראשונה ${voice ? question : `שאלה: "${question}"`}. ליזי שלחה את הודעת הפתיחה ולא ענתה על השאלה, ולכן כדאי לענות לו/ה בעצמך.`);
+    };
     if (known && ['x2_filling', 'x2_materials_done', 'x2_checkout'].includes(known.status)) {
       row.welcome_sent_at = iso;
       await save();
       await backToStage(true);
+      await firstQuestion();
       return 'remind';
     }
     row.welcome_sent_at = iso;
     await save();
     await out.sendButtons({ to: from, text: x2Welcome({ name }), buttons: WELCOME_BUTTONS, businessId });
+    await firstQuestion();
     if (asksForDiva(text)) {
       await out.notify('contact', `${who} פנה לליזי וביקש לדבר איתך. ההודעה: "${text.slice(0, 300)}"`);
     }

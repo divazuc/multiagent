@@ -348,6 +348,34 @@ test('a lead Booster has in the questionnaire writes for the first time here (no
   }
 });
 
+// Matrix R4 (real env 24.12): a question or a voice note as the very first message reached nobody.
+test('a question / a voice note as the first message: the opening as always, and the question to Diva (Booster, else Lizi\'s line)', async () => {
+  const voice = { type: 'audio', id: 'wamid.v1', audio: { id: 'media-1', mime_type: 'audio/ogg', voice: true } };
+  for (const [status, msg] of [[null, txt('אפשר לחבר לאתר את היומן של גוגל שלי?')], ['x2_filling', txt('אפשר לחבר לאתר את היומן של גוגל שלי?')], ['x2_checkout', voice]]) {
+    const w = codeWorld({ limited: false });
+    const kept = []; const notes = [];
+    const lead = status ? { status, requiredMissing: ['what'] } : null;
+    const d = x2Deps(w);
+    x2._setDepsForTest({ ...d, lookupLead: async () => lead, questionLead: async (q) => { kept.push(q); return { ok: false, error: 'http_404' }; }, io: { ...d.io, async notify(kind, text) { notes.push(text); } } });
+    await x2.handleX2Message({ businessId: BIZ, from: FROM, message: msg, claim: { phone: '0528250088', x2: null, session: null, lead } });
+    assert.equal(w.sent.length, 1, String(status));
+    assert.match(w.sent[0].text, status ? new RegExp(texts.REMIND_OPENING.slice(0, 12)) : /נעים מאוד/, String(status));
+    assert.equal(kept.length, 1, String(status));
+    assert.equal(notes.length, 1, String(status));
+    assert.match(notes[0], msg.type === 'audio' ? /הקלטה/ : /היומן של גוגל/);
+  }
+  // Booster kept it → no second line from Lizi; "היי" is not a question → nothing to Diva.
+  for (const [msg, n] of [[txt('אפשר לחבר לאתר את היומן של גוגל שלי?'), 1], [txt('היי'), 0]]) {
+    const w = codeWorld({ limited: false });
+    const kept = []; const notes = [];
+    const d = x2Deps(w);
+    x2._setDepsForTest({ ...d, lookupLead: async () => null, questionLead: async (q) => { kept.push(q); return { ok: true }; }, io: { ...d.io, async notify(kind, text) { notes.push(text); } } });
+    await x2.handleX2Message({ businessId: BIZ, from: FROM, message: msg, claim: { phone: '0528250088', x2: null, session: null, lead: null } });
+    assert.equal(kept.length, n);
+    assert.equal(notes.length, 0);
+  }
+});
+
 test('the portal lags behind Booster (stage 4 there, x2_live in Booster) → Booster\'s later stage', async () => {
   menuWorld({ portalState: { status: 'x2_sketches_sent', stage: 4, business_name: 'עסק בדיקה PWTEST' }, lead: { status: 'x2_live' } });
   const st = await menus.expressState(FROM);
