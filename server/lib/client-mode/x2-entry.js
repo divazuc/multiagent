@@ -363,15 +363,14 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     return 'opt_out_ask';
   }
   if (tap === 'x2:optyes') {
-    const first = !row.opted_out_at;
-    if (first) row.opted_out_at = iso;
+    row.opted_out_at ??= iso;
     row.optout_ask_at = null;
     await save();
     await out.sendText({ to: from, text: X2_OPTED_OUT, businessId });
-    const marked = first
-      ? await (deps.optOutLead ?? (await import('../booster-client.js')).optOutX2Lead)({ phone, at: iso })
-      : null;
-    if (first && !marked?.ok) {
+    // Always marked on "כן, להפסיק" (Booster's opt-out is idempotent): opted_out_at alone may be the stop kept before
+    // the 24.12 columns exist, which Booster never heard of.
+    const marked = await (deps.optOutLead ?? (await import('../booster-client.js')).optOutX2Lead)({ phone, at: row.opted_out_at });
+    if (!marked?.ok) {
       console.error('[x2] booster opt-out failed:', marked?.error);
       await out.notify('question', `${who} ביקש/ה להפסיק לקבל הודעות (ענה/תה "כן, להפסיק"). ליזי אישרה לו/ה ועצרה את התזכורות, אבל לא הצליחה לסמן את זה בבוסטר. בבוסטר: בליד, "להסיר מההודעות". המחיקה נשארת במועד.`);
     }

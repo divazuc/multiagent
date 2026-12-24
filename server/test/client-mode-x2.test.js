@@ -664,6 +664,10 @@ test('conversation: before the 24.12 columns exist, the lead\'s "הסר" still s
   assert.equal(w.optOutCalls.length, 0); // nothing marked in Booster without "כן, להפסיק"
   await w.say(tap('x2:optno', 'לא, להמשיך'));
   assert.equal(w.session().opted_out_at, null);
+  // and "כן, להפסיק" after a kept stop still marks the lead in Booster
+  await w.say(txt('הסר'));
+  await w.say(tap('x2:optyes', 'כן, להפסיק'));
+  assert.equal(w.optOutCalls.length, 1);
 });
 
 // ── "להאריך ב-3 ימים" on the last purge warning (decisions 02.12) ───────────
