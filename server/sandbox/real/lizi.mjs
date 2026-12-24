@@ -50,6 +50,7 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
   // ── 2. the outside world: three hosts answered here, loopback passed through, the rest refused ──
   const rec = { wa: [], telegram: [], model: [], booster: [], portal: [], blocked: [] };
   let waSeq = 0;
+  const media = new Map(); // id → { bytes, mime }: what a client's photo / file / voice note downloads as
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const bodyOf = (init) => { try { return JSON.parse(init?.body ?? 'null'); } catch { return typeof init?.body === 'string' ? init.body : null; } };
   globalThis.fetch = async (input, init = {}) => {
@@ -60,7 +61,13 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
       const b = bodyOf(init);
       rec.wa.push({ at: Date.now(), method, path: url.pathname, body: b });
       if (method === 'POST' && /\/messages$/.test(url.pathname)) return json({ messages: [{ id: `wamid.real-${++waSeq}` }] });
+      const mid = method === 'GET' ? url.pathname.split('/').pop() : null; // a media the case registered (lizi.addMedia)
+      if (mid && media.has(mid)) { const m = media.get(mid); return json({ url: `https://lookaside.fbsbx.com/real-env/${mid}`, mime_type: m.mime, file_size: m.bytes.length, id: mid }); }
       return json({ error: { message: 'sandbox: no media' } }, 404);
+    }
+    if (url.hostname === 'lookaside.fbsbx.com') { // the second hop of a WhatsApp media download: the bytes, answered here
+      const m = media.get(url.pathname.split('/').pop());
+      return m ? new Response(m.bytes, { status: 200, headers: { 'content-type': m.mime } }) : new Response('gone', { status: 404 });
     }
     if (url.hostname === 'api.telegram.org') { rec.telegram.push({ at: Date.now(), body: bodyOf(init) }); return json({ ok: true, result: { message_id: 1 } }); }
     if (url.hostname === 'api.anthropic.com') {
@@ -132,6 +139,14 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
   return {
     BIZ, PHONE, FROM, rec, logs, psql, dbInfo, nativeFetch, inbound, turn, mark, since, waitFor, settle,
     text: (body) => ({ type: 'text', text: { body } }),
+    // A media message of the client: registers its bytes (so Lizi's download works) and returns the inbound message.
+    addMedia(type, { id = `media-${crypto.randomUUID()}`, caption, filename, bytes, mime } = {}) {
+      const def = { image: [Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), crypto.randomBytes(300)]), 'image/jpeg'],
+        document: [Buffer.concat([Buffer.from('%PDF-1.4\n'), crypto.randomBytes(300)]), 'application/pdf'],
+        audio: [Buffer.concat([Buffer.from('OggS'), Buffer.alloc(40), crypto.randomBytes(200)]), 'audio/ogg'] }[type];
+      media.set(id, { bytes: bytes ?? def[0], mime: mime ?? def[1] });
+      return { type, [type]: { id, mime_type: mime ?? def[1], ...(caption ? { caption } : {}), ...(filename ? { filename } : {}), ...(type === 'audio' ? { voice: true } : {}) } };
+    },
     tap: (id, title, contextId = `wamid.real-${waSeq}`) => ({ type: 'interactive', interactive: { type: 'button_reply', button_reply: { id, title } }, context: { id: contextId } }),
     voice: (id = `media-${crypto.randomUUID()}`) => ({ type: 'audio', audio: { id, mime_type: 'audio/ogg; codecs=opus', voice: true } }),
     waText: (m) => m?.body?.text?.body ?? m?.body?.interactive?.body?.text ?? (m?.body?.template ? `[template ${m.body.template.name}]` : JSON.stringify(m?.body ?? '').slice(0, 120)),
