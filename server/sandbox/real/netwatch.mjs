@@ -19,11 +19,12 @@ $set = New-Object 'System.Collections.Generic.HashSet[int]'
 foreach ($r in @(${roots})) { [void]$set.Add([int]$r) }
 do { $n = $set.Count; foreach ($p in $all) { if ($set.Contains([int]$p.ParentProcessId)) { [void]$set.Add([int]$p.ProcessId) } } } while ($set.Count -ne $n)
 $procs = $all | Where-Object { $set.Contains([int]$_.ProcessId) } | ForEach-Object { @{ pid = $_.ProcessId; name = $_.Name } }
-$tcp = Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object { $set.Contains([int]$_.OwningProcess) } |
+$all_tcp = @(Get-NetTCPConnection -ErrorAction Stop)
+$tcp = $all_tcp | Where-Object { $set.Contains([int]$_.OwningProcess) } |
   ForEach-Object { @{ pid = $_.OwningProcess; remote = $_.RemoteAddress; port = $_.RemotePort; state = "$($_.State)" } }
 $udp = Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $set.Contains([int]$_.OwningProcess) } |
   ForEach-Object { @{ pid = $_.OwningProcess; local = $_.LocalAddress; port = $_.LocalPort } }
-@{ procs = @($procs); tcp = @($tcp); udp = @($udp) } | ConvertTo-Json -Depth 4 -Compress`;
+@{ procs = @($procs); tcp = @($tcp); udp = @($udp); tcpAll = $all_tcp.Count } | ConvertTo-Json -Depth 4 -Compress`;
   const out = await PS(script);
   if (!out) return { procs: [], foreign: [], error: 'powershell failed' };
   const j = JSON.parse(out);
@@ -32,7 +33,10 @@ $udp = Get-NetUDPEndpoint -ErrorAction SilentlyContinue | Where-Object { $set.Co
     .map((c) => ({ ...c, name: names.get(c.pid) ?? '?' }));
   // A UDP socket bound to a non-loopback address is a way out too (DNS of a non-Node process).
   const udpOut = (j.udp ?? []).filter((u) => !LOCAL.test(String(u.local))).map((u) => ({ ...u, name: names.get(u.pid) ?? '?' }));
-  return { procs: j.procs ?? [], foreign, udp: udpOut };
+  // The machine always has listening sockets: an empty table means the read failed, not that nothing is open.
+  if (!(j.tcpAll > 0)) return { procs: j.procs ?? [], foreign, udp: udpOut, error: 'empty TCP table' };
+  const missing = rootPids.filter((p) => p && !(j.procs ?? []).some((x) => x.pid === p));
+  return { procs: j.procs ?? [], foreign, udp: udpOut, ...(missing.length ? { error: `pids not found: ${missing.join(',')}` } : {}) };
 }
 
 export function watch(rootPids, everyMs = 1500) {

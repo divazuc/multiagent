@@ -8,7 +8,7 @@
 // Import nothing of the bot before startLizi(): some modules read process.env when they load.
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
-import { EGRESS_LOG, PHONE, PORTS, URLS, isLoopback, readState } from './config.mjs';
+import { EGRESS_LOG, PHONE, PORTS, SECRET_NAME, URLS, isLoopback, readState } from './config.mjs';
 
 const FROM = '972528250088'; // Diva's own number, as Meta sends it
 const PNID = 'real-sandbox-pnid';
@@ -22,7 +22,7 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
   process.env.EGRESS_LOG = EGRESS_LOG;
   process.env.EGRESS_WHO = 'lizi';
   createRequire(import.meta.url)('./egress-guard.cjs');
-  for (const k of Object.keys(process.env)) if (/TOKEN|SECRET|_KEY$|PASSWORD|ANTHROPIC|SUPABASE|TELEGRAM|MORNING|GOOGLE|CF_|CLOUDFLARE|OPENAI|SONIOX/.test(k)) delete process.env[k];
+  for (const k of Object.keys(process.env)) if (SECRET_NAME.test(k)) delete process.env[k];
   process.env.FS_PG_PORT = String(PORTS.liziPg);
   process.env.FS_REST_PORT = String(PORTS.liziRest);
 
