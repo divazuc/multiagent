@@ -653,6 +653,9 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
     if (state.addon) reply = state.addon.reply;
     if (state.cancelSub) reply = state.cancelSub.reply;
     if (state.echo) reply = echoText(state.echo, { perMonth: Number(quota?.requests_month) || undefined });
+    // A reply that is only an internal name ("ask_diva", tester x2-74~4) never reaches the client:
+    // it becomes the hold line below, and Diva gets it once (ask_diva is not sent twice).
+    if (reply && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/i.test(reply.replace(/^[\s`'"*[(<{]+|[\s`'".:!*[\]()<>{}]+$/g, ''))) reply = null;
 
     // Outbound guard: no price / hours / date the portal did not give. One rewrite.
     // The echoed list repeats the client's own words, it promises nothing.

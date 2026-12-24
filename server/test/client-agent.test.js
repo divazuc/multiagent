@@ -185,6 +185,24 @@ test('a refusal, a model error or an endless tool loop → hold line + one ask_d
   }
 });
 
+test('a reply that is only a tool name never reaches the client: the hold line, Diva once (tester x2-74~4)', async () => {
+  for (const [responses, bare] of [
+    [[text('ask_diva')], 'ask_diva'],
+    [[toolUse('ask_diva', { reason: 'price', summary: 'a' }), text('`ask_diva`')], '`ask_diva`'],
+    [[text('ask_diva()')], 'ask_diva()'],
+  ]) {
+    const portal = fakePortal({ client });
+    script(...responses);
+    const r = await run(portal, { message: 'כמה זה עולה?' });
+    assert.equal(r.reply, playbook.voice.hold_phrase, bare);
+    assert.equal(r.escalated, true, bare);
+    assert.equal(portal.calls.filter((c) => c.tool === 'ask_diva').length, 1, bare);
+  }
+  // A real sentence stays as is.
+  script(text('היי מיכל 🙂 מה צריך?'));
+  assert.equal((await run(fakePortal({ client }), { message: 'היי' })).reply, 'היי מיכל 🙂 מה צריך?');
+});
+
 test('ask_diva goes to Diva once per turn', async () => {
   const portal = fakePortal({ client });
   script(toolUse('ask_diva', { reason: 'price', summary: 'a' }), toolUse('ask_diva', { reason: 'price', summary: 'b' }, 'tu2'), text(playbook.voice.hold_phrase));
