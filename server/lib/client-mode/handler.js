@@ -183,7 +183,7 @@ async function forExpress(from, playbook) {
     const { refundUntil } = await import('./x2-cancel.js');
     return (await import('./x2-book.js')).expressPlaybook(playbook, {
       pkg: state.pkg ?? null,
-      refund: { until: refundUntil(state), paid_at: state.paid_at ?? null, business: state.business_name ?? null, used: state.refund_used === true },
+      refund: { until: refundUntil(state), paid_at: state.paid_at ?? null, business: state.business_name ?? null, used: state.refund_used === true, cancelled: state.status === 'x2_cancelled' },
     });
   } catch (e) {
     console.error('[client-mode] express check failed — the 06.11 book:', e.message);

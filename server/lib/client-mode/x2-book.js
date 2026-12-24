@@ -64,7 +64,7 @@ export function expressPlaybook(playbook, { counting = requestsOn(), addons = ad
     addons,
     pkg: pkg === 'x2_landing' || pkg === 'x2_site' ? pkg : null,
     cancel,
-    refund: cancel ? { until: refund?.until ?? null, paid_at: refund?.paid_at ?? null, business: refund?.business ?? null, used: refund?.used === true } : null,
+    refund: cancel ? { until: refund?.until ?? null, paid_at: refund?.paid_at ?? null, business: refund?.business ?? null, used: refund?.used === true, cancelled: refund?.cancelled === true } : null,
     voice_line: VOICE_LINE,
     voice: {
       ...v,

@@ -364,6 +364,12 @@ async function addonTurn({ message, history, call, askDiva, who, state }) {
 // Booster to pull; a failed record changes nothing for the client or Diva.
 async function cancelTurn({ message, history, askDiva, call, who, refund, now }) {
   const last = lastAssistantText(history);
+  // Already cancelled (x2_cancelled, served to its period's end): an old "כן, לבטל" records nothing and promises no
+  // refund — Diva gets one line (mismatch 24.12 lag-live-cancelled).
+  if (refund?.cancelled === true && (askedCancel(last) || askedRefund(last)) && !keepsSite(message) && confirmsRefund(message)) {
+    await askDiva({ reason: 'cancel', summary: `${who}: אישר/ה ביטול מנוי, אבל המנוי כבר מבוטל בבוסטר (פעיל עד סוף התקופה). ליזי לא רשמה ביטול נוסף ולא הבטיחה החזר: "${String(message).slice(0, 300)}"` });
+    return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+  }
   // Not entitled to the refund (Diva 23.12): her [cancel] question was asked; the yes → one line to her.
   if (askedCancel(last)) {
     if (keepsSite(message)) return { reply: KEEP_TEXT, buttons: KEEP_BUTTONS };
@@ -536,6 +542,11 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
   guarded.cancel_subscription = async ({ words } = {}) => {
     if (!playbook?.cancel) return { ok: false, error: 'unknown tool cancel_subscription' };
     if (state.cancelSub) return { ok: false, error: 'already_answered' };
+    if (playbook.refund?.cancelled === true) { // already cancelled in Booster: never the refund / cancel question again
+      await askDiva({ reason: 'cancel', summary: `${who}: מבקש/ת לבטל את המנוי, אבל המנוי כבר מבוטל בבוסטר (פעיל עד סוף התקופה): "${String(words || message).slice(0, 300)}"` });
+      state.cancelSub = { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+      return { ok: true, handed_to_diva: true, sent_to_client: true };
+    }
     const until = playbook.refund?.until ?? null;
     if (inRefundWindow(until, now)) {
       // Diva's fixed wording, sent because the state says the 30 days are open.
