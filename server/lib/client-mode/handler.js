@@ -191,6 +191,35 @@ async function forExpress(from, playbook) {
   }
 }
 
+// The materials of one turn to Booster (booster-client.js materialsX2Lead), each message once (its WhatsApp id). What
+// Booster did not keep → one line to Diva with what was sent (the files stay in the WhatsApp chat). The client gets the
+// approved "העברתי לדיוה" either way.
+async function keepMaterials({ burst, cache, from, who, sendTelegram, sketch }) {
+  const toBooster = deps.materials ?? (await import('../booster-client.js')).materialsX2Lead;
+  const phone = normalizeIlPhone(from);
+  const failed = [];
+  for (const r of burst) {
+    const m = r.media?.[0] ?? null;
+    const got = m?.id ? cache.get(m.id) : null;
+    const text = m ? (m.transcript ?? m.caption ?? r.text ?? null) : r.text;
+    const res = m && !got
+      ? { ok: false, error: m.state ?? 'not_downloaded' }
+      : await toBooster({
+        phone, messageId: r.wa_message_id ?? `${from}:${r.created_at}`, kind: m ? m.type : 'text', text,
+        file: got ? { name: got.name, mime: got.mime, bytes: got.bytes } : null,
+      }).catch((e) => ({ ok: false, error: e.message }));
+    if (!res?.ok) failed.push({ label: m ? mediaLabel(m) : `"${String(r.text ?? '').slice(0, 300)}"`, error: res?.error });
+  }
+  if (failed.length) {
+    const { notifyDiva, KIND } = await import('./notify.js');
+    await notifyDiva({
+      kind: KIND.question, client: who,
+      text: `📎 ${who} (…${String(from).slice(-4)}) שלח/ה חומרים לאתר, והם לא נשמרו בחומרים של הלקוח בבוסטר (${[...new Set(failed.map((f) => f.error))].join(', ')}): ${failed.map((f) => f.label).join(' ')}. הקבצים בשיחה בוואטסאפ; כדאי לשמור אותם בחומרים שלו/ה, כדי שייכנסו לאתר אחרי בחירת הסקיצה.`,
+    }, { sendTelegram }).catch(() => {});
+  }
+  return sketch.SKETCH_FAILED;
+}
+
 export async function answerTurn({ businessId, from, contact, quotedWaId = null }, now = Date.now()) {
   const store = await getDb();
   const rows = await store.recentRows(businessId, from);
@@ -262,7 +291,20 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     }, now).catch((e) => { console.error('[client-mode] greeting menu failed — the agent answers:', e.message); return null; });
     if (r?.handled) return r.done;
   }
-  if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
+  // Materials (Diva 24.12.2026 15:01): what the client sends after "שליחת חומרים" while the sketches are in the works —
+  // or a photo / a file with nothing else while they are — is kept at once in the client's materials in Booster, and
+  // joins the site after the sketch is chosen. A client the portal does not know: the same after any materials prompt.
+  let materials = false;
+  if (x2Biz && x2Texts) {
+    const asked = lastOut?.message_type === x2Texts.MATERIALS_TYPE;
+    if (asked || (mediaOnly && !(openQ ??= await openQuestion(businessId, from, null)))) {
+      status ??= await expressStatus(from);
+      materials = asked ? (status?.stage === 3 || !clients.length) : status?.stage === 3;
+    }
+  }
+  if (materials) {
+    reply = await keepMaterials({ burst, cache, from, who, sendTelegram, sketch });
+  } else if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
     reply = x2Texts.X2_HANDOFF_DIVA;
     silence = true;
     const { notifyDiva, KIND } = await import('./notify.js');
@@ -326,6 +368,25 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     reply = sketch.SKETCH_FAILED;
     const { notifyDiva, KIND } = await import('./notify.js');
     await notifyDiva({ kind: KIND.question, client: who, text: `📎 ${who} (…${String(from).slice(-4)}) שלח/ה ${burst.map((r) => mediaLabel(r.media?.[0] ?? { type: r.message_type })).join(' ')} בלי טקסט, אחרי שהחיוב החודשי לא עבר. הקובץ בשיחה.` }, { sendTelegram }).catch(() => {});
+  } else if (!clients.length && contact?.booster && (await import('./x2-entry.js')).wantsResume(message)
+    && (status ??= await expressStatus(from))) {
+    // "שאלון", "לשלם", "להמשיך" from a client who already paid (a91d5c37): the site's status, never the questionnaire.
+    reply = x2Texts.paidStatusText(status.state, { business: contact.booster.business ?? null });
+    buttons = [x2Texts.MENU_BUTTONS.request, x2Texts.MENU_BUTTONS.materials];
+  } else if (!clients.length && contact?.booster) {
+    // A client who paid by Booster and the portal does not know (24.12 14:58): no portal request can be opened — the
+    // question (or the request) goes to Diva with its words, kept on the lead in Booster with "עניתי" when it can be.
+    const { notifyDiva, KIND } = await import('./notify.js');
+    const { normalizePlaybook } = await import('./playbook.js');
+    let kept = null;
+    try { kept = await (deps.question ?? (await import('../booster-client.js')).questionX2Lead)({ phone: normalizeIlPhone(from), text: message.slice(0, 1000), messageId: burst.at(-1)?.wa_message_id ?? null }); } catch (e) { kept = { ok: false, error: e.message }; }
+    if (!kept?.ok) {
+      await notifyDiva({
+        kind: KIND.question, client: who,
+        text: `🙋 ${who} (…${String(from).slice(-4)}) שילם/ה לפי בוסטר (${contact.booster.status}), הפורטל לא מכיר את הטלפון, וכתב/ה לליזי: "${message.slice(0, 1000)}". ליזי ענתה שהעברת לך. כדאי לענות לו/ה ולבדוק שהפורטל מכיר את הטלפון.`,
+      }, { sendTelegram }).catch(() => {});
+    }
+    reply = normalizePlaybook(null).voice.hold_phrase;
   } else if (clients.length !== 1) {
     // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).
     const { notifyDiva, KIND } = await import('./notify.js');

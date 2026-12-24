@@ -74,7 +74,21 @@ let paidOptOutFn = null;
 export function _setPaidOptOutForTest(fn) { paidOptOutFn = fn; }
 
 const lookupCache = new Map(); // normalized phone → { at, contact }
-export function _clearCacheForTest() { lookupCache.clear(); }
+export function _clearCacheForTest() { lookupCache.clear(); lastTaps.clear(); }
+
+export const TAP_REPEAT_MS = 10 * 1000;
+const lastTaps = new Map(); // phone → { key, at }
+export function repeatTap(phone, message, now = Date.now()) {
+  const id = message?.interactive?.button_reply?.id ?? message?.interactive?.list_reply?.id ?? message?.button?.payload ?? null;
+  // The choices under Booster's request update and the change's answer have their own approved second-tap answer
+  // ("כבר קיבלתי את הבחירה") — those are never swallowed.
+  if (!id || /^x2[rc]:/.test(String(id))) return false;
+  const key = `${id}|${message?.context?.id ?? ''}`;
+  const last = lastTaps.get(phone);
+  lastTaps.set(phone, { key, at: now });
+  if (lastTaps.size > 5000) lastTaps.delete(lastTaps.keys().next().value);
+  return Boolean(last && last.key === key && now - last.at < TAP_REPEAT_MS);
+}
 
 export function _realDbWith(supabase) {
   return {
@@ -219,6 +233,15 @@ async function prepaidLead(from) {
   } catch { return false; }
 }
 
+// Booster has this phone as a paying express client (x2-entry.js payingLead). Unreadable → null (Lizi of the express
+// answers, as before: its paid guard).
+async function boosterPayingLead(from) {
+  try {
+    const lead = await (boosterLookupFn ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
+    return lead && (await import('./x2-entry.js')).payingLead(lead) ? lead : null;
+  } catch { return null; }
+}
+
 async function divaInChat(from, businessId) {
   try {
     const isStoodDown = standdownFn ?? (await import('../coexistence.js')).standdownActive;
@@ -249,6 +272,9 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   if (!clientModeOn && !x2) return false;
   // A reaction (a heart on one of Lizi's messages) is never answered (tester 4b #31).
   if (x2 && message?.type === 'reaction') return true;
+  // A double tap (buttons 24.12: two same answers): the same button, under the same message, again within a few
+  // seconds is the same tap — answered once.
+  if (x2 && repeatTap(phone, message, now)) return true;
 
   // "הסר" by the stage (Diva 24.12): a paying client is never removed — Lizi explains and offers to write to Diva
   // (x2-optout.js, also its two buttons and the message after "כן, לכתוב לדיוה"); anyone else gets the lead's question
@@ -316,7 +342,15 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     }
     return routeX2({ businessId: biz.id, from, message, profileName, asClient: !optOut }); // "הסר" is kept, Diva in the chat or not
   }
-  if (!contact) return x2 ? routeX2({ businessId: biz.id, from, message, profileName }) : false;
+  if (!contact) {
+    if (!x2) return false;
+    // A client who paid by Booster (a payment Diva marked by hand, 24.12 14:58) while the portal does not know the
+    // phone: the whole path of a paying client — the menus, every button, the materials, a question to Diva — not
+    // only the site's status. The contact carries no portal client; the steps that need one fall to Diva.
+    const paid = clientModeOn ? await boosterPayingLead(from) : null;
+    if (!paid) return routeX2({ businessId: biz.id, from, message, profileName });
+    contact = { name: profileName ?? paid.name ?? null, clients: [], booster: { status: paid.status, business: paid.business ?? null } };
+  }
   // A client, but client mode is off: leads, as before — on the express business, Lizi of the express.
   if (!clientModeOn && x2 && (message?.type === 'interactive' || message?.type === 'button')) {
     // …and a tap under "הסקיצות מוכנות" still reaches Booster (x2-sketch.js), as with client mode on.

@@ -715,6 +715,10 @@ export const X2_MATERIALS_PROMPT = {
   texts: ['שלחו לי כאן קישור לגוגל דרייב, לגוגל דוקס או קובץ PDF. מה שולחים?', VOICE_LINE].join('\n'),
   other: ['מה תרצו לשלוח?', VOICE_LINE].join('\n'),
 };
+// "שליחת חומרים" while the sketches are in the works (Diva in the chat, 24.12.2026 15:01, "כן, לאשר" — word for word).
+export const X2_MATERIALS_SKETCHING = 'אפשר לשלוח לי כאן לוגו, תמונות או טקסטים. הסקיצות כבר בעבודה, ולכן החומרים ייכנסו לאתר אחרי שתבחרו סקיצה.';
+// The out row of a materials prompt: the client's next message (a file, a photo, a text) is materials (handler.js).
+export const MATERIALS_TYPE = 'x2_materials_ask';
 export const X2_REQUEST_PROMPT = ['מה לשנות באתר?', VOICE_LINE].join('\n');
 // [חדש 20] "בקשת עדכון" (flowchart stage 15, approved 23.12 22:12). X2_REQUEST_PROMPT stays for "יש הערות" / "יש הערה".
 export const X2_UPDATE_ASK = 'מה לשנות באתר? כתבו לי כאן, עד 5 שינויים בבקשה.';

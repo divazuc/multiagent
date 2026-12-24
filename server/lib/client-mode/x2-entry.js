@@ -97,6 +97,13 @@ export const wantsEdit = (text) => EDIT_RE.test(String(text ?? '')) && !NOT_RESU
 
 // Booster statuses after payment (stage 3 on): Lizi answers with the site's status, never the questionnaire.
 export const PAID_STATUSES = new Set(['x2_paid', 'x2_sketching', 'x2_sketch_review', 'x2_sketches_sent', 'x2_revisions', 'x2_building', 'x2_live']);
+// A client still served after paying (Booster's X2_CANCELLABLE): the paid stages, plus a failed monthly charge and a
+// site that went down (matrix 24.12: both got the welcome and the questionnaire like a new lead).
+export const PAYING_STATUSES = new Set([...PAID_STATUSES, 'x2_payment_failed', 'x2_down']);
+// Booster says this lead is a paying client: a paying status, or Booster's paid_at (any status but the purge, as the
+// guard of 24.12 12:53 read it).
+export const payingLead = (lead) => Boolean(lead?.status) && lead.status !== 'x2_purged'
+  && (PAYING_STATUSES.has(lead.status) || Boolean(lead.paidAt));
 const COMPLETE_STATUSES = new Set(['x2_materials_done', 'x2_checkout']);
 // Where the lead stopped, from Booster's lead (null = not known → the questionnaire link and a code, which is always
 // right: the questionnaire opens on the screen the lead stopped at, and its summary leads to the payment).
@@ -235,10 +242,13 @@ export async function claimsX2({ businessId, from, message }, { lookupLead } = {
 
 // Asks the portal for a code and sends it in the login_code template.
 // Returns 'sent' | 'limited' | 'failed'.
-async function sendCode({ businessId, from, phone, name, pkg, campaign }, out) {
+// before(): sent only once the portal gave a code — the link message that says "the code comes in the next message"
+// never goes out when no code will follow (the 4th code in an hour, real environment 24.12: 429 after the promise).
+async function sendCode({ businessId, from, phone, name, pkg, campaign }, out, before = null) {
   try {
     const r = await (deps.requestCode ?? requestCode)({ phone, name, pkg, campaign });
     if (r.limited) return 'limited';
+    if (before) await before();
     const sent = await out.sendCode({ to: from, code: r.code, businessId });
     if (sent?.error || !sent) throw new Error('template send failed');
     return 'sent';
@@ -301,10 +311,13 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   const codeGapOk = !row.last_code_at || now - Date.parse(row.last_code_at) >= CODE_GAP_MS;
   const who = `${name ?? 'ליד חדש'} (${phone})`;
 
-  const codeFlow = async () => {
+  const codeFlow = async (first = null) => {
+    let ran = false;
+    const before = first && (async () => { if (ran) return; ran = true; await first(); });
     row.last_code_at = iso;
     await save(); // before the portal call: a parallel message sees the gap at once
-    const r = await sendCode({ businessId, from, phone, name, pkg: row.pkg, campaign: row.campaign }, out);
+    const r = await sendCode({ businessId, from, phone, name, pkg: row.pkg, campaign: row.campaign }, out, before);
+    if (r === 'failed' && before) await before(); // the link still goes out; the code is Diva's (her line below)
     if (r === 'limited') await out.sendButtons({ to: from, text: X2_CODE_WAIT, buttons: RESEND_BUTTONS, businessId });
     if (r === 'failed') {
       await out.sendText({ to: from, text: X2_UNSURE, businessId });
@@ -439,13 +452,13 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       }
       if (readable) { leadRead = true; leadNow = paidLead; }
     }
-    const isPaid = Boolean(paidLead) && paidLead.status !== 'x2_purged' && (placeOf(paidLead) === 'paid' || Boolean(paidLead.paidAt));
+    const isPaid = payingLead(paidLead);
     if (isPaid) {
       let state = null;
       try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }
       // The portal has no state for this phone (not a contact, or down): the answer comes from Booster's status, and Diva
       // gets one line (not on every message) — the portal should know a paying client.
-      const portalState = Boolean(state && (state.stage ?? stageOf(state.status)));
+      const portalState = Boolean(state && state.source !== 'booster' && (state.stage ?? stageOf(state.status)));
       if (!portalState) state = { status: paidLead.status };
       if (state.stage ?? stageOf(state.status)) {
         if (!portalState && !(row.last_unsure_at && now - Date.parse(row.last_unsure_at) < UNSURE_GAP_MS)) {
@@ -649,14 +662,20 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     if (place === 'purged') { row.created_at = iso; row.extended_at = null; }
   }
   if (wantsCode) {
-    if (!codeGapOk) { await save(); return 'quiet'; } // a code is already on its way
+    // A code is already on its way. A second TAP inside the minute (buttons 24.12: no answer at all) → the link with
+    // the approved "the code is in the previous message", no second code; typed messages in a burst stay quiet.
+    if (!codeGapOk) {
+      await save();
+      if (!tap) return 'quiet';
+      await out.sendButtons({ to: from, text: x2Resume({ link, newCode: false }), buttons: RESEND_BUTTONS, businessId });
+      return 'resume';
+    }
     // "כן, לשלוח קישור" → [חדש 3] (the link opens the summary, and from there the payment); anything else → [חדש 30].
     const t = tap === 'x2:paylink' ? x2PayLink({ link }) : x2Resume({ link, newCode: true });
     row.unclear_count = 0;
     // [חדש 11]: the payment link went out — half an hour without a payment, one reminder (x2-paycheck.js). Once only.
     if (tap === 'x2:paylink' && !session?.pay_left_at) row.pay_link_at = iso;
-    await out.sendButtons({ to: from, text: t, buttons: RESEND_BUTTONS, businessId });
-    const r = await codeFlow();
+    const r = await codeFlow(() => out.sendButtons({ to: from, text: t, buttons: RESEND_BUTTONS, businessId }));
     return r === 'sent' ? 'code' : r;
   }
 

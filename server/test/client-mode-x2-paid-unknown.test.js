@@ -1,0 +1,303 @@
+// A client who paid by Booster (Diva's hand mark) while the portal does not know the phone (Diva's live check, 24.12.2026
+// 14:54–14:58, real environment: every button and every input got only the site's status, a photo was lost):
+// the whole path of a paying client — the menus, every button, the materials, a question to Diva.
+// Also: materials while the sketches are in the works (Diva 24.12 15:01, her wording word for word), a double tap
+// answered once, "לא, להמשיך" of a paying client, and the code that is promised only when the portal gives one.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+
+process.env.SUPABASE_URL = 'http://supabase.invalid';
+process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
+
+const gate = await import('../lib/client-mode/gate.js');
+const x2 = await import('../lib/client-mode/x2-entry.js');
+const menus = await import('../lib/client-mode/x2-menus.js');
+const h = await import('../lib/client-mode/handler.js');
+const texts = await import('../lib/client-mode/x2-texts.js');
+const sketch = await import('../lib/client-mode/x2-sketch.js');
+const optout = await import('../lib/client-mode/x2-optout.js');
+
+const BIZ = 'biz-x2';
+const PNID = 'pnid-x2';
+const FROM = '972528250088'; // Diva's own number — the only phone tests may use
+const tap = (id, title = id) => ({ id: crypto.randomUUID(), type: 'interactive', interactive: { type: 'button_reply', button_reply: { id, title } } });
+const txt = (body) => ({ id: crypto.randomUUID(), type: 'text', text: { body } });
+
+function gateWorld({ lead, contact = null, clientMode = true } = {}) {
+  process.env.LIZI_X2 = 'on';
+  process.env.LIZI_X2_BUSINESS_ID = BIZ;
+  process.env.LIZI_X2_MENUS = 'on';
+  const turns = [];
+  const x2Turns = [];
+  const menuCalls = [];
+  gate._clearCacheForTest();
+  gate._setDbForTest({
+    async getBusinessByPhoneNumberId() { return { id: BIZ }; },
+    async isClientModeEnabled() { return clientMode; },
+    async saveClientMessage() {},
+  });
+  gate._setPortalLookupForTest(async () => contact);
+  gate._setBoosterLookupForTest(async () => lead);
+  gate._setStanddownForTest(async () => false);
+  gate._setHandlerForTest(async (a) => { turns.push(a); });
+  gate._setX2HandlerForTest(async (a) => { x2Turns.push(a); });
+  gate._setMenuForTest(async (a) => { menuCalls.push(a); return null; });
+  gate._setChangeNotesForTest(async () => false);
+  gate._setConfirmWaitForTest(async () => false);
+  gate._setPaidOptOutForTest(async () => false);
+  gate._setX2TapForTest(async () => false);
+  return { turns, x2Turns, menuCalls, say: (m, now = Date.now()) => gate.routeClientMessage({ phoneNumberId: PNID, from: FROM, message: m, profileName: 'דיוה' }, now) };
+}
+
+// ── the gate ────────────────────────────────────────────────────────────────
+for (const lead of [
+  { status: 'x2_paid' }, { status: 'x2_sketch_review' }, { status: 'x2_sketches_sent' }, { status: 'x2_live' },
+  { status: 'x2_payment_failed' }, { status: 'x2_down' }, { status: 'x2_checkout', paidAt: '2026-12-24T10:00:00Z' },
+]) {
+  test(`paid by Booster (${lead.status}${lead.paidAt ? ' + paid_at' : ''}), portal does not know → the client path, not Lizi of the express`, async () => {
+    const w = gateWorld({ lead: { ...lead, business: 'עסק בדיקה PWTEST' } });
+    assert.equal(await w.say(txt('יש לי שאלה על הדומיין')), true);
+    assert.equal(w.x2Turns.length, 0);
+    assert.equal(w.turns.length, 1);
+    assert.deepEqual(w.turns[0].contact.clients, []);
+    assert.equal(w.turns[0].contact.booster.status, lead.status);
+    // a menu tap reaches the paid menus
+    await w.say(tap('x2m:materials', 'שליחת חומרים'));
+    assert.equal(w.menuCalls.filter((a) => a.message?.interactive?.button_reply?.id === 'x2m:materials').length, 1);
+  });
+}
+
+for (const status of ['x2_contacted', 'x2_filling', 'x2_checkout', 'x2_purged']) {
+  test(`not paid (${status}), portal does not know → Lizi of the express, as before`, async () => {
+    const w = gateWorld({ lead: { status } });
+    await w.say(txt('היי'));
+    assert.equal(w.x2Turns.length, 1);
+    assert.equal(w.turns.length, 0);
+  });
+}
+
+test('client mode off: a paid lead the portal does not know stays with the express guard (the site status)', async () => {
+  const w = gateWorld({ lead: { status: 'x2_paid' }, clientMode: false });
+  await w.say(txt('היי'));
+  assert.equal(w.x2Turns.length, 1);
+  assert.equal(w.turns.length, 0);
+});
+
+test('a double tap: the same button under the same message inside 10 seconds is answered once', async () => {
+  const w = gateWorld({ lead: { status: 'x2_live' } });
+  const t0 = Date.parse('2026-12-24T12:00:00Z');
+  const m = tap('x2m:request', 'בקשת עדכון');
+  await w.say(m, t0);
+  await w.say({ ...m, id: crypto.randomUUID() }, t0 + 2_000);
+  assert.equal(w.menuCalls.length, 1);
+  await w.say({ ...m, id: crypto.randomUUID() }, t0 + 2_000 + gate.TAP_REPEAT_MS + 1);
+  assert.equal(w.menuCalls.length, 2);
+  // another button right after is not a repeat
+  await w.say(tap('x2m:materials'), t0 + 2_000 + gate.TAP_REPEAT_MS + 2);
+  assert.equal(w.menuCalls.length, 3);
+});
+
+// ── the menus: Booster's state when the portal has none ─────────────────────
+function menuWorld({ portalState = null, lead = null } = {}) {
+  const sent = [];
+  const saved = [];
+  const notes = [];
+  menus._setDepsForTest({
+    fetchXState: async () => portalState,
+    lookupLead: async () => lead,
+    io: {
+      async sendText({ text }) { sent.push({ text }); return { messages: [{ id: 'w1' }] }; },
+      async sendButtons({ text, buttons }) { sent.push({ text, buttons }); return { messages: [{ id: 'w1' }] }; },
+      async sendList({ text, rows }) { sent.push({ text, rows }); return { messages: [{ id: 'w1' }] }; },
+      async notify(kind, text) { notes.push(text); },
+      async saveOut(row) { saved.push(row); },
+    },
+  });
+  process.env.LIZI_X2_MENUS = 'on';
+  return { sent, saved, notes };
+}
+const listTap = (id) => ({ type: 'interactive', interactive: { type: 'list_reply', list_reply: { id, title: '' } } });
+
+test('expressState: the portal has none, Booster has a paying client → Booster\'s status (source booster); not paying → null', async () => {
+  menuWorld({ lead: { status: 'x2_sketch_review', business: 'עסק בדיקה PWTEST' } });
+  const st = await menus.expressState(FROM);
+  assert.equal(st.status, 'x2_sketch_review');
+  assert.equal(st.source, 'booster');
+  menuWorld({ lead: { status: 'x2_filling' } });
+  assert.equal(await menus.expressState(FROM), null);
+  menuWorld({ portalState: { status: 'x2_live', stage: 6 }, lead: { status: 'x2_sketch_review' } });
+  assert.equal((await menus.expressState(FROM)).status, 'x2_live'); // the portal wins when it knows
+});
+
+for (const status of ['x2_paid', 'x2_sketching', 'x2_sketch_review']) {
+  test(`"שליחת חומרים" while the sketches are in the works (${status}) → Diva's wording word for word, kept as a materials prompt`, async () => {
+    const w = menuWorld({ lead: { status } });
+    const r = await menus.handlePaidMenu({ businessId: BIZ, from: FROM, contact: { clients: [] }, message: listTap('x2m:materials'), text: null });
+    assert.equal(r.done, 'materials');
+    assert.equal(w.sent[0].text, 'אפשר לשלוח לי כאן לוגו, תמונות או טקסטים. הסקיצות כבר בעבודה, ולכן החומרים ייכנסו לאתר אחרי שתבחרו סקיצה.');
+    assert.equal(w.saved[0].message_type, texts.MATERIALS_TYPE);
+  });
+}
+
+test('"שליחת חומרים" after the sketches (live) → the materials list, as before', async () => {
+  const w = menuWorld({ portalState: { status: 'x2_live', stage: 6 } });
+  await menus.handlePaidMenu({ businessId: BIZ, from: FROM, contact: { clients: [] }, message: listTap('x2m:materials'), text: null });
+  assert.deepEqual(w.sent[0].rows, texts.MENU_MATERIALS);
+});
+
+test('a client the portal does not know: "תפריט", "מה מצב האתר" and "בקשת עדכון" answer from Booster\'s status', async () => {
+  const w = menuWorld({ lead: { status: 'x2_live', business: 'עסק בדיקה PWTEST' } });
+  const c = { clients: [], booster: { status: 'x2_live' } };
+  assert.equal((await menus.handlePaidMenu({ businessId: BIZ, from: FROM, contact: c, message: txt('תפריט'), text: 'תפריט' })).done, 'menu');
+  assert.equal((await menus.handlePaidMenu({ businessId: BIZ, from: FROM, contact: c, message: listTap('x2m:status'), text: null })).done, 'status');
+  assert.equal((await menus.handlePaidMenu({ businessId: BIZ, from: FROM, contact: c, message: listTap('x2m:request'), text: null })).done, 'request');
+  assert.equal(w.sent[2].text, texts.X2_UPDATE_ASK);
+  // the next charge is only in the portal's state → Diva, never a guess
+  assert.equal((await menus.handlePaidMenu({ businessId: BIZ, from: FROM, contact: c, message: listTap('x2m:bill:next'), text: null })).done, 'unsure');
+  assert.equal(w.notes.length, 1);
+});
+
+// ── the turn: materials to Booster, a question to Diva ──────────────────────
+const at = (msAgo) => new Date(Date.now() - msAgo).toISOString();
+function turnWorld({ rows, materials = async () => ({ ok: true }), question = async () => ({ ok: true }), stage = 3 }) {
+  process.env.LIZI_X2 = 'on';
+  process.env.LIZI_X2_BUSINESS_ID = BIZ;
+  const sent = [];
+  const toBooster = [];
+  const questions = [];
+  const tg = [];
+  h._setDbForTest({ async recentRows() { return rows; }, async requestOfSent() { return null; }, async saveOut() {}, async saveMedia() {} });
+  h._setDepsForTest({
+    standdown: async () => false,
+    shadow: { isShadow: async () => false },
+    send: async (m) => { sent.push(m); return { messages: [{ id: 'w2' }] }; },
+    sendButtons: async (m) => { sent.push(m); return { messages: [{ id: 'w2' }] }; },
+    sendTelegram: async (t) => { tg.push(t); return true; },
+    media: { token: async () => 'tok', download: async () => ({ bytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), size: 7, mime: 'image/jpeg' }) },
+    menus: { menusOn: () => true, expressState: async () => ({ status: stage === 3 ? 'x2_sketch_review' : 'x2_live', stage, source: 'booster' }) },
+    lastQuestion: { openQuestionOf: () => null, answeredByText: () => false },
+    materials: async (a) => { toBooster.push(a); return materials(a); },
+    question: async (a) => { questions.push(a); return question(a); },
+    agent: async () => { throw new Error('the agent must not answer here'); },
+  });
+  return { sent, toBooster, questions, tg };
+}
+const outPrompt = (msAgo) => ({ direction: 'out', message_type: texts.MATERIALS_TYPE, sent_text: texts.X2_MATERIALS_SKETCHING, text: texts.X2_MATERIALS_SKETCHING, created_at: at(msAgo) });
+const inImage = (msAgo, extra = {}) => ({ id: 7, direction: 'in', handled: 'client_mode', message_type: 'image', text: null, wa_message_id: 'wamid.IMG', media: [{ type: 'image', id: 'm-1', mime: 'image/jpeg' }], created_at: at(msAgo), ...extra });
+const bc = { name: 'דיוה', clients: [], booster: { status: 'x2_sketch_review' } };
+
+test('Diva\'s case: "שליחת חומרים" → a photo → kept in the client\'s materials in Booster, the approved "העברתי לדיוה"', async () => {
+  const w = turnWorld({ rows: [outPrompt(5_000), inImage(1_000)] });
+  const reply = await h.answerTurn({ businessId: BIZ, from: FROM, contact: bc });
+  assert.equal(reply, sketch.SKETCH_FAILED);
+  assert.equal(w.toBooster.length, 1);
+  assert.equal(w.toBooster[0].kind, 'image');
+  assert.equal(w.toBooster[0].messageId, 'wamid.IMG');
+  assert.ok(w.toBooster[0].file.bytes.length > 0);
+  assert.equal(w.tg.length, 0);
+});
+
+test('materials Booster could not keep (the route is missing) → one line to Diva with what was sent', async () => {
+  const w = turnWorld({ rows: [outPrompt(5_000), inImage(1_000)], materials: async () => ({ ok: false, error: 'http_404' }) });
+  const reply = await h.answerTurn({ businessId: BIZ, from: FROM, contact: bc });
+  assert.equal(reply, sketch.SKETCH_FAILED);
+  assert.equal(w.tg.length, 1);
+  assert.match(w.tg[0], /חומרים/);
+  assert.match(w.tg[0], /תמונה/);
+});
+
+test('a photo alone while the sketches are in the works (no prompt) is materials too; a text after the prompt as well', async () => {
+  let w = turnWorld({ rows: [inImage(1_000)] });
+  await h.answerTurn({ businessId: BIZ, from: FROM, contact: bc });
+  assert.equal(w.toBooster.length, 1);
+  w = turnWorld({ rows: [outPrompt(5_000), { direction: 'in', handled: 'client_mode', message_type: 'text', text: 'הסלוגן: הכי טעים בעיר', wa_message_id: 'wamid.T', created_at: at(1_000) }] });
+  await h.answerTurn({ businessId: BIZ, from: FROM, contact: bc });
+  assert.equal(w.toBooster[0].kind, 'text');
+  assert.equal(w.toBooster[0].text, 'הסלוגן: הכי טעים בעיר');
+});
+
+test('a client the portal does not know asks a question → it reaches Diva with its words (Booster keeps it, else a line)', async () => {
+  let w = turnWorld({ rows: [{ direction: 'in', handled: 'client_mode', message_type: 'text', text: 'אפשר להוסיף עמוד צור קשר?', wa_message_id: 'wamid.Q', created_at: at(1_000) }], stage: 6 });
+  const reply = await h.answerTurn({ businessId: BIZ, from: FROM, contact: { ...bc, booster: { status: 'x2_live' } } });
+  assert.ok(reply);
+  assert.equal(w.questions.length, 1);
+  assert.match(w.questions[0].text, /עמוד צור קשר/);
+  assert.equal(w.tg.length, 0);
+  w = turnWorld({ rows: [{ direction: 'in', handled: 'client_mode', message_type: 'text', text: 'אפשר להוסיף עמוד צור קשר?', created_at: at(1_000) }], stage: 6, question: async () => ({ ok: false, error: 'http_404' }) });
+  await h.answerTurn({ businessId: BIZ, from: FROM, contact: { ...bc, booster: { status: 'x2_live' } } });
+  assert.equal(w.tg.length, 1);
+  assert.match(w.tg[0], /עמוד צור קשר/);
+});
+
+// ── "לא, להמשיך" from a paying client ───────────────────────────────────────
+test('"לא, להמשיך" (an old lead message) from a paying client → back to the client\'s point, never the lead\'s stage', async () => {
+  const sent = [];
+  optout._setDepsForTest({
+    menus: { menusOn: () => false },
+    lastQuestion: { openQuestionOf: () => null, KEEP_MS: 1 },
+    io: {
+      async sendText({ text }) { sent.push(text); }, async sendButtons({ text }) { sent.push(text); },
+      async resend() {}, async notify() {}, async standdown() { return false; },
+      async lookupLead() { return { status: 'x2_sketches_sent' }; }, async session() { return null; },
+    },
+  });
+  assert.equal(await optout.handlePaidOptOut({ businessId: BIZ, from: FROM, message: tap('x2:optno', 'לא, להמשיך') }), true);
+  assert.deepEqual(sent, [texts.X2_WAIT_OK]);
+  optout._setDepsForTest({
+    io: { async lookupLead() { return { status: 'x2_filling' }; }, async session() { return null; }, async standdown() { return false; } },
+  });
+  assert.equal(await optout.handlePaidOptOut({ businessId: BIZ, from: FROM, message: tap('x2:optno', 'לא, להמשיך') }), 'lead');
+});
+
+// ── the code: promised only when the portal gives one ───────────────────────
+function codeWorld({ limited }) {
+  const sessions = new Map();
+  const sent = [];
+  x2._setDbForTest({
+    async getSession(b, p) { return sessions.get(`${b}|${p}`) ?? null; },
+    async saveSession(row) { sessions.set(`${row.business_id}|${row.phone}`, { ...(sessions.get(`${row.business_id}|${row.phone}`) ?? {}), ...row }); },
+  });
+  let now = Date.parse('2026-12-24T10:00:00Z');
+  x2._setDepsForTest({
+    now: () => now,
+    env: { X2_QUESTIONNAIRE_URL: 'https://divazuc.com/express/questionnaire' },
+    lookupLead: async () => ({ status: 'x2_filling' }),
+    requestCode: async () => (limited ? { limited: true } : { code: '123456' }),
+    menus: { menusOn: () => false },
+    io: {
+      async sendText({ text }) { sent.push({ text }); return { messages: [{}] }; },
+      async sendButtons({ text }) { sent.push({ text }); return { messages: [{}] }; },
+      async sendCode({ code }) { sent.push({ code }); return { messages: [{}] }; },
+      async sendList({ text }) { sent.push({ text }); return { messages: [{}] }; },
+      async notify() {},
+    },
+  });
+  sessions.set(`${BIZ}|0528250088`, { business_id: BIZ, phone: '0528250088', created_at: new Date(now - 3600e3).toISOString(), welcome_sent_at: new Date(now - 3600e3).toISOString() });
+  return { sent, tick: (ms) => { now += ms; }, claim: { phone: '0528250088', x2: null, session: sessions.get(`${BIZ}|0528250088`) } };
+}
+
+test('the 4th code in an hour: no "the code comes in the next message" — only the approved wait message', async () => {
+  const w = codeWorld({ limited: true });
+  await x2.handleX2Message({ businessId: BIZ, from: FROM, message: tap('x2:code', 'לשלוח קוד חדש'), claim: w.claim });
+  assert.equal(w.sent.length, 1);
+  assert.equal(w.sent[0].text, texts.X2_CODE_WAIT);
+  assert.ok(!w.sent.some((m) => /בהודעה הבאה/.test(m.text ?? '')));
+});
+
+test('a code granted: the link first, then the code', async () => {
+  const w = codeWorld({ limited: false });
+  await x2.handleX2Message({ businessId: BIZ, from: FROM, message: tap('x2:code', 'לשלוח קוד חדש'), claim: w.claim });
+  assert.match(w.sent[0].text, /בהודעה הבאה/);
+  assert.equal(w.sent[1].code, '123456');
+});
+
+test('a second "לשלוח קוד חדש" inside the minute → the link with "the code is in the previous message", no silence, no code', async () => {
+  const w = codeWorld({ limited: false });
+  await x2.handleX2Message({ businessId: BIZ, from: FROM, message: tap('x2:code'), claim: w.claim });
+  w.tick(5_000);
+  const claim2 = { ...w.claim, session: { ...w.claim.session, last_code_at: new Date(Date.parse('2026-12-24T10:00:00Z')).toISOString() } };
+  await x2.handleX2Message({ businessId: BIZ, from: FROM, message: tap('x2:code'), claim: claim2 });
+  assert.equal(w.sent.at(-1).text, texts.x2Resume({ link: 'https://divazuc.com/express/questionnaire', newCode: false }));
+  assert.equal(w.sent.filter((m) => m.code).length, 1);
+});

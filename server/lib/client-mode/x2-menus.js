@@ -21,7 +21,7 @@ import { normalizeIlPhone } from '../booster-client.js';
 import {
   menuText, MENU_BUTTON, MENU_PREPAID, MENU_PAID, MENU_MATERIALS, MENU_BILLING, MENU_BUTTONS,
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_ASK, X2_MATERIALS_PROMPT, X2_UPDATE_ASK,
-  stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText, claimsPaid,
+  stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText, claimsPaid, X2_MATERIALS_SKETCHING, MATERIALS_TYPE,
 } from './x2-texts.js';
 import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_USED_TEXT, paidThrough, cancelText, CANCEL_BUTTONS } from './x2-cancel.js';
 
@@ -82,12 +82,28 @@ export async function fetchXState(phone, { fetchFn = fetch, env = process.env } 
   return state && typeof state === 'object' && typeof state.status === 'string' ? state : null;
 }
 
+async function boosterState(from) {
+  try {
+    const lead = await (deps.lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
+    const { payingLead } = await import('./x2-entry.js');
+    if (!payingLead(lead)) return null;
+    return { status: lead.status, paid_at: lead.paidAt ?? null, business_name: lead.business ?? null, source: 'booster' };
+  } catch (e) {
+    console.error('[x2-menus] booster state failed:', e.message);
+    return null;
+  }
+}
+
 export async function expressState(from, now = Date.now()) {
   const phone = normalizeIlPhone(from);
   if (!phone) return null;
   const hit = stateCache.get(phone);
   if (hit && now - hit.at < STATE_CACHE_MS) return hit.state;
-  const state = await (deps.fetchXState ?? fetchXState)(phone);
+  let state = await (deps.fetchXState ?? fetchXState)(phone);
+  // The portal has no state for this phone while Booster has it as a paying client (a payment marked by hand, 24.12
+  // 14:58): the state is Booster's status, marked source 'booster' — every menu works, and a fact only the portal's
+  // state holds (the next charge, the refund date) goes to Diva as an unknown.
+  if (!state) state = await boosterState(from);
   stateCache.set(phone, { at: now, state });
   if (stateCache.size > 5000) stateCache.delete(stateCache.keys().next().value);
   return state;
@@ -155,15 +171,15 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
   if (!state) return null;
   const out = await io();
   const who = `${contact?.clients?.[0]?.contact_name ?? contact?.name ?? 'לקוח'} (…${String(from).slice(-4)})`;
-  const record = (sent, t) => out.saveOut({
+  const record = (sent, t, type = 'text') => out.saveOut({
     business_id: businessId, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
-    message_type: 'text', text: t, sent_text: t, client_refs: contact?.clients ?? null, handled: 'client_mode',
+    message_type: type, text: t, sent_text: t, client_refs: contact?.clients ?? null, handled: 'client_mode',
   }).catch((e) => console.error('[x2-menus] saving the answer failed:', e.message));
-  const send = async (t, buttons) => {
+  const send = async (t, buttons, type) => {
     const sent = await (buttons
       ? out.sendButtons({ to: from, text: t, buttons, businessId })
       : out.sendText({ to: from, text: t, businessId }));
-    await record(sent, t);
+    await record(sent, t, type);
   };
   const unsure = async (what) => {
     await send(X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS);
@@ -183,9 +199,16 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
       if (!(state.stage ?? stageOf(state.status))) return unsure('את מצב ההזמנה');
       await send(paidStatusText(state, { business: contact?.clients?.[0]?.client_name ?? null }), [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood]);
       return { handled: true, done: 'status' };
-    case 'x2m:materials': return list(MENU_MATERIALS);
+    case 'x2m:materials':
+      // The sketches in the works (stage 3, Diva 24.12 15:01): her wording, word for word; what the client sends next is
+      // kept in the client's materials in Booster (handler.js, MATERIALS_TYPE) and joins the site after the choice.
+      if ((state.stage ?? stageOf(state.status)) === 3) {
+        await send(X2_MATERIALS_SKETCHING, null, MATERIALS_TYPE);
+        return { handled: true, done: 'materials' };
+      }
+      return list(MENU_MATERIALS);
     case 'x2m:mat:logo': case 'x2m:mat:photos': case 'x2m:mat:texts': case 'x2m:mat:other':
-      await send(X2_MATERIALS_PROMPT[tap.split(':')[2]]);
+      await send(X2_MATERIALS_PROMPT[tap.split(':')[2]], null, MATERIALS_TYPE);
       return { handled: true, done: 'materials' };
     case 'x2m:request':
       await send(X2_UPDATE_ASK); // [חדש 20]
