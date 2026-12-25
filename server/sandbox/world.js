@@ -16,6 +16,7 @@
 // guard.install() must have run first (run.mjs does it; tests import ./setup.js).
 
 import crypto from 'node:crypto';
+import { LIVE_DB, LIVE_ENV, LIVE_UNSET } from './live-switches.js';
 import { memDb } from './memdb.js';
 import { ONLY_PHONE } from './guard.js';
 import { x2Outbound } from '../lib/client-mode/x2-texts.js';
@@ -67,7 +68,7 @@ async function load() {
 }
 
 export async function createWorld({
-  stage = 'new', lead, contact, xState = null, clientMode = true, shadowMode = false, start = Date.now(),
+  stage = 'new', lead, contact, xState = null, clientMode = LIVE_DB.client_mode_enabled, shadowMode = LIVE_DB.client_shadow, start = Date.now(),
   env: envExtra = {}, agent = null, portalTools = null, quietMs = 20, transcript = null,
 } = {}) {
   const m = await load();
@@ -92,7 +93,9 @@ export async function createWorld({
   const failIf = (svc) => { if (fail[svc]) throw FAIL_ERR[fail[svc]](); };
 
   // ── env the bot's switches read (fake secrets stay from guard.install) ──
-  Object.assign(process.env, { LIZI_X2: 'on', LIZI_X2_BUSINESS_ID: BIZ, X2_QUESTIONNAIRE_URL: QUESTIONNAIRE_URL }, envExtra);
+  // The live switches by default (sandbox/live-switches.js, task b7c3e912); a case's own env wins.
+  for (const k of LIVE_UNSET) if (!(k in envExtra) && k !== 'PORTAL_URL') delete process.env[k]; // PORTAL_URL: the guard's fake host
+  Object.assign(process.env, LIVE_ENV, { LIZI_X2_BUSINESS_ID: BIZ, X2_QUESTIONNAIRE_URL: QUESTIONNAIRE_URL }, envExtra);
   const env = { ...process.env };
 
   // ── one database ──

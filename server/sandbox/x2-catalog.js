@@ -1,3 +1,4 @@
+import { LIVE_ENV } from './live-switches.js';
 // What the express cases must cover (task "ליזי בוחן 2", 23.12): every button id of the mapping
 // (אפיונים/2026-12-22-מיפוי-אקספרס-הודעות-כפתורים.md §3) and every row × message type of its table (§5),
 // plus the shared pieces of the cases (sandbox/cases/x2-*.js). sandbox/coverage.mjs fails when an id or a
@@ -119,11 +120,8 @@ export const FLOW = {
 export const ASK_AT = ['x2Welcome', 'x2Resume / X2_CODE_WAIT', 'x2Extended', 'x2_materials_daily', 'x2_pay_reminder', 'x2_purge_d7/d5', 'x2_materials_done', 'MENU_PREPAID', 'MENU_PAID', 'prepaidStatusText'];
 
 // ── shared pieces of the cases ──
-// Every express switch on, the approved templates listed (as in Railway after 17.12).
-export const ON = {
-  LIZI_X2_MENUS: 'on', LIZI_X2_FAQ: 'on', LIZI_X2_REMINDERS: 'on', LIZI_X2_CANCEL: 'on', LIZI_X2_ADDONS: 'on', LIZI_X2_REQUESTS: 'on',
-  LIZI_X2_TEMPLATES: 'x2_materials_reminder,x2_materials_reminder_2,x2_pay_reminder,x2_purge_d7,x2_purge_d5,x2_purge_d1,x2_purge_d1_final,x2_materials_done,x2_paid,x2_paid_confirm,x2_sketches_ready,x2_change_ready,x2_change_live',
-};
+// The live switches (sandbox/live-switches.js, task b7c3e912): every express switch on, Railway's template list.
+export const ON = { ...LIVE_ENV };
 export const W = (extra = {}) => ({ env: ON, ...extra });
 export const MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
 export const LINK = 'https://divazuc.com/express/questionnaire';

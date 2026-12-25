@@ -7,6 +7,7 @@
 //
 // Import nothing of the bot before startLizi(): some modules read process.env when they load.
 import crypto from 'node:crypto';
+import { LIVE_DB, LIVE_ENV, LIVE_UNSET } from '../live-switches.js';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import fs from 'node:fs';
@@ -16,7 +17,9 @@ import { BOOSTER_DIR, EGRESS_LOG, LIZI_CODE, PHONE, PORTS, SECRET_NAME, URLS, is
 const FROM = '972528250088'; // Diva's own number, as Meta sends it
 const PNID = 'real-sandbox-pnid';
 
-export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', verbose = !!process.env.REAL_VERBOSE, env: extraEnv = {} } = {}) {
+// The live switches by default (sandbox/live-switches.js, task b7c3e912): REAL_SHADOW / REAL_CLIENT_MODE = on|off override.
+export async function startLizi({ shadow = process.env.REAL_SHADOW ? process.env.REAL_SHADOW === 'on' : LIVE_DB.client_shadow,
+  clientMode = process.env.REAL_CLIENT_MODE ? process.env.REAL_CLIENT_MODE === 'on' : LIVE_DB.client_mode_enabled, verbose = !!process.env.REAL_VERBOSE, env: extraEnv = {} } = {}) {
   const state = readState();
   if (!state?.pids?.booster) throw new Error('real environment is not up — run sandbox/real/up.mjs');
   const S = state.secrets;
@@ -42,6 +45,7 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
   const dbInfo = await db.up({ fetchFn: nativeFetch });
   process.on('exit', () => db.down({ quiet: true })); // also on a crash: her DB never outlives the run
   const BIZ = crypto.randomUUID();
+  for (const k of LIVE_UNSET) if (!(k in extraEnv)) delete process.env[k]; // set again below where this stack needs it
   Object.assign(process.env, {
     SUPABASE_URL: 'http://db.lizi.invalid', SUPABASE_SERVICE_KEY: dbInfo.serviceKey, SUPABASE_ANON_KEY: dbInfo.serviceKey,
     PORTAL_URL: URLS.portal, BOT_SECRET: S.botSecret,
@@ -51,8 +55,7 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
     TELEGRAM_BOT_TOKEN: 'local-fake-telegram-token', TELEGRAM_CHAT_ID: '1',
     ANTHROPIC_API_KEY: modelKey ?? 'local-fake-anthropic-key', // mocked below unless REAL_MODEL=on
     DIVAZ_BUSINESS_ID: BIZ, STUDIO_AUTH_REQUIRED: 'true', ADMIN_API_KEY: S.adminKey, CRON_SECRET: S.cronSecret,
-    LIZI_X2: 'on', LIZI_X2_BUSINESS_ID: BIZ, LIZI_X2_REMINDERS: 'on', LIZI_X2_MENUS: 'on', LIZI_X2_REQUESTS: 'on',
-    LIZI_X2_ADDONS: 'on', LIZI_X2_CANCEL: 'on', LIZI_X2_TEMPLATES: 'all', LIZI_BOOSTER_NOTIFY: 'on',
+    ...LIVE_ENV, LIZI_X2_BUSINESS_ID: BIZ,
     ...extraEnv,
   });
 
@@ -137,7 +140,7 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
   // ── 3. Diva's business, as the switches expect it ─────────────────────────
   const { psql } = dbInfo;
   psql(`insert into businesses (id, name, status, wa_phone_number_id) values ('${BIZ}', 'דיוה אוסט בניית אתרים', 'active', '${PNID}');
-        insert into business_profiles (business_id, client_mode_enabled, client_shadow) values ('${BIZ}', true, ${shadow});`);
+        insert into business_profiles (business_id, client_mode_enabled, client_shadow) values ('${BIZ}', ${clientMode}, ${shadow});`);
 
   // ── 4. boot index.js ──────────────────────────────────────────────────────
   const logs = [];
