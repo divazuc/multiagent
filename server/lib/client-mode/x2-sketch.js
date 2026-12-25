@@ -133,8 +133,9 @@ async function io() {
 async function portalOf(contact, phone) {
   if (deps.portal) return deps.portal;
   const { makePortalTools } = await import('./portal-tools.js');
-  const c = contact.clients[0];
-  return makePortalTools({ phone, clientRef: c.client_ref, who: c.client_name ?? c.contact_name ?? 'לקוח' });
+  // A paying client the portal knows by phone only (no contact, task 31c2d903): the order goes by the phone alone.
+  const c = contact?.clients?.[0] ?? null;
+  return makePortalTools({ phone, clientRef: c?.client_ref ?? null, who: c?.client_name ?? c?.contact_name ?? contact?.name ?? 'לקוח' });
 }
 const saveDirection = async (args) => (deps.saveDirection ?? (await import('./x2-confirm.js')).saveDirection)(args);
 const toBooster = async (args) => (deps.sketch ?? (await import('../booster-client.js')).sketchX2Lead)(args);
@@ -202,9 +203,12 @@ async function orderExtra(out, { businessId, from, contact, phone }) {
     await reply(out, { businessId, from, contact, text: SKETCH_FAILED });
     return 'extra_failed';
   };
-  // The order is for the ONE client of this chat (like handler.js); more than one, or none → Diva.
+  // The order is for the ONE client of this chat (like handler.js); more than one → Diva. None: a paying client the
+  // portal knows by phone only (Booster's card without a contact, task 31c2d903) orders by the phone — the portal finds
+  // the lead in x_state, and answers not_found (→ Diva) when it does not know the phone.
   const clients = contact?.clients ?? [];
-  if (clients.length !== 1 || !clients[0]?.client_ref) return toDiva(clients.length > 1 ? 'multiple_clients' : 'no_client');
+  if (clients.length > 1) return toDiva('multiple_clients');
+  if (clients.length === 1 ? !clients[0]?.client_ref : !contact?.booster) return toDiva('no_client');
   // No second order: an unreadable history goes to Diva rather than risk one.
   let before;
   try { before = await out.orderedExtra(businessId, from); } catch (e) {

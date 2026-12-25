@@ -27,6 +27,9 @@ export const REFUND_DAYS = 30;
 // The last moment of the full refund (ISO), or null when the state cannot tell.
 export function refundUntil(state) {
   if (state?.refund_used === true) return null;
+  // Booster's status alone (the portal has no state, x2-menus.js): whether the refund was used is not known — never a
+  // window from paid_at; the cancel and the refund questions go to Diva.
+  if (state?.source === 'booster') return null;
   if (state?.refund_until && !Number.isNaN(Date.parse(state.refund_until))) return new Date(state.refund_until).toISOString();
   if (state?.paid_at && !Number.isNaN(Date.parse(state.paid_at))) {
     return new Date(Date.parse(state.paid_at) + REFUND_DAYS * 24 * 3600 * 1000).toISOString();
@@ -115,6 +118,7 @@ export function refundLine(who, { until, paidAt = null, business = null, now = D
     '2. לזכות את העסקה (עסקאות ← ביטול עסקה).',
     [paidAt && dateText(paidAt) ? `תשלום ראשון: ${dateText(paidAt)}` : null, until ? `החזר מלא עד: ${dateText(until)}` : null].filter(Boolean).join(' · '),
     late ? `⚠️ האישור הגיע אחרי סוף תקופת ההחזר (${dateText(until)}). ללקוח נאמר שהבקשה עברה אלייך, בלי הבטחה להחזר.` : null,
+    !until ? '⚠️ ליזי לא יודעת אם הלקוח/ה עדיין בתוך 30 הימים או אם ההחזר כבר נוצל. כדאי לבדוק לפני ההחזר.' : null,
     'הלקוח/ה קיבל/ה: "החזר מלא על דמי המנוי יבוצע בתוך 14 יום... האתר יורד מהאוויר עם הביטול". אחרי ההחזר: לשלוח לו/ה הודעה, ולמחוק את מה שנבנה.',
   ].filter(Boolean).join('\n');
 }
@@ -166,7 +170,7 @@ export function refundAnswer(question, state, now = Date.now()) {
   const until = refundUntil(state);
   if (q.startsWith(QUESTION_START[0])) {
     // The refund question (asked inside the 30 days). Closed or used since → not covered.
-    if (state && (state.refund_used === true || inRefundWindow(until, now) === false)) return null;
+    if (state && (state.source === 'booster' || state.refund_used === true || inRefundWindow(until, now) === false)) return null;
     const by = until && inRefundWindow(until, now) ? `אפשר לקבל החזר מלא עד ${dateText(until)}. ` : '';
     return `${by}${REFUND_WHEN}\n\n${q}`;
   }

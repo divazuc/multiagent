@@ -228,7 +228,7 @@ export async function createWorld({
       async transcribe() { return state.transcript ?? null; },
     }),
   });
-  m.menus._setDepsForTest({ now: () => now, env, io: io('x2-menus'), fetchXState });
+  m.menus._setDepsForTest({ now: () => now, env, io: io('x2-menus'), fetchXState, lookupLead });
   m.taps?._setDepsForTest({
     now: () => now,
     io: io('x2-taps', {
@@ -318,6 +318,7 @@ export async function createWorld({
   m.handler._setDepsForTest({
     quietMs, send: rec('text', 'client-agent'), sendButtons: rec('buttons', 'client-agent'), sendTelegram: note('telegram'),
     tools: fake.tools,
+    question: questionLead,
     media: {
       async download() { return { bytes: Buffer.from('OggS-sandbox'), mime: 'audio/ogg' }; },
       async transcribe() { return state.transcript ?? null; },

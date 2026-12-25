@@ -321,3 +321,23 @@ test('refund_used: a regular cancel ([cancel] question, then "ההחזר כבר 
   assert.ok(used.do.some((d) => /rejoin/.test(d)));
   assert.ok(!book().do.some((d) => /rejoin/.test(d)));
 });
+
+// Mismatch lag-live-cancelled (real env 24.12): the subscription is already cancelled in Booster (x2_cancelled).
+test('already cancelled in Booster: the tool never asks again, an old yes records nothing and promises no refund — Diva gets one line', async () => {
+  const cancelled = { ...INSIDE, cancelled: true };
+  assert.equal(book(cancelled).refund.cancelled, true);
+  let p = portal();
+  script(toolUse('cancel_subscription', { words: 'לבטל את המנוי' }), text('לא אמור לצאת'));
+  let r = await run(p, { message: 'אנחנו רוצים לבטל את המנוי' }, book(cancelled));
+  assert.equal(r.reply, X2_UNKNOWN_MSG);
+  assert.equal(diva(p).length, 1);
+  assert.match(diva(p)[0].args.summary, /כבר מבוטל/);
+  p = portal();
+  script();
+  r = await run(p, { message: 'כן, לבטל ולקבל החזר', history: asked }, book(cancelled));
+  assert.equal(r.reply, X2_UNKNOWN_MSG);
+  assert.notEqual(r.reply, C.REFUND_YES_TEXT);
+  assert.equal(p.calls.filter((c) => c.tool === 'record_cancel').length, 0);
+  assert.equal(diva(p).length, 1);
+  assert.match(diva(p)[0].args.summary, /כבר מבוטל/);
+});

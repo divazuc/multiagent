@@ -45,5 +45,7 @@ alter table x2_sessions add column if not exists sketches_url text;
 alter table x2_sessions add column if not exists sketch_reminded_at timestamptz;
 alter table x2_sessions add column if not exists optout_ask_at timestamptz;
 alter table x2_sessions add column if not exists cancelled_at timestamptz;
+-- A client back after a cancel or a refund tapped "להתחיל מחדש" (Diva 24.12.2026 16:18): the new start, once.
+alter table x2_sessions add column if not exists rejoin_at timestamptz;
 
 commit;

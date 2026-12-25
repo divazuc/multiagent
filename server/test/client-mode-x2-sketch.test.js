@@ -165,6 +165,17 @@ test('"סקיצה נוספת ב-99 ₪" → an order in the portal at the price 
   assert.equal(s.saved[0].message_type, S.SKETCH_EXTRA_TYPE);
 });
 
+// Task 31c2d903: every express client after the payment is a client card in Booster without a portal contact; the
+// portal finds the lead by the phone (x_state) — the order goes as for a contact, never "no_client" to Diva.
+test('"סקיצה נוספת" from a paying client the portal knows by phone only → the same order, "הקישור בדרך"', async () => {
+  const s = withPortal();
+  const phoneOnly = { name: 'דיוה', clients: [], booster: { status: 'x2_sketches_sent' } };
+  assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact: phoneOnly, tap: 'x2s:extra', messageId: 'wamid.IN10' }), 'extra');
+  assert.deepEqual(s.portal, [['get_addons'], ['order_addon', { addon_key: 'extra_sketch', price_ils: 99 }]]);
+  assert.equal(s.notes.length, 0);
+  assert.equal(s.sent[0].text, S.SKETCH_EXTRA_ORDERED);
+});
+
 test('a second tap on "סקיצה נוספת" → "כבר הזמנתם", no second order', async () => {
   const s = withPortal({ before: true });
   assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:extra', messageId: 'wamid.IN9' }), 'extra_again');
@@ -182,6 +193,8 @@ test('the list or the portal fails → no order guessed: a line to Diva, the cli
     [{ throws: true }, /timeout/, 0],
     [{ before: 'down' }, /history_unavailable/, 0],
     [{ who: { clients: [...contact.clients, { client_ref: 'c-2', client_name: 'עוד עסק' }] } }, /multiple_clients/, 0],
+    [{ who: { clients: [] } }, /no_client/, 0], // neither a portal contact nor a paying client of Booster
+    [{ who: { clients: [], booster: { status: 'x2_sketches_sent' } }, order: { ok: false, error: 'not_found', status: 404 } }, /not_found/, 1], // the portal does not know the phone
   ]) {
     const s = withPortal(opts);
     const c = opts.who ?? contact;
@@ -228,6 +241,32 @@ test('answerTurn: the message after the changes question (text or a transcribed 
   assert.equal(await h.answerTurn({ businessId: BIZ, from: FROM, contact }), null);
   assert.equal(agent.length, 0);
   assert.deepEqual([got[0].note, got[0].messageId], ['להחליף את התמונה הראשית', 'wamid.IN7']);
+});
+
+// Real model round, x2_live (task 5a76afe3): an old "כן, לבטל ולקבל החזר" tapped while the changes question was open
+// became the list "סבב תיקונים 1 … 1. כן, לבטל ולקבל החזר". A tap is a button's title, never the client's own words.
+test('answerTurn: a tap of a button after the changes question is not the notes — the agent answers it', async () => {
+  const at = (ago) => new Date(Date.now() - ago).toISOString();
+  const agent = [];
+  const got = [];
+  h._setDbForTest({
+    async recentRows() {
+      return [
+        { direction: 'out', sent_text: S.sketchChosenText(1), message_type: S.SKETCH_NOTES_TYPE, created_at: at(60_000) },
+        { direction: 'in', text: 'כן, לבטל ולקבל החזר', message_type: 'interactive', handled: 'client_mode', wa_message_id: 'wamid.IN8', created_at: at(1_000) },
+      ];
+    },
+    async requestOfSent() { return null; },
+    async saveOut() {},
+  });
+  h._setDepsForTest({
+    standdown: async () => false, send: async () => ({}), agent: async (a) => { agent.push(a); return { reply: 'x' }; },
+    shadow: { isShadow: async () => false, recentCorrections: async () => [], withCorrections: (p) => p },
+    sketch: { SKETCH_NOTES_TYPE: S.SKETCH_NOTES_TYPE, recordSketchNotes: async (a) => { got.push(a); } },
+  });
+  await h.answerTurn({ businessId: BIZ, from: FROM, contact });
+  assert.equal(got.length, 0, 'not recorded as the sketch notes');
+  assert.equal(agent.length, 1, 'the agent answers the tap');
 });
 
 // ── The extra sketch's direction (spec 2026-12-23 §6) ───────────────────────

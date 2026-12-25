@@ -480,8 +480,9 @@ test('conversation: the portal is down → the welcome alone, and only on a code
   assert.deepEqual(w.sent.map((s) => s.kind), ['buttons']);
   assert.equal(w.notes.length, 0);
   await w.say(tap('x2:start', 'יאללה, מתחילים'));
-  assert.deepEqual(w.sent.map((s) => s.kind), ['buttons', 'buttons', 'text']);
-  assert.equal(w.sent[2].text, texts.X2_UNSURE);
+  // no link that says "the code comes in the next message" when no code will come (real environment 24.12)
+  assert.deepEqual(w.sent.map((s) => s.kind), ['buttons', 'text']);
+  assert.equal(w.sent[1].text, texts.X2_UNSURE);
   assert.match(w.notes[0].text, /קוד כניסה/);
 });
 
@@ -887,7 +888,7 @@ test('come back: "קוד חדש" a day later, the code long expired → the link
 
 test('come back: after payment → the site status (key status), no questionnaire link', async () => {
   const p = paysLater('x2_sketching');
-  const w = world({ lead: p.lead });
+  const w = world({ clientMode: false, lead: p.lead });
   menusMod._setDepsForTest({ fetchXState: async () => ({ status: 'x2_sketching', stage: 3, business_name: 'סטודיו בדיקה' }) });
   try {
     await welcomedYesterday(w);
@@ -902,7 +903,7 @@ test('come back: after payment → the site status (key status), no questionnair
 
 test('come back: after payment, the portal does not know the phone → the site status from Booster, no questionnaire', async () => {
   const p = paysLater('x2_paid');
-  const w = world({ lead: p.lead });
+  const w = world({ clientMode: false, lead: p.lead });
   menusMod._setDepsForTest({ fetchXState: async () => null });
   try {
     await welcomedYesterday(w);
@@ -983,7 +984,7 @@ test('paid claim: a lead that never reached the payment (questionnaire not compl
 
 test('paid claim: Booster has the payment → the site status, nothing pending', async () => {
   const p = paysLater('x2_paid');
-  const w = world({ lead: p.lead });
+  const w = world({ clientMode: false, lead: p.lead });
   menusMod._setDepsForTest({ fetchXState: async () => ({ status: 'x2_paid', stage: 3, business_name: 'סטודיו בדיקה' }) });
   try {
     await welcomedYesterday(w);
@@ -1078,7 +1079,7 @@ const FIRSTS = [
 
 for (const status of PAID_AFTER) {
   test(`paid by hand in Booster (${status}), portal does not know the phone → the site status, never the questionnaire or a payment`, async () => {
-    const w = world({ lead: { status } });
+    const w = world({ clientMode: false, lead: { status } });
     menusMod._setDepsForTest({ fetchXState: async () => null });
     try {
       seedPaidSession(w);
@@ -1099,7 +1100,7 @@ for (const status of PAID_AFTER) {
 }
 
 test('paid_at from Booster alone (a status that is not a paid one) → the site status, no questionnaire', async () => {
-  const w = world({ lead: { status: 'x2_checkout', paidAt: '2026-12-22T13:57:00Z' } });
+  const w = world({ clientMode: false, lead: { status: 'x2_checkout', paidAt: '2026-12-22T13:57:00Z' } });
   menusMod._setDepsForTest({ fetchXState: async () => ({ status: 'x2_paid', stage: 3 }) });
   try {
     seedPaidSession(w);

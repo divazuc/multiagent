@@ -343,3 +343,32 @@ test('voice: no transcript, the address question, or another last message → on
     assert.equal(w.buttons.length + w.sent.length + w.changes.length + w.sites.length + w.notes.length, 0);
   }
 });
+
+// Real-env path 24.12: "כן, להעלות" answered by x2-taps, then "היי" got "להעלות אותו לאוויר?" again.
+test('gate: a tap x2-taps answered closes its question — no "the question again" after it', async () => {
+  const lq = await import('../lib/client-mode/x2-last-question.js');
+  lq._clearForTest();
+  const env = { LIZI_X2: process.env.LIZI_X2, LIZI_X2_BUSINESS_ID: process.env.LIZI_X2_BUSINESS_ID };
+  process.env.LIZI_X2 = 'on';
+  process.env.LIZI_X2_BUSINESS_ID = BIZ;
+  gate._clearCacheForTest();
+  gate._setDbForTest({ async getBusinessByPhoneNumberId() { return { id: BIZ }; }, async isClientModeEnabled() { return false; }, async saveClientMessage() {} });
+  gate._setConfirmWaitForTest(async () => false);
+  gate._setPortalLookupForTest(async () => null);
+  gate._setX2TapForTest(async (a) => a.tap);
+  gate._setChangeNotesForTest(async () => false);
+  gate._setBoosterLookupForTest(async () => null);
+  gate._setX2HandlerForTest(async () => {});
+  const Q = { to: FROM, text: 'האתר מוכן. להעלות אותו לאוויר?', buttons: [{ id: 'x2w:up', title: 'כן, להעלות' }, { id: 'x2w:fix', title: 'יש לי תיקונים' }], businessId: BIZ };
+  lq.rememberQuestion(FROM, 'wamid.site', 'buttons', Q, Q.buttons.map((b) => b.id));
+  assert.ok(lq.openQuestionOf(BIZ, FROM));
+  try {
+    const m = { ...tapOf('x2w:up', 'כן, להעלות'), context: { id: 'wamid.site' } };
+    assert.equal(await gate.routeClientMessage({ phoneNumberId: 'pnid', from: FROM, message: m }), true);
+    assert.equal(lq.openQuestionOf(BIZ, FROM), null);
+  } finally {
+    gate._setX2TapForTest(null); gate._setChangeNotesForTest(null); gate._setX2HandlerForTest(null); gate._setBoosterLookupForTest(null);
+    gate._setConfirmWaitForTest(null); gate._setPortalLookupForTest(null); gate._setDbForTest(null); lq._clearForTest();
+    for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+});

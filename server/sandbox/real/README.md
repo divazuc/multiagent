@@ -1,0 +1,242 @@
+# The real environment: Lizi + Booster + portal, all local (task 5ed5c5ed)
+
+The tester (`sandbox/run.mjs`) and the full server (`sandbox/fullserver/run.mjs`) answer Booster and the portal with
+fakes. They missed the bug of 24.12 12:42 because the fake assumed the portal knows every client who paid. Here the
+two are the real code instead, from their live branch (`main`), each on its own local database, and Lizi really calls them.
+
+| Part | Runs as | Database | Code |
+|---|---|---|---|
+| Booster | `next dev` on `127.0.0.1:3061` | its local test DB (`npm run test-db:up`: Supabase in Docker, shared by every Booster worktree) | scratch clone of `divazuc/divaz-booster` |
+| Portal | `wrangler dev --local` on `127.0.0.1:3062` | local D1 (the repo's migrations) | scratch clone of `divazuc/portal_divdev` |
+| Lizi | `index.js` of this worktree, in the run's process, on `127.0.0.1:3063` | her own Postgres + PostgREST in Docker (`../fullserver/db.mjs`), new each run | this worktree |
+
+The clones live in `LIZI_REAL_DIR` (default: the OS temp folder + `lizi-real`). Use a scratch folder outside every
+project, never the projects' own folders. On Diva's machine: `LIZI_REAL_DIR=E:/hq/scratch/lizi-real` (same drive as
+the worktrees).
+
+## Start, prove, stop
+
+```
+cd server
+npm ci                                   # a fresh worktree has no node_modules
+set LIZI_REAL_DIR=E:/hq/scratch/lizi-real   (bash: export LIZI_REAL_DIR=…)
+node sandbox/real/up.mjs                 # clones (first time), npm ci, test DB, D1 migrations, starts both (~2 min the first time)
+node sandbox/real/hi.mjs                 # self-test + "היי" end to end (3–5 min; the first one after `up` compiles Booster's routes) → sandbox/out/real-hi.json
+node sandbox/real/down.mjs               # stops what up.mjs started; --db also stops the test DB if no other run uses it
+```
+
+`up.mjs --update` fetches the newest `main` of both repos first. Logs: `<LIZI_REAL_DIR>/booster.log`, `portal.log`.
+`up.mjs` prints `HQ_REAL PASS · booster <commit> · portal <commit>` once both answer (Booster: `/api/diag/db` says
+`127.0.0.1`).
+
+## Secrets
+
+All generated locally on the first `up` (`config.mjs` `secrets()`), kept in `<LIZI_REAL_DIR>/state.json`, and
+written only to the clones' gitignored env files (`divaz-booster/.env.local`, `portal_divdev/.dev.vars`). No real
+secret is read or copied. The pairs that must match (portal `BOT_SECRET` = Lizi `BOT_SECRET`; portal `BRIDGE_SECRET` =
+Booster `PORTAL_BRIDGE_SECRET`; Booster `BOT_LOOKUP_SECRET` = Lizi `BOOSTER_BOT_LOOKUP_SECRET`; Booster
+`BOT_WEBHOOK_SECRET` = Lizi's) are set from the same value. Booster gets no key for Telegram, Morning, the model,
+Google or mail, so it skips those calls ("not configured").
+
+## What is real, and what is mocked
+
+Real: Lizi ↔ portal (`/bot/*`, signed, with the portal's own rate limits and its timestamp window), Lizi ↔ Booster
+(`/api/leads/by-ref`, `/api/bot/*`), Booster → portal (the bridge round, `POST /api/portal-bridge/sync`), Booster →
+Lizi (`/booster-webhook`), and all four databases.
+
+Mocked, and why:
+- **WhatsApp** (graph.facebook.com): answered in Lizi's process and recorded (`lizi.rec.wa`). A real send would reach a phone.
+- **Telegram**: answered in Lizi's process (`lizi.rec.telegram`); Booster has no token and skips it.
+- **The model**: answered with "overloaded" (529), so every path that needs it shows its fail-safe. No real key is
+  used. A case that needs a real model answer cannot be checked here.
+- **Morning**: Booster has no key, so the payment check does not reach it. A payment is seeded as Booster's own
+  result (`paid_at` + `payment_settled`, or only the status for a hand mark). The Morning check itself is not tested here.
+- **The bridge round** runs when a case asks (`seed.mjs` `syncPortal()`), not every 2 minutes by a cron. A "portal
+  lags behind Booster" case is a change in Booster without a round.
+- **Booster's crons** (10-minute round, reminders) do not run by themselves.
+
+## Proof that nothing leaves the machine (in `hi.mjs`, every run)
+
+1. **The socket**: `egress-guard.cjs` is preloaded (`NODE_OPTIONS=--require`) into Booster's `next dev`, the portal's
+   `wrangler dev` and Lizi's process. Any TCP connection or DNS lookup to a host that is not this machine is refused
+   and logged to `<LIZI_REAL_DIR>/egress.log`. Already seen and refused: wrangler's and Next's version checks
+   (`registry.npmjs.org`, `workers.cloudflare.com`). `next/font/google` is answered from `font-mock.cjs`.
+2. **Lizi's fetch**: only loopback, plus the three mocked hosts. The self-test checks that the live Booster, the live
+   portal, Morning and any other host are refused, and that a raw socket and a DNS lookup are refused.
+3. **The OS view** (`netwatch.mjs`): during the whole run, the TCP and UDP tables of Windows for every process of
+   the three trees, including the ones the guard cannot see into (workerd, Turbopack, esbuild). Any connection to an
+   address outside this machine fails the run.
+4. **The portal's source**: its only outside call (Turnstile in `src/login.ts`) sits in a router that is not mounted.
+   The run fails if another `fetch(` or `connect(` appears.
+
+## Seeding (`seed.mjs`)
+
+```
+node sandbox/real/seed.mjs <status|alias> [--format local|dashed|intl|plus|spaced] [--paid auto|hand|none] [--portal] [--no-sync]
+node sandbox/real/seed.mjs --clear
+node sandbox/real/seed.mjs --list
+```
+
+- Statuses: every express 2.0 status of Booster (`x2_contacted` … `x2_purged`). Aliases: contacted, filling,
+  materials, checkout, paid, sketching, sketches, approved (`x2_building`), revisions, live, cancelled, refunded
+  (`x2_refund`), deleted (`x2_purged`). No lead at all = `--clear`.
+- `--paid auto` (default for a paid status): `paid_at` + `payment_settled`. `--paid hand`: only the status, as Diva's
+  hand mark leaves it.
+- `--portal`: a Booster client with Diva's phone as its contact plus a portal row, so the bridge round puts the phone
+  in the portal's directory. Without it the portal knows only what the round sends for the lead (the personal area
+  of a paid lead).
+- `--format`: how the phone is stored in Booster (`0528250088`, `052-825-0088`, `972528250088`, `+972528250088`, `052 825 0088`).
+- Each seed first clears the last one: our PWTEST rows in Booster (by their marks: `client_ref x2:pwtest-lizi-real:*`,
+  clients named `PWTEST lizi-real…`, and the WhatsApp leads the local portal made), and every row of the local portal's
+  D1 (that DB belongs to this harness alone, rate limits included). Nothing else in the shared test DB is touched.
+- Only phone `0528250088`, only `@example.com`, only PWTEST names.
+
+**The shared test DB**: other Booster worktrees' tests also use `0528250088`. Booster answers by the phone's newest
+express lead, and the portal sends no phone that two clients share. `hi.mjs` prints a note when other rows hold the
+phone. A case that seeds right before it acts is safe unless another run writes in between.
+
+## Writing a case (for the matrix and the full-path tasks)
+
+```js
+import { startLizi } from './lizi.mjs';
+import { seedLead, syncPortal, db } from './seed.mjs';
+import { d1, portalBot } from './inspect.mjs';
+const lizi = await startLizi();                   // after up.mjs
+await seedLead({ status: 'x2_sketches_sent', paid: 'hand', portalClient: false });
+await lizi.clearGateCache();                      // the gate keeps "not a contact" for a minute
+const t = await lizi.turn(lizi.text('היי'));      // → { wa, tg, bo, po, model, logs }: what went out, which calls were made
+// the three DBs: db().select('leads', …) · d1('SELECT … FROM x_state') · lizi.psql('select … from x2_sessions')
+```
+
+Never move `Date.now` to skip a wait. The portal refuses a signature with a timestamp from the future (401).
+Clear the cache, or seed the state you need.
+
+## Found while building it (for the next tasks)
+
+- A start tap after 3 codes in an hour: the portal answers 429. Lizi first sends "הנה הקישור לשאלון … קוד הכניסה מגיע
+  אליכם בהודעה הבאה" and then "כבר נשלחו כמה קודים…". The first message promises a code that does not come.
+- Lizi's process has no `unhandledRejection` / `uncaughtException` handler (`index.js`). The harness catches one and
+  reports it as a failed check.
+
+## The matrix (`matrix.mjs`, task 250f34ac)
+
+Every express status (and "no lead") × nine messages (היי, שאלון, לשלם, השלמתי את התשלום, הסר, a free question, a voice
+note, the old start button, a request for the personal area's code), each cell seeded fresh, checked against Diva's
+five rules. Run it in batches of 2–3 rows (one Lizi boot per batch, ~13 s a cell), then merge:
+
+```
+node sandbox/real/matrix.mjs --rows none,x2_contacted --out part-1     # … one part per batch, under 10 minutes each
+node sandbox/real/matrix.mjs --report                                   # → out/matrix.json + out/matrix.md (the rules run again on what was recorded)
+```
+
+Per cell: the Booster lead is seeded (paid = `paid_at` + settled), no portal client, one bridge round; Lizi's tables
+that were empty at boot are truncated and her in-memory caches emptied through their test seams (the portal's site
+state is cached 10 minutes in `x2-menus.js`: a fast reseed otherwise answered with the previous cell's stage). The
+client agent's 30 s quiet window is 1.5 s here. Not sent: the portal's own sign-in (`/x/login/request` asks Cloudflare
+Turnstile — an outside call; the self-test's "unmounted" note covers `login.ts`, but `express/area.ts` uses it too).
+
+## Cases that do not agree, and one full path (`mismatch.mjs`, `path.mjs`, task ce04ac05)
+
+```
+node sandbox/real/mismatch.mjs --list                                   # 54 cases in 8 groups
+node sandbox/real/mismatch.mjs --groups hand --out part-hand            # one batch, under 10 minutes (~13 s a case)
+node sandbox/real/mismatch.mjs --report                                 # → out/mismatch.json + mismatch.md (a case run again replaces the earlier run)
+node sandbox/real/path.mjs --variant both                               # first message … cancel inside / after 30 days (~8 min) → out/path-both.json + .md
+```
+
+- `mismatch.mjs`: paid by hand, the portal does not know the phone (no round) or knows it as a contact, the portal lags
+  (a round, then Booster moves with none), Booster / the portal refused (a refused connection on Lizi's side), an
+  x2_sessions row 40 days old or with a confirmed start, two leads on one phone, back after a cancel, the phone stored
+  in four other formats. Judged by the matrix's five rules (`matrix.mjs` `judge`), plus: the stage told matches
+  Booster's status, and a free question reaches Diva with its own text (not only a generic line).
+- `path.mjs`: Diva's own Booster buttons on the real route (`/api/lead-actions/<id>/x2`: paid, sketches_approve,
+  site_ready, cancel_refund_done — a local request passes Booster's guard), so Booster → Lizi runs for real. What only
+  Morning, the sketch site or Booster's domain step does is written to the lead row (materials_completed_at,
+  x2_sketch_host on loopback, x2_live). The one-code-a-minute guard is waited out for real (62 s), never moved.
+  Booster's "שולם" opens a client card named after the business (x2-project.ts); `clearSeed` removes it too.
+- The shared Booster test DB can be stopped by another worktree in the middle of a run (seen 24.12): the run then ends
+  with `fetch failed` on 127.0.0.1:54421. `node scripts/test-db.mjs up` in the Booster clone starts it again (empty).
+
+## The bug of 24.12 12:42, as a permanent test (`paid-by-hand.mjs`, task 26723320)
+
+A lead marked as paid by hand in Booster (status only), the portal does not know the phone: "היי" must not get the welcome,
+the old start button must not get a code or the questionnaire. Preconditions are checked first (exit 3 = the harness is not
+real enough). `LIZI_SERVER_DIR` (config.mjs `LIZI_CODE`) boots another checkout's `server/` — a scratch worktree of the
+commit before the fix (`git worktree add --detach <dir> c1fd019^`, plus a junction of `server/node_modules`):
+
+```
+node sandbox/real/paid-by-hand.mjs                                          # current code: 6/6 pass, exit 0
+LIZI_SERVER_DIR=<old>/server node sandbox/real/paid-by-hand.mjs --expect-fail   # before c1fd019: 6/6 fail (welcome on "היי", questionnaire link + code on the button), exit 0
+```
+Only this script honours `LIZI_SERVER_DIR`; matrix / mismatch / path still load the handler's test seams from this worktree.
+
+## A cancel after N days, with real dates on both sides (`refund-days.mjs`, task 315f7bcd)
+
+```
+node sandbox/real/refund-days.mjs        # 3 kinds of client × 29 / 30 / 31 / 45 days → out/refund-days.json, exit 1 on a failed cell
+```
+
+Booster's `paid_at` and `first_payment_at` are moved back BEFORE the bridge round, so Booster computes the refund date
+itself (lead-view.ts, first payment + 30 days) and the portal gets it. Moving only `paid_at` after the payment (as the
+full path once did) leaves the portal's date of the payment day: `first_payment_at` wins. 25.12: 12/12 — a full refund
+only at 29 days; at 30, 31 and 45 never, nor ever for a client paid by hand whom the portal does not know.
+
+## One round with the real model (`model-round.mjs`, task ef6cb346)
+
+The matrix, the mismatch run and most buttons never reach the model for an express client the portal does not know:
+his messages are answered in code (a matrix cell with the real model made 0 calls, 25.12). The client agent answers only
+a client whose phone is a Booster client's contact (`portalClient`). `model-round.mjs` seeds that client and sends what
+only the model answers: free questions, add-ons, "להמשיך עם האתר", the billing menu and free billing questions, a refund
+after 10 / 31 / 45 days, prices, materials while the sketches are in the works, and coming back after a cancel / refund.
+
+```
+node --env-file=<the worktree's env file> sandbox/real/model-round.mjs [--cases id,id] [--out name]   # sets REAL_MODEL=on itself
+REAL_MODEL=on node --env-file=<the same> sandbox/real/buttons.mjs --cells x2_live:yes --out model-live
+```
+
+- `REAL_MODEL=on` (lizi.mjs): the key stays in Lizi's process; the egress guard allows `api.anthropic.com` in that
+  process only (`EGRESS_ALLOW`). Booster and the portal never get it.
+- Every call is priced (`lib/model-usage.js`) into `<LIZI_REAL_DIR>/model-ledger.json`, across runs. Past
+  `REAL_MODEL_BUDGET` dollars (default 3) the model answers "overloaded" again. Delete the ledger for a new round.
+- The three add-ons Diva approved (02.12) are written to the local portal after each scene — it has no price list until
+  Booster pushes one.
+- Judged by code only: an answer; no questionnaire / payment link for a paying client; no cancel without "כן"; no
+  invented price (only 99 / 49 / 100 / 349 / 390 / 350 ₪); no internal name or English; "אבדוק עם דיוה" kept (Diva
+  really got something); and per case what must or must not be said.
+- 25.12: the shared Booster test DB held another worktree's 18 clients and 2 leads on Diva's phone in the middle of a
+  run; Booster then answered for their lead (a paying client got the questionnaire reminder). Check before believing an R1.
+- `kit.mjs step(name, lizi.turn(…))` sent the message twice until 25.12 (the second one empty): the photo step of
+  `seqs.mjs` ("תמונה אחרי 25 שעות") and its old-button step ran with that double message.
+
+## A Booster test DB of this harness alone, and the live stage with the real model (task 5a76afe3)
+
+The shared Booster test DB filled up with another worktree's clients on Diva's phone in the middle of ef6cb346. A run
+that must not mix with anyone gets its own scratch folder, its own ports and its own Supabase stack:
+
+```
+export LIZI_REAL_DIR=E:/hq/scratch/lizi-real-<name> REAL_OWN_DB=<name> REAL_BOOSTER_PORT=3071 REAL_PORTAL_PORT=3072 REAL_LIZI_PORT=3073 REAL_LIZI_PG_PORT=3074 REAL_LIZI_REST_PORT=3075
+node sandbox/real/up.mjs          # its own clones + project booster-test-<name> on 54620–54622 (patched in the scratch clone only)
+node sandbox/real/down.mjs --db   # stops the three and that stack (the shared one is never touched)
+```
+Every later command of the run needs the same `LIZI_REAL_DIR` and ports (not `REAL_OWN_DB`: the clone is already patched).
+
+`buttons.mjs --paid auto` seeds the payment as the Morning check leaves it (Booster then sends the refund date); the
+default stays `hand`. With `REAL_MODEL=on` a press waits like `model-round.mjs` (40 s, quiet 2.5 s): 3.5 s left three
+model answers out (no reply recorded) and let them leak into the next press.
+
+25.12, x2_live, the portal knows the client, the real model: 74 presses × (hand, auto). Found and fixed: an old "כן,
+לבטל ולקבל החזר" tapped while the changes question was open became the changes list (handler.js: a tap is never the
+notes or the fix). Left as it is: "מתי החיוב הבא" always goes to Diva — Booster's state has no next charge (date + sum).
+
+## Run again on the branch's final code (task ce04ac05, 25.12, own DB `booster-test-e5a0`)
+
+- `mismatch.mjs`: 54/54. `pdown-live-free` is judged by Diva's [חדש 27] (decisions.md: "ניסיונות אחרי 1, 5 ו-15 דקות"):
+  `glitchRetry` runs the three retries of the real `x2-glitch.js` with the portal still down (an explicit `now` to
+  `retryGlitches`, Date.now is not moved), and R4 holds only if Diva then gets the line with the client's words.
+  `--out` must start with `part-` (the report reads only `part-*.json`).
+- `path.mjs`: 42/45. Step 8 now also writes the two `deliverables` rows the sketch site opens (without them Booster
+  answers the choice 400 `no_sketch`). Step 15 follows Diva's 23.12 22:06–22:10 rule (live, no open question → the main
+  menu). Still failing, a real gap: a paying express client whom the portal does not know (every client after Booster's
+  "שולם") — "כמה עולה להוסיף דומיין?" goes to Diva instead of the price list answer, and "כן, לבטל ולקבל החזר" records
+  no cancel anywhere (handler.js fails closed: a line to Diva), so Diva's "ההחזר בוצע" in Booster is refused (409
+  `no_refund`) and the client never gets the refund-yes message.

@@ -40,8 +40,18 @@ const ASKS_TO_DO = /לבצע\?|לפתוח\?/;
 // A question, not a change: price, time, how — the agent answers it (x2-65), also while the sketch choice waits.
 const ASKS_NOT_NOTES = /כמה|מחיר|עולה|₪|מתי|איך|למה|האם|^\s*מה\s|^\s*מי\s|איפה|דיוה|לבטל|ביטול|החזר/;
 // "היי", "שלום?", "הי ליזי", "בוקר טוב" — nothing but a greeting (tester 24.12, x2-65 / 74 / 81 / 82).
+// Offering or asking to send materials (logo, photos, texts) — answered by Diva's wording while the sketches are in the works.
+const MATERIALS_OFFER = /(?:לשלוח|אשלח|שולח|שולחת|שולחים|להעביר|אעביר|לצרף|אצרף)[^\n]{0,30}(?:לוגו|תמונ|טקסט|חומר|קבצ|קובץ)/;
+// A bare "continue" from a paying client: "להמשיך", "אני רוצה להמשיך עם האתר", "נמשיך בתהליך".
+const CONTINUE_ONLY = /^\s*(?:אני\s+|אנחנו\s+)?(?:רוצה\s+|רוצים\s+|אשמח\s+|נשמח\s+)?(?:להמשיך|נמשיך|ממשיכים)(?:\s+(?:עם|ב|את)\s*(?:ה?אתר|ה?תהליך|העבודה))?[\s.!?]*$/;
+const MATERIALS_NOT = /כמה|מחיר|עולה|₪|לבטל|ביטול|החזר|דיוה/;
+// From a client who cancelled (served to the period's end): coming back, the subscription, a price or a refund.
+const CANCELLED_ASK = /לחזור|חוזר|חוזרת|מחדש|לחדש|שוב|התחרט|מנוי|לבטל|ביטול|החזר|כמה|מחיר|עולה|עלות|₪|תשלום|חיוב|לשלם/;
 const GREETING_ONLY = /^\s*(?:היי+|הי|שלום|אהלן|הלו+|בוקר טוב|צהריים טובים|ערב טוב)[\s,]*(?:ליזי)?[\s.,!?]*$/;
 // A bare "why" ("למה", "רגע, למה?", "למה בדיוק"): in a cancel confirmation the question itself says what happens.
+// A wish to cancel or how to ("אני רוצה לבטל…", "איך מבטלים?", "ביטול המנוי"): the cancel flow, not a question about the
+// refund. Only the conditional "אם אבטל / נבטל…" is a question (the real model round, 25.12).
+const CANCEL_WISH = /מבטל|לבטל|ביטול|תבטל|בטלו|בטלי/;
 const WHY_ONLY = /^\s*(?:רגע[\s,]*)?(?:אבל\s+)?למה(?:\s+(?:בדיוק|זה|ככה))?[\s.,!?]*$/;
 async function openQuestion(businessId, from, message) {
   try {
@@ -183,12 +193,42 @@ async function forExpress(from, playbook) {
     const { refundUntil } = await import('./x2-cancel.js');
     return (await import('./x2-book.js')).expressPlaybook(playbook, {
       pkg: state.pkg ?? null,
-      refund: { until: refundUntil(state), paid_at: state.paid_at ?? null, business: state.business_name ?? null, used: state.refund_used === true },
+      refund: { until: refundUntil(state), paid_at: state.paid_at ?? null, business: state.business_name ?? null, used: state.refund_used === true, cancelled: state.status === 'x2_cancelled' },
     });
   } catch (e) {
     console.error('[client-mode] express check failed — the 06.11 book:', e.message);
     return playbook;
   }
+}
+
+// The materials of one turn to Booster (booster-client.js materialsX2Lead), each message once (its WhatsApp id). What
+// Booster did not keep → one line to Diva with what was sent (the files stay in the WhatsApp chat). The client gets the
+// approved "העברתי לדיוה" either way.
+async function keepMaterials({ burst, cache, from, who, sendTelegram, sketch, sketching = false }) {
+  const toBooster = deps.materials ?? (await import('../booster-client.js')).materialsX2Lead;
+  const phone = normalizeIlPhone(from);
+  const failed = [];
+  for (const r of burst) {
+    const m = r.media?.[0] ?? null;
+    const got = m?.id ? cache.get(m.id) : null;
+    const text = m ? (m.transcript ?? m.caption ?? r.text ?? null) : r.text;
+    const res = m && !got
+      ? { ok: false, error: m.state ?? 'not_downloaded' }
+      : await toBooster({
+        phone, messageId: r.wa_message_id ?? `${from}:${r.created_at}`, kind: m ? m.type : 'text', text,
+        file: got ? { name: got.name, mime: got.mime, bytes: got.bytes } : null,
+      }).catch((e) => ({ ok: false, error: e.message }));
+    if (!res?.ok) failed.push({ label: m ? mediaLabel(m) : `"${String(r.text ?? '').slice(0, 300)}"`, error: res?.error });
+  }
+  if (failed.length) {
+    const { notifyDiva, KIND } = await import('./notify.js');
+    await notifyDiva({
+      kind: KIND.question, client: who,
+      text: `📎 ${who} (…${String(from).slice(-4)}) שלח/ה חומרים לאתר, והם לא נשמרו בחומרים של הלקוח בבוסטר (${[...new Set(failed.map((f) => f.error))].join(', ')}): ${failed.map((f) => f.label).join(' ')}. הקבצים בשיחה בוואטסאפ; כדאי לשמור אותם בחומרים שלו/ה, כדי שייכנסו לאתר אחרי בחירת הסקיצה.`,
+    }, { sendTelegram }).catch(() => {});
+  }
+  // Kept, all of it, while the sketches are in the works → Diva's 23:50 line; anything else → the "העברתי לדיוה" as before.
+  return !failed.length && sketching ? (await import('./x2-texts.js')).X2_MATERIALS_KEPT : sketch.SKETCH_FAILED;
 }
 
 export async function answerTurn({ businessId, from, contact, quotedWaId = null }, now = Date.now()) {
@@ -214,17 +254,21 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   const clients = contact?.clients ?? [];
   const who = clients[0]?.contact_name ?? contact?.name ?? 'לקוח';
   const message = burst.map(rowText).filter(Boolean).join('\n');
+  // Only taps of buttons (an old button the routers did not take): a button's title, never the client's own words —
+  // not a fix, not the sketch notes (task 5a76afe3: "כן, לבטל ולקבל החזר" became a list of changes). The direction
+  // question below has a button of its own ("להתחיל בלי הערות"), so a tap there stays its answer.
+  const tapsOnly = burst.every((r) => r.message_type === 'interactive' || r.message_type === 'button');
 
   // Stage 6: the answer to "מה צריך לתקן?" (after a tap on "עוד לא, צריך תיקונים") is the fix.
   const lastOut = rows.filter((r) => r.direction === 'out').at(-1);
   const { FIX_TYPE, recordFix } = deps.updates ?? await import('./updates.js');
-  if (lastOut?.message_type === FIX_TYPE && lastOut.request_id && message) {
+  if (lastOut?.message_type === FIX_TYPE && lastOut.request_id && message && !tapsOnly) {
     await recordFix({ businessId, from, contact, requestId: lastOut.request_id, note: message.slice(0, 4000) });
     return null;
   }
   // Express 2.0: the answer to the sketches' changes question is the notes (or "הכל מושלם") — to Booster.
   const sketch = deps.sketch ?? await import('./x2-sketch.js');
-  if (lastOut?.message_type === sketch.SKETCH_NOTES_TYPE && message) {
+  if (lastOut?.message_type === sketch.SKETCH_NOTES_TYPE && message && !tapsOnly) {
     const last = burst.at(-1);
     await sketch.recordSketchNotes({ businessId, from, contact, note: message.slice(0, 2000), messageId: last.wa_message_id ?? `${from}:${last.created_at}` });
     return null;
@@ -262,7 +306,49 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     }, now).catch((e) => { console.error('[client-mode] greeting menu failed — the agent answers:', e.message); return null; });
     if (r?.handled) return r.done;
   }
-  if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
+  // Materials (Diva 24.12.2026 15:01): what the client sends after "שליחת חומרים" while the sketches are in the works —
+  // or a photo / a file with nothing else while they are — is kept at once in the client's materials in Booster, and
+  // joins the site after the sketch is chosen. A client the portal does not know: the same after any materials prompt.
+  let materials = false;
+  if (x2Biz && x2Texts) {
+    const asked = lastOut?.message_type === x2Texts.MATERIALS_TYPE;
+    if (asked || (mediaOnly && !(openQ ??= await openQuestion(businessId, from, null)))) {
+      status ??= await expressStatus(from);
+      materials = asked ? (status?.stage === 3 || !clients.length) : status?.stage === 3;
+    }
+  }
+  // Fixed, approved wording (as the menus): it goes out at once, also in the shadow week.
+  let fixed = false;
+  let outType = 'text';
+  // A client the portal knows, whose subscription was cancelled (x2_cancelled, served to its period's end): the portal
+  // has no site state for him, so the agent answered blind — "כשביטלתם, קיבלתם החזר מלא?" and nothing to Diva (real
+  // model round 25.12). A message about coming back, the subscription, a price or a refund goes to Diva with its words.
+  let boosterOnly = !clients.length ? contact?.booster ?? null : null;
+  if (x2Biz && clients.length === 1 && message && !mediaOnly && CANCELLED_ASK.test(message)) {
+    try {
+      const st = await (deps.menus ?? await import('./x2-menus.js')).expressState(from);
+      if (st?.status === 'x2_cancelled') boosterOnly = { status: st.status, business: clients[0]?.client_name ?? null, portalKnows: true };
+    } catch { /* unknown → the agent, as before */ }
+  }
+  // A free question about the refund, no cancel question open (real model round, task 5a76afe3): "אם אבטל עכשיו אני מקבל
+  // את הכסף בחזרה?" got "אני לא בטוחה" although Booster sent the date, and "אם אני לא מרוצה אפשר לקבל החזר?" got the
+  // cancel question. The approved answer of the "עד מתי החזר מלא" row from the client's own date: inside the 30 days
+  // "אפשר לקבל החזר מלא עד …", after them "תקופת ההחזר המלא הסתיימה ב-…", the refund used: its line; no date → Diva.
+  // Nothing is cancelled. An explicit wish to cancel ("אני רוצה לבטל…") stays the agent's cancel flow.
+  // A paying client the portal knows by phone only (task 31c2d903) too, when the portal has its x_state (its dates).
+  if (x2Biz && (clients.length === 1 ? !boosterOnly : !!boosterOnly && !boosterOnly.portalKnows) && message && !mediaOnly && !materials && !openQ?.ids?.has('x2x:yes')
+      && !CANCEL_WISH.test(message) && (await import('./x2-cancel.js')).asksAboutRefund(message)
+      && (clients.length === 1 || await (deps.menus ?? await import('./x2-menus.js')).expressState(from).then((st) => !!st && st.source !== 'booster', () => false))) {
+    const menus = deps.menus ?? await import('./x2-menus.js');
+    const r = menus.menusOn?.() === false ? null : await menus.handlePaidMenu({
+      businessId, from, contact, message: { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'x2m:bill:refund', title: '' } } }, text: null,
+    }, now).catch((e) => { console.error('[client-mode] refund answer failed — the agent answers:', e.message); return null; });
+    if (r?.handled) return r.done;
+  }
+  if (materials) {
+    reply = await keepMaterials({ burst, cache, from, who, sendTelegram, sketch, sketching: status?.stage === 3 });
+    fixed = true;
+  } else if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
     reply = x2Texts.X2_HANDOFF_DIVA;
     silence = true;
     const { notifyDiva, KIND } = await import('./notify.js');
@@ -291,6 +377,13 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
       const { notifyDiva, KIND } = await import('./notify.js');
       await notifyDiva({ kind: KIND.question, client: who, text: `💸 ${who} (…${String(from).slice(-4)}) שאל/ה באמצע אישור הביטול: "${message.slice(0, 300)}". אין לליזי נוסח מאושר למצב שלו/ה (${state ? 'תקופת ההחזר נסגרה או שההחזר נוצל מאז השאלה' : 'מצב הלקוח לא נקרא מבוסטר'}), ולכן כדאי לענות לו/ה בעצמך. ליזי חזרה על שאלת האישור.` }, { sendTelegram }).catch(() => {});
     }
+  } else if (x2Biz && !openQ && MATERIALS_OFFER.test(message) && !MATERIALS_NOT.test(message) && (status ??= await expressStatus(from))?.stage === 3) {
+    // "אפשר לשלוח לכם את הלוגו?" / "שכחתי לשלוח תמונות" while the sketches are in the works (real model round 25.12:
+    // the agent asked "לאן באתר?" and kept the photo for a request). Diva's 15:01 wording, as the "שליחת חומרים" button;
+    // what comes next is kept in the client's materials in Booster (the MATERIALS_TYPE prompt above).
+    reply = x2Texts.X2_MATERIALS_SKETCHING;
+    outType = x2Texts.MATERIALS_TYPE;
+    fixed = true;
   } else if (x2Biz && STATUS_Q.test(message) && (status = await expressStatus(from))) {
     // "מתי זה מוכן?" / "מה עם הסקיצות?" / "מה המצב?" (tester 4b #3): never "no open request" or "not sure".
     // The sketches in the works (stage 3) → the approved "the work on the sketches already started"; any other
@@ -326,6 +419,54 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     reply = sketch.SKETCH_FAILED;
     const { notifyDiva, KIND } = await import('./notify.js');
     await notifyDiva({ kind: KIND.question, client: who, text: `📎 ${who} (…${String(from).slice(-4)}) שלח/ה ${burst.map((r) => mediaLabel(r.media?.[0] ?? { type: r.message_type })).join(' ')} בלי טקסט, אחרי שהחיוב החודשי לא עבר. הקובץ בשיחה.` }, { sendTelegram }).catch(() => {});
+  } else if ((!clients.length && contact?.booster && (await import('./x2-entry.js')).wantsResume(message)
+      // The portal knows the client (real model round 25.12): "אני רוצה להמשיך עם האתר" at the sketches got "אין לכם
+      // בקשות פתוחות" from the agent. A bare "continue" is the site's status here too — not under the cancel question,
+      // whose "להמשיך עם האתר" keeps the site (the agent's approved line).
+      || x2Biz && clients.length === 1 && CONTINUE_ONLY.test(message)
+        && !(deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from)?.ids?.has('x2x:no'))
+    && (status ??= await expressStatus(from))) {
+    // "שאלון", "לשלם", "להמשיך" from a client who already paid (a91d5c37): the site's status, never the questionnaire.
+    reply = x2Texts.paidStatusText(status.state, { business: contact?.booster?.business ?? clients[0]?.client_name ?? null });
+    buttons = [x2Texts.MENU_BUTTONS.request, x2Texts.MENU_BUTTONS.materials];
+    fixed = true;
+  } else if (boosterOnly) {
+    // A client who paid by Booster and the portal does not know (24.12 14:58), or one who cancelled whose site state
+    // the portal does not have (boosterOnly above): no portal request can be opened — the
+    // question (or the request) goes to Diva with its words, kept on the lead in Booster with "עניתי" when it can be.
+    const { notifyDiva, KIND } = await import('./notify.js');
+    const { normalizePlaybook } = await import('./playbook.js');
+    // "כן, לבטל" under the cancel / refund question (path 24.12): no portal client to record the cancel on — nothing is
+    // recorded and no refund is promised (fail closed); Diva gets the cancel itself, not a bare "כן, לבטל".
+    const lastQ = (deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from);
+    const C = await import('./x2-cancel.js');
+    const cancelYes = lastQ?.ids?.has('x2x:yes') && C.confirmsRefund(message);
+    // The portal knows the client by phone (x_state, task 31c2d903): the cancel after "כן" and the add-on's price and
+    // order go there, as for a portal contact (x2-phone-only.js). A record the portal did not take → below, fail closed.
+    const own = x2Biz && !boosterOnly.portalKnows && !mediaOnly
+      ? await (deps.phoneOnly ?? (await import('./x2-phone-only.js')).phoneOnlyTurn)({ from, who, message, history, sendTelegram, now })
+        .catch((e) => { console.error('[client-mode] phone-only turn failed — Diva, as before:', e.message); return null; })
+      : null;
+    let kept = null;
+    if (own && !own.failed) {
+      reply = own.reply;
+      buttons = own.buttons ?? null;
+      kept = { ok: true };
+    } else if (cancelYes || own?.failed) {
+      kept = { ok: false };
+      await notifyDiva({
+        kind: KIND.question, client: who,
+        text: `💸 ${who} (…${String(from).slice(-4)}) אישר/ה ביטול מנוי ("${message.slice(0, 100)}") אחרי השאלה של ליזי. שילם/ה לפי בוסטר (${boosterOnly.status}), ${boosterOnly.portalKnows ? 'לפורטל אין את מצב האתר' : own?.failed ? `הפורטל לא קיבל את רישום הביטול (${own.failed})` : 'הפורטל לא מכיר את הטלפון'}, ולכן ליזי לא רשמה ביטול ולא הבטיחה החזר. כדאי לבדוק אם מגיע החזר ולבטל בעצמך.`,
+      }, { sendTelegram }).catch(() => {});
+    } else try { kept = await (deps.question ?? (await import('../booster-client.js')).questionX2Lead)({ phone: normalizeIlPhone(from), text: message.slice(0, 1000), messageId: burst.at(-1)?.wa_message_id ?? null }); } catch (e) { kept = { ok: false, error: e.message }; }
+    if (!kept?.ok && !cancelYes && !own?.failed) {
+      await notifyDiva({
+        kind: KIND.question, client: who,
+        text: `🙋 ${who} (…${String(from).slice(-4)}) ${boosterOnly.portalKnows ? 'ביטל/ה את המנוי לפי בוסטר (x2_cancelled), ולפורטל אין את מצב האתר שלו/ה' : `שילם/ה לפי בוסטר (${boosterOnly.status}), הפורטל לא מכיר את הטלפון`}, וכתב/ה לליזי: "${message.slice(0, 1000)}". ליזי ענתה שהעברת לך. ${boosterOnly.portalKnows ? 'כדאי לענות לו/ה בעצמך.' : 'כדאי לענות לו/ה ולבדוק שהפורטל מכיר את הטלפון.'}`,
+      }, { sendTelegram }).catch(() => {});
+    }
+    if (!own || own.failed) reply = normalizePlaybook(null).voice.hold_phrase;
+    fixed = true;
   } else if (clients.length !== 1) {
     // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).
     const { notifyDiva, KIND } = await import('./notify.js');
@@ -372,7 +513,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     const arm = deps.armStanddown ?? (await import('../coexistence.js')).armStanddown;
     await arm(from, businessId, WANTS_DIVA_MINUTES).catch((e) => console.error('[client-mode] standdown for "wants Diva" failed:', e.message));
   };
-  if (await shadow.isShadow(businessId)) {
+  if (!fixed && await shadow.isShadow(businessId)) {
     await shadow.createDraft({ businessId, sessionId: from, message, history, draft: reply, requestId, clients, who });
     await quiet();
     return reply;
@@ -385,7 +526,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     : await send({ to: from, text: reply, businessId });
   await store.saveOut({
     business_id: businessId, session_id: from, direction: 'out',
-    wa_message_id: sent?.messages?.[0]?.id ?? null, message_type: 'text',
+    wa_message_id: sent?.messages?.[0]?.id ?? null, message_type: outType,
     text: reply, draft: reply, sent_text: reply, client_refs: clients,
     handled: 'client_mode', request_id: requestId,
   }).catch((e) => console.error('[client-mode] saving the reply failed:', e.message));

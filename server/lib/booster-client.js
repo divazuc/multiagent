@@ -109,6 +109,12 @@ export async function lookupBoosterLeadByPhone(phone) {
     price: Number.isFinite(data.price) && data.price > 0 ? data.price : null,
     // Booster's own paid_at when it sends one: paid even if the status is not a paid one yet (Diva 24.12).
     paidAt: typeof data.paid_at === 'string' && data.paid_at ? data.paid_at : null,
+    // A client back after a cancel or a refund (Diva 24.12 16:18 / 18:29; the Booster part of task 315f7bcd). Optional:
+    // the day the subscription ended, the day the sketches were sent, and whether the site is still kept (terms §7.6).
+    endedAt: typeof data.ended_at === 'string' && data.ended_at ? data.ended_at : null,
+    // a date = sent · false = Booster says none were sent (null on the wire) · undefined = Booster did not say
+    sketchesAt: !('sketches_sent_at' in data) ? undefined : (typeof data.sketches_sent_at === 'string' && data.sketches_sent_at ? data.sketches_sent_at : false),
+    siteKept: typeof data.site_kept === 'boolean' ? data.site_kept : null,
   };
 }
 
@@ -244,6 +250,41 @@ export async function questionX2Lead({ phone, text, messageId = null }) {
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.ok === true) return { ok: true, questionId: data.question_id ?? null };
+    return { ok: false, error: data.error ?? `http_${res.status}` };
+  } catch (e) {
+    const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');
+    return { ok: false, error: timedOut ? 'timeout' : 'network' };
+  }
+}
+
+// Materials a paying express client sends while the sketches are in the works (Diva 24.12.2026 15:01): Booster keeps
+// them in the client's materials at once, and hands them to the revisions task it opens after the sketch is chosen
+// (never a 4th round of revisions). A route of its own (Booster handoff of task 315f7bcd); until it exists → 404 and
+// Diva gets Lizi's line (the file stays in the WhatsApp chat).
+//   POST /api/bot/x2/materials
+//   Authorization: Bearer BOOSTER_BOT_LOOKUP_SECRET (+ CF Access headers in production)
+//   body { phone_norm, message_id, kind: 'text'|'image'|'document'|'audio'|'video', text?, file?: { name, mime, b64 } }
+//   → 200 { ok: true, repeat? } (the same message_id again: kept once) · 404 { error } · 400 / 401 { error }
+// NEVER throws — resolves { ok:true } | { ok:false, error }.
+export const MATERIALS_TIMEOUT_MS = 20000;
+
+export async function materialsX2Lead({ phone, messageId, kind, text = null, file = null }) {
+  if (!process.env.BOOSTER_BOT_LOOKUP_SECRET) return { ok: false, error: 'not_configured' };
+  const phoneNorm = normalizeIlPhone(phone);
+  if (!phoneNorm) return { ok: false, error: 'bad_phone' };
+  try {
+    const res = await fetch(`${BASE()}/api/bot/x2/materials`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.BOOSTER_BOT_LOOKUP_SECRET}`, 'Content-Type': 'application/json', ...cfAccessHeaders() },
+      body: JSON.stringify({
+        phone_norm: phoneNorm, message_id: messageId, kind,
+        ...(text ? { text } : {}),
+        ...(file ? { file: { name: file.name, mime: file.mime, b64: Buffer.from(file.bytes).toString('base64') } } : {}),
+      }),
+      signal: AbortSignal.timeout(MATERIALS_TIMEOUT_MS),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok === true) return { ok: true };
     return { ok: false, error: data.error ?? `http_${res.status}` };
   } catch (e) {
     const timedOut = e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError' || /timed?\s*out/i.test(e?.message ?? '');

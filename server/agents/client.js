@@ -328,7 +328,7 @@ async function countedTurn({ message, history, quota, call, askDiva, who, hold, 
 // (Booster's addon_orders, awaiting payment; Booster sends Diva the sum and
 // the ready message for the payment link). The portal did not take it → the
 // same line straight to Diva. Either way Diva's addon-yes sentence.
-async function addonTurn({ message, history, call, askDiva, who, state }) {
+export async function addonTurn({ message, history, call, askDiva, who, state }) {
   const quoted = parseQuote(lastAssistantText(history));
   if (!quoted || !ordersAddon(message)) return null;
   let rows = [];
@@ -360,16 +360,30 @@ async function addonTurn({ message, history, call, askDiva, who, state }) {
 // The bot's last message asked to confirm the cancel with a full refund: a yes
 // sends Diva the two separate actions (cancel the standing order, refund the
 // transaction — both hers, in Morning); "להמשיך עם האתר" keeps the site.
-// Inside the window the yes is also recorded in the portal (kind refund) for
-// Booster to pull; a failed record changes nothing for the client or Diva.
-async function cancelTurn({ message, history, askDiva, call, who, refund, now }) {
+// Inside the window the yes is also recorded in the portal (kind refund) for Booster to pull; a failed record changes
+// nothing for the client or Diva. strict (a client the portal knows by phone only, x2-phone-only.js): the regular cancel
+// is recorded too, and a record the portal did not take → { failed } and nothing else — the caller fails closed.
+export async function cancelTurn({ message, history, askDiva, call, who, refund, now, strict = false }) {
   const last = lastAssistantText(history);
+  // Already cancelled (x2_cancelled, served to its period's end): an old "כן, לבטל" records nothing and promises no
+  // refund — Diva gets one line (mismatch 24.12 lag-live-cancelled).
+  if (refund?.cancelled === true && (askedCancel(last) || askedRefund(last)) && !keepsSite(message) && confirmsRefund(message)) {
+    await askDiva({ reason: 'cancel', summary: `${who}: אישר/ה ביטול מנוי, אבל המנוי כבר מבוטל בבוסטר (פעיל עד סוף התקופה). ליזי לא רשמה ביטול נוסף ולא הבטיחה החזר: "${String(message).slice(0, 300)}"` });
+    return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+  }
   // Not entitled to the refund (Diva 23.12): her [cancel] question was asked; the yes → one line to her.
   if (askedCancel(last)) {
     if (keepsSite(message)) return { reply: KEEP_TEXT, buttons: KEEP_BUTTONS };
     if (!confirmsRefund(message)) return null;
     const until = paidThrough(refund?.paid_at, now);
     if (!until) return null;
+    // A client the portal knows by phone only (strict): Diva has no other place to see the cancel in Booster, so it is
+    // recorded (kind regular) and must be taken. A portal contact: as before, Diva's line only.
+    if (strict) {
+      let rec;
+      try { rec = await call('record_cancel', { kind: 'regular', paid_at: refund?.paid_at ?? null, refund_until: refund?.until ?? null, confirmed_at: new Date(now).toISOString() }); } catch (e) { rec = { ok: false, error: e.message }; }
+      if (!rec?.ok) return { failed: rec?.error ?? 'record_failed' };
+    }
     const res = await askDiva({ reason: 'cancel', summary: cancelLine(who, { until, paidAt: refund?.paid_at, business: refund?.business, used: refund?.used === true }) });
     if (res?.ok === false) return { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
     // The date is code's (the paid period, terms 5.5/5.6), as Lizi writes it.
@@ -384,9 +398,11 @@ async function cancelTurn({ message, history, askDiva, call, who, refund, now })
   }
   const until = refund?.until ?? null;
   if (inRefundWindow(until, now) === true) {
+    let rec;
     try {
-      await call('record_cancel', { kind: 'refund', paid_at: refund?.paid_at ?? null, refund_until: until, confirmed_at: new Date(now).toISOString() });
-    } catch { /* Diva's line below still carries it */ }
+      rec = await call('record_cancel', { kind: 'refund', paid_at: refund?.paid_at ?? null, refund_until: until, confirmed_at: new Date(now).toISOString() });
+    } catch (e) { rec = { ok: false, error: e.message }; } // Diva's line below still carries it
+    if (strict && !rec?.ok) return { failed: rec?.error ?? 'record_failed' };
   }
   const res = await askDiva({ reason: 'cancel', summary: refundLine(who, { until, paidAt: refund?.paid_at, business: refund?.business, now }) });
   // Fail closed: a refund is promised only inside a known window, refund not used, and Diva got the line.
@@ -536,6 +552,11 @@ export async function runClientAgent({ message, quoted_request_id = null, media 
   guarded.cancel_subscription = async ({ words } = {}) => {
     if (!playbook?.cancel) return { ok: false, error: 'unknown tool cancel_subscription' };
     if (state.cancelSub) return { ok: false, error: 'already_answered' };
+    if (playbook.refund?.cancelled === true) { // already cancelled in Booster: never the refund / cancel question again
+      await askDiva({ reason: 'cancel', summary: `${who}: מבקש/ת לבטל את המנוי, אבל המנוי כבר מבוטל בבוסטר (פעיל עד סוף התקופה): "${String(words || message).slice(0, 300)}"` });
+      state.cancelSub = { reply: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS };
+      return { ok: true, handed_to_diva: true, sent_to_client: true };
+    }
     const until = playbook.refund?.until ?? null;
     if (inRefundWindow(until, now)) {
       // Diva's fixed wording, sent because the state says the 30 days are open.
