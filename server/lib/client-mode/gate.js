@@ -439,7 +439,11 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     console.error('[client-gate] saving client message failed:', e.message);
   }
 
-  if (stoodDown) return true; // Diva is answering this chat herself — silence
+  if (stoodDown) {
+    // After a paying express client asked for Diva: the first message then reaches her ([חדש 6]), Lizi stays quiet.
+    if (express) await (await import('./handler.js')).afterHandoff({ businessId: biz.id, from, message }, {}, now).catch(() => {});
+    return true; // Diva is answering this chat herself — silence
+  }
   // An old button (Diva 23.12 22:07–22:10, tester 4b #16): the open question again; none open → live: the
   // main menu, not live yet: the current stage. Nothing known (after a restart): as before.
   if (x2 && (message?.type === 'interactive' || message?.type === 'button')) {
