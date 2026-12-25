@@ -146,8 +146,9 @@ export default [
     id: 'x2-102', row: 'confirm', name: 'הסיכום מחכה לאישור: תזכורת אחת אחרי יום [חדש 12]',
     world: W(), steps: [
       enter(), summary,
-      // [חדש 12]: a day after the summary the 24 hours are over and x2_confirm_reminder is not approved yet → a ready message to Diva.
-      { tick: DAY, sweep: true, expect: { silent: true, diva: true } },
+      // [חדש 12]: a day after the summary the 24 hours are over; x2_confirm_reminder is approved live (25.12, task
+      // b246d765) → the template goes to the client, no line to Diva; once.
+      { tick: DAY, sweep: true, expect: { template: 'x2_confirm_reminder', diva: false } },
       { tick: DAY, sweep: true, expect: { silent: true, diva: false } },
     ],
   },
@@ -157,8 +158,8 @@ export default [
       enter(), summary,
       { tick: HOUR, say: 'הסר', expect: { key: 'X2_OPTOUT_PAID', noBooster: 'sketchX2Lead' } },
       // A paying client is never removed (Diva 24.12, over task 6b9f2e19): the reminder goes on — outside the 24
-      // hours, with no approved template, it is a ready message to Diva.
-      { tick: DAY, sweep: true, expect: { silent: true, diva: true } },
+      // hours, as the approved template x2_confirm_reminder (25.12, task b246d765).
+      { tick: DAY, sweep: true, expect: { template: 'x2_confirm_reminder', diva: false } },
     ],
   },
   {
@@ -179,8 +180,9 @@ export default [
     id: 'x2-105', row: 'sketches', name: 'הסקיצות מוכנות ולא בחרו: תזכורת אחרי יומיים עם הקישורים והבחירה',
     world: W(), steps: [
       enter(), ready,
-      // Two days later the 24 hours are over and there is no approved template for it: a ready message to Diva; once.
-      { tick: 2 * DAY, sweep: true, expect: { silent: true, diva: true } },
+      // Two days later the 24 hours are over; x2_sketches_reminder is approved live (25.12, task b246d765) → the
+      // template with the two links goes to the client, no line to Diva; once.
+      { tick: 2 * DAY, sweep: true, expect: { template: 'x2_sketches_reminder', diva: false } },
       { tick: 2 * DAY, sweep: true, expect: { silent: true, diva: false } },
     ],
   },
@@ -189,7 +191,7 @@ export default [
     world: W(), steps: [
       enter(), ready,
       { tick: HOUR, say: 'הסר', expect: { key: 'X2_OPTOUT_PAID' } },
-      { tick: 2 * DAY, sweep: true, expect: { silent: true, diva: true } },
+      { tick: 2 * DAY, sweep: true, expect: { template: 'x2_sketches_reminder', diva: false } },
     ],
   },
   {

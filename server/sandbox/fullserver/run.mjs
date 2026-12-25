@@ -9,6 +9,7 @@
 // Report only: prints PASS / FAIL per connection and writes out/fullserver.json.
 
 import crypto from 'node:crypto';
+import { LIVE_DB, LIVE_ENV, LIVE_UNSET } from '../live-switches.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,8 @@ const cleanup = () => { if (!keep) db.down({ quiet: true }); };
 process.on('exit', cleanup);
 process.on('SIGINT', () => process.exit(130));
 
+// The live switches by default (sandbox/live-switches.js, task b7c3e912).
+for (const k of LIVE_UNSET) delete process.env[k];
 Object.assign(process.env, {
   SUPABASE_URL: 'http://db.sandbox.invalid', SUPABASE_SERVICE_KEY: dbInfo.serviceKey, SUPABASE_ANON_KEY: dbInfo.serviceKey,
   PORTAL_URL: 'https://portal.sandbox.invalid', BOOSTER_BASE_URL: 'https://booster.sandbox.invalid',
@@ -46,8 +49,7 @@ Object.assign(process.env, {
   BOOSTER_BOT_LOOKUP_SECRET: 'sandbox-fake-booster_bot_lookup_secret', DIVAZ_BUSINESS_ID: BIZ,
   ANTHROPIC_API_KEY: 'sandbox-fake-anthropic_api_key', // a fake; the model host is answered in-process below
   STUDIO_AUTH_REQUIRED: 'true', ADMIN_API_KEY: 'sandbox-fake-admin_api_key', CRON_SECRET: 'sandbox-fake-cron_secret',
-  LIZI_X2: 'on', LIZI_X2_BUSINESS_ID: BIZ, LIZI_X2_REMINDERS: 'on', LIZI_X2_MENUS: 'on', LIZI_X2_REQUESTS: 'on',
-  LIZI_X2_ADDONS: 'on', LIZI_X2_CANCEL: 'on', LIZI_X2_TEMPLATES: 'all',
+  ...LIVE_ENV, LIZI_X2_BUSINESS_ID: BIZ,
 });
 
 // ── 2. the fake outside world, in front of the guard ────────────────────────
@@ -110,7 +112,7 @@ globalThis.setInterval = (fn, ms, ...a) => {
 const { psql } = dbInfo;
 const count = (where) => Number(String(psql(`\\pset tuples_only on\n\\pset format unaligned\nselect count(*) from ${where};`)).trim().split('\n').pop());
 psql(`insert into businesses (id, name, status, wa_phone_number_id) values ('${BIZ}', 'דיוה אוסט בניית אתרים', 'active', '${PNID}');
-      insert into business_profiles (business_id, client_mode_enabled, client_shadow) values ('${BIZ}', true, ${process.env.FS_SHADOW === 'off' ? 'false' : 'true'});`); // FS_SHADOW=off: after the shadow week
+      insert into business_profiles (business_id, client_mode_enabled, client_shadow) values ('${BIZ}', ${process.env.FS_CLIENT_MODE ? process.env.FS_CLIENT_MODE === 'on' : LIVE_DB.client_mode_enabled}, ${process.env.FS_SHADOW ? process.env.FS_SHADOW === 'on' : LIVE_DB.client_shadow});`); // FS_SHADOW / FS_CLIENT_MODE = on|off: another state on purpose
 
 // ── 5. boot index.js ────────────────────────────────────────────────────────
 const bootErrors = [];

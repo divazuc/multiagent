@@ -121,7 +121,12 @@ export async function clearSeed({ sync = true } = {}) {
 // status: a Booster status or an alias. paid: 'auto' (paid_at + settled, as the Morning check leaves it) | 'hand'
 // (only the status, as Diva's hand mark leaves it — the case of 12:42) | 'none'. portalClient: a Booster client with
 // Diva's phone as its contact and a portal row, pushed to the portal by the bridge round.
-export async function seedLead({ status, format = 'local', paid, portalClient = false, sync = true, business = 'עסק בדיקה PWTEST', clear = true } = {}) {
+// shape 'live' (REAL_LEAD_SHAPE=live, task c4d8f0a3): a paid lead built like Diva's live one of 25.12 — later_missing
+// testimonials, the 48-hour clock started 3 days ago and already past, and the client card Booster's "שולם" opens
+// (x2-project.ts x2ClientId: the lead's phone on the card, no contact, tagged express2) with its project. The portal then
+// knows no contact for the phone, only the x_state the bridge round pushes.
+export async function seedLead({ status, format = 'local', paid, portalClient = false, sync = true, business = 'עסק בדיקה PWTEST', clear = true,
+  shape = process.env.REAL_LEAD_SHAPE ?? 'plain' } = {}) {
   const st = ALIASES[status] ?? status;
   if (!STATUSES.includes(st)) throw new Error(`seed: unknown status ${status}`);
   const phone = PHONE_FORMATS[format];
@@ -131,12 +136,21 @@ export async function seedLead({ status, format = 'local', paid, portalClient = 
   const isPaid = PAID.has(st);
   const how = paid ?? (isPaid ? 'auto' : 'none');
   const now = new Date();
+  const live = shape === 'live' && isPaid;
   const lead = await sb.insert('leads', {
     client_ref: `x2:${TAG}:${crypto.randomUUID()}`, track: 'express2', source: 'express2_whatsapp', status: st,
     name: `${NAME} ${st}`, phone, email: EMAIL, package_id: 'x2_landing',
     questionnaire: { businessName: business }, required_missing: ['x2_contacted', 'x2_filling'].includes(st) ? ['what', 'audience'] : [],
-    ...(how === 'auto' ? { paid_at: new Date(now - 3 * 864e5).toISOString(), payment_settled: true } : {}),
+    ...(how === 'auto' ? { paid_at: new Date(now - 3 * 864e5).toISOString(), first_payment_at: new Date(now - 3 * 864e5).toISOString(), payment_settled: true } : {}),
+    ...(live ? { later_missing: ['testimonials'], materials_completed_at: new Date(now - 3 * 864e5).toISOString(),
+      sketch_clock_start_at: new Date(now - 3 * 864e5).toISOString(), sketch_due_at: new Date(now - 3600e3).toISOString() } : {}),
   });
+  if (live) {
+    // The card and project "שולם" opens: named after the business (clearSeed finds it by that name + the phone).
+    const card = await sb.insert('clients', { name: business, phone, email: EMAIL, tags: ['express2'], lead_source: 'express2', notes: 'PWTEST lizi-real live shape' });
+    const project = await sb.insert('projects', { client_id: card.id, name: `${business} · אתר`, status: 'ACTIVE', project_type: 'fixed', agent_enabled: false });
+    await sb.update('leads', `id=eq.${lead.id}`, { project_id: project.id });
+  }
   let client = null;
   if (portalClient) {
     client = await sb.insert('clients', { name: `${NAME} ${business}`, email: EMAIL });

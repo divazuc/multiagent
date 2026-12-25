@@ -11,7 +11,8 @@
 // "session old / missing" and "paid by hand" are the next task's).
 import fs from 'node:fs';
 import path from 'node:path';
-import { HERE, readState } from './config.mjs';
+import { pathToFileURL } from 'node:url';
+import { HERE, LIZI_CODE, readState } from './config.mjs';
 
 // REAL_MODEL=on (ef6cb346): the same matrix with the real model, kept apart from the mocked runs.
 const OUT_DIR = path.resolve(HERE, process.env.REAL_MODEL === 'on' ? '../out/matrix-model' : '../out/matrix');
@@ -94,7 +95,7 @@ async function runBatch() {
 
   const lizi = await startLizi();
   // A client's free text waits 30 s of quiet before the client agent answers (handler.js QUIET_MS): 1.5 s here.
-  (await import('../../lib/client-mode/handler.js'))._setDepsForTest({ quietMs: 1500 });
+  (await import(pathToFileURL(path.join(LIZI_CODE, 'lib/client-mode/handler.js')).href))._setDepsForTest({ quietMs: 1500 });
   const q = (sql) => lizi.psql(`\\pset tuples_only on\n\\pset format unaligned\n${sql}`).trim();
   // Lizi's per-chat state = every table that was empty right after boot (the seeded config tables are kept).
   const tables = q(`select string_agg(quote_ident(relname), ',') from pg_stat_user_tables where schemaname='public' and n_live_tup=0 and relname not in ('businesses','business_profiles');`);
@@ -102,7 +103,7 @@ async function runBatch() {
   // 24-hour window, sent ids, Booster's status): emptied per cell through their own test seams, so each cell is a
   // customer Lizi has not seen — a fast reseed otherwise read the previous cell's site state (cached minutes).
   const resetMemory = async () => {
-    const m = (p) => import(`../../lib/${p}`);
+    const m = (p) => import(pathToFileURL(path.join(LIZI_CODE, 'lib', p)).href); // LIZI_SERVER_DIR: the same seams of the checkout that runs
     (await m('client-mode/x2-menus.js'))._setDepsForTest({});
     (await m('client-mode/x2-optout.js'))._setDepsForTest({});
     (await m('client-mode/x2-glitch.js'))._setDepsForTest({});

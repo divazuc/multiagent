@@ -231,6 +231,22 @@ async function keepMaterials({ burst, cache, from, who, sendTelegram, sketch, sk
   return !failed.length && sketching ? (await import('./x2-texts.js')).X2_MATERIALS_KEPT : sketch.SKETCH_FAILED;
 }
 
+// [חדש 6] for a paying express client (task b7c3e912, x2-66): after the handoff Lizi is quiet, and the first message the
+// client writes then goes to Diva with its words — once. In this process only (a restart forgets it: the chat is there).
+const handoffs = new Map(); // `${businessId}:${from}` → { at, sent, who }
+export function _clearHandoffsForTest() { handoffs.clear(); }
+export async function afterHandoff({ businessId, from, message }, { sendTelegram } = {}, now = Date.now()) {
+  const k = `${businessId}:${from}`;
+  const h = handoffs.get(k);
+  if (!h || h.sent || now - h.at > WANTS_DIVA_MINUTES * 60 * 1000) return false;
+  h.sent = true;
+  const t = message?.text?.body ?? message?.interactive?.button_reply?.title ?? message?.interactive?.list_reply?.title
+    ?? message?.button?.text ?? message?.[message?.type]?.caption ?? `(${message?.type === 'audio' ? 'הקלטה' : message?.type === 'image' ? 'תמונה' : 'הודעה'})`;
+  const { notifyDiva, KIND } = await import('./notify.js');
+  await notifyDiva({ kind: KIND.contact, client: h.who, text: `${h.who} (…${String(from).slice(-4)}) כתב/ה לך (אחרי שביקש/ה לדבר איתך): "${String(t).slice(0, 300)}"` }, { sendTelegram }).catch(() => {});
+  return true;
+}
+
 export async function answerTurn({ businessId, from, contact, quotedWaId = null }, now = Date.now()) {
   const store = await getDb();
   const rows = await store.recentRows(businessId, from);
@@ -262,19 +278,21 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   // Stage 6: the answer to "מה צריך לתקן?" (after a tap on "עוד לא, צריך תיקונים") is the fix.
   const lastOut = rows.filter((r) => r.direction === 'out').at(-1);
   const { FIX_TYPE, recordFix } = deps.updates ?? await import('./updates.js');
-  if (lastOut?.message_type === FIX_TYPE && lastOut.request_id && message && !tapsOnly) {
+  // A wish to talk to Diva or a person is never the fix, the notes or the direction (x2-66): the handoff below.
+  const wantsPerson = Boolean(message) && (await import('./x2-entry.js')).asksForDiva(message);
+  if (lastOut?.message_type === FIX_TYPE && lastOut.request_id && message && !tapsOnly && !wantsPerson) {
     await recordFix({ businessId, from, contact, requestId: lastOut.request_id, note: message.slice(0, 4000) });
     return null;
   }
   // Express 2.0: the answer to the sketches' changes question is the notes (or "הכל מושלם") — to Booster.
   const sketch = deps.sketch ?? await import('./x2-sketch.js');
-  if (lastOut?.message_type === sketch.SKETCH_NOTES_TYPE && message && !tapsOnly) {
+  if (lastOut?.message_type === sketch.SKETCH_NOTES_TYPE && message && !tapsOnly && !wantsPerson) {
     const last = burst.at(-1);
     await sketch.recordSketchNotes({ businessId, from, contact, note: message.slice(0, 2000), messageId: last.wa_message_id ?? `${from}:${last.created_at}` });
     return null;
   }
   // The answer to the extra sketch's direction question (after its payment) is the direction — to Booster.
-  if (lastOut?.message_type === sketch.SKETCH_DIRECTION_TYPE && message) {
+  if (lastOut?.message_type === sketch.SKETCH_DIRECTION_TYPE && message && !wantsPerson) {
     const last = burst.at(-1);
     await sketch.recordSketchDirection({ businessId, from, contact, note: message.slice(0, 2000), messageId: last.wa_message_id ?? `${from}:${last.created_at}` });
     return null;
@@ -348,7 +366,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   if (materials) {
     reply = await keepMaterials({ burst, cache, from, who, sendTelegram, sketch, sketching: status?.stage === 3 });
     fixed = true;
-  } else if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
+  } else if (x2Biz && asksForDiva(message)) {
     reply = x2Texts.X2_HANDOFF_DIVA;
     silence = true;
     const { notifyDiva, KIND } = await import('./notify.js');
@@ -390,7 +408,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     // stage → the approved status message (x2 script "status") with its buttons, as for a returning client.
     if (status.stage === 3) reply = x2Texts.X2_CONFIRM_ALREADY;
     else {
-      reply = x2Texts.paidStatusText(status.state, { business: clients[0]?.client_name ?? null });
+      reply = x2Texts.paidStatusText(status.state, { business: clients[0]?.client_name ?? null, now });
       buttons = [x2Texts.MENU_BUTTONS.request, x2Texts.MENU_BUTTONS.materials];
     }
   } else if (x2Biz && openQ?.ids?.has('x2s:1') && message && !ASKS_NOT_NOTES.test(message)) {
@@ -427,7 +445,8 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
         && !(deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from)?.ids?.has('x2x:no'))
     && (status ??= await expressStatus(from))) {
     // "שאלון", "לשלם", "להמשיך" from a client who already paid (a91d5c37): the site's status, never the questionnaire.
-    reply = x2Texts.paidStatusText(status.state, { business: contact?.booster?.business ?? clients[0]?.client_name ?? null });
+    reply = x2Texts.paidStatusText(status.state, { business: contact?.booster?.business ?? clients[0]?.client_name ?? null, now });
+    { const late = x2Texts.sketchesLateNotice({ from, who, state: status.state }, now); if (late) { const { notifyDiva, KIND } = await import('./notify.js'); await notifyDiva({ kind: KIND.question, client: who, text: late }, { sendTelegram }).catch(() => {}); } }
     buttons = [x2Texts.MENU_BUTTONS.request, x2Texts.MENU_BUTTONS.materials];
     fixed = true;
   } else if (boosterOnly) {
@@ -512,8 +531,10 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     if (!silence) return;
     const arm = deps.armStanddown ?? (await import('../coexistence.js')).armStanddown;
     await arm(from, businessId, WANTS_DIVA_MINUTES).catch((e) => console.error('[client-mode] standdown for "wants Diva" failed:', e.message));
+    handoffs.set(`${businessId}:${from}`, { at: now, sent: false, who });
   };
-  if (!fixed && await shadow.isShadow(businessId)) {
+  // A paying express client is never in the shadow week (Diva 25.12): its answer goes out at once, as tested.
+  if (!fixed && !contact?.express && await shadow.isShadow(businessId)) {
     await shadow.createDraft({ businessId, sessionId: from, message, history, draft: reply, requestId, clients, who });
     await quiet();
     return reply;

@@ -131,11 +131,18 @@ test('texts: plural, no "אנחנו", no service name; a choice ends with its qu
 
 test('fixed answers: the stage, the missing items as bullet lines, dates and prices', () => {
   const pre = texts.prepaidStatusText({ status: 'x2_filling', missing: ['businessName', 'color', 'unknownKey', 'other'], link: 'L' });
-  assert.match(pre, /האתר שלכם נמצא עכשיו בשלב 1 מתוך 6: השאלון והחומרים\.\nהשלבים:\n• השאלון והחומרים\n• התשלום/);
+  // the current stage in WhatsApp bold, the words as they are (task b7c3e912)
+  assert.match(pre, /האתר שלכם נמצא עכשיו בשלב 1 מתוך 6: השאלון והחומרים\.\nהשלבים:\n• \*השאלון והחומרים\*\n• התשלום\n/);
   assert.match(pre, /\n• שם העסק\n• הצבעים\n• עוד פרט בשאלון\n/); // an unknown key once, never its raw name
   assert.doesNotMatch(pre, /unknownKey/);
   assert.match(texts.prepaidStatusText({ status: 'x2_checkout', link: 'L' }), /שלב 2 מתוך 6: התשלום[\s\S]*נשאר רק התשלום/);
-  assert.match(texts.paidStatusText({ status: 'x2_sketching', due_at: '2026-12-07T12:00:00Z' }), /עד יום שני 7\.12 בשעה 14:00/);
+  // stage 3: never a day or an hour (Diva 16.12) — [חדש 39] before the due time, her second line after it
+  const sk = { status: 'x2_sketching', due_at: '2026-12-07T12:00:00Z' };
+  const early = texts.paidStatusText(sk, { now: Date.parse('2026-12-06T12:00:00Z') });
+  const late = texts.paidStatusText(sk, { now: Date.parse('2026-12-08T12:00:00Z') });
+  assert.ok(early.includes(texts.X2_SKETCHING_NOW) && late.includes(texts.X2_SKETCHING_LATE), early + late);
+  assert.match(early, /• \*הסקיצות בהכנה\*\n/);
+  for (const t of [early, late]) assert.doesNotMatch(t, /יום (?:ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)|בשעה|\d{1,2}:\d{2}/);
   assert.match(texts.paidStatusText({ status: 'x2_revisions', round: 2, business_name: 'פרחי דיוה' }), /האתר של פרחי דיוה[\s\S]*סבב 2 מתוך 3/);
   assert.match(texts.paidStatusText({ status: 'x2_live', quota: { requests_month: 10, used: 3, packs_left: 5 } }), /נשארו לכם 12 בקשות החודש/);
   assert.match(texts.nextChargeText({ next_charge_at: '2027-01-01T08:00:00Z', next_charge_ils: 249 }), /249 ₪ \+ מע"מ/);
@@ -319,7 +326,7 @@ test('after payment: free text never touches the menus or the portal state', asy
   const w = world({ contact: CONTACT, state: PAID });
   menus._setDepsForTest({ now: () => T0, async fetchXState() { calls++; return PAID; }, io: {} });
   await w.say(txt('אפשר לשנות את הצבע של הכפתור?'));
-  assert.equal(calls, 0);
+  assert.ok(calls <= 1, String(calls)); // the gate's one check that this is an express client (task b7c3e912), no menu
   assert.equal(w.agentTurns.length, 1);
 });
 

@@ -118,6 +118,8 @@ export async function judgeStep(expect = {}, { out, diva, claimed, boosterFns = 
     if (JSON.stringify(got) !== JSON.stringify(expect.titles)) fails.push(`מצופים הכפתורים ${expect.titles.join(' · ')} · נשלחו: ${got.join(' · ') || '(אין)'}`);
   }
   if (expect.silent && out.length) fails.push(`מצופה שקט · נשלחו ${out.length} הודעות`);
+  // Outside the 24 hours: the approved template of that name went out (LIZI_X2_TEMPLATES, task b246d765).
+  if (expect.template && !out.some((s) => s.kind === 'template' && s.templateName === expect.template)) fails.push(`מצופה התבנית ${expect.template} · נשלח: ${out.map((s) => s.templateName ?? s.kind).join(', ') || '(כלום)'}`);
   if (expect.answered && claimed === false) fails.push('↪ ההודעה הלכה לבוט הלידים הישן, לא לליזי של האקספרס');
   else if (expect.answered && !out.length) fails.push(diva.length ? 'הלקוח נשאר בלי מענה (רק שורה לדיוה)' : 'הלקוח נשאר בלי מענה');
   if (expect.back) {

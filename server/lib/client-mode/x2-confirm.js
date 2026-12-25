@@ -20,6 +20,7 @@ import { X2_UNSURE, X2_BUTTONS as B, X2_CONFIRM_ADD_PROMPT, X2_CONFIRM_ADDED, X2
 import { waPhone } from './updates.js';
 import { SKETCH_FAILED } from './x2-sketch.js';
 import { X2_HANDOFF_DIVA } from './x2-texts.js';
+import { asksForDiva } from './x2-entry.js';
 
 const BUTTONS = [B.confirmStart, B.addMore];
 const END_WAIT = new Set(['already_started', 'not_waiting', 'wrong_status']);
@@ -205,9 +206,8 @@ export function handleConfirmWait(args, now = deps.now?.() ?? Date.now()) {
   return withLock(`${args.businessId}:${args.phone}`, () => handleLocked(args, now));
 }
 
-// "דיוה" with a wish to talk (x2-entry.js asksForDiva), or "נציג".
-const wantsDivaNow = (t) => /^\s*(?:נציג|נציגה)[\s.!?]*$/.test(t)
-  || (/דיוה/.test(t) && /(לדבר|לשוחח|שיחה|תתקשר|שתתקשר|להתקשר|תחזור|שתחזור|תיצור קשר|שתיצור)/.test(t));
+// "דיוה" with a wish to talk, or "נציג" (x2-entry.js asksForDiva, one test for every stage).
+const wantsDivaNow = (t) => asksForDiva(t);
 // A question, not an addition: a question mark, or a question word first.
 const asksAQuestion = (t) => /\?\s*$/.test(t) || /^\s*(?:מתי|איך|למה|כמה|האם|איפה|מה קורה|מה עם)(?=\s|$)/.test(t);
 

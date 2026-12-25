@@ -130,7 +130,13 @@ test('asksForDiva: only an explicit wish to talk to Diva', () => {
   assert.equal(x2.asksForDiva('אפשר לדבר עם דיוה?'), true);
   assert.equal(x2.asksForDiva('שדיוה תתקשר אליי'), true);
   assert.equal(x2.asksForDiva('דיוה בנתה לחברה שלי אתר'), false);
-  assert.equal(x2.asksForDiva('אפשר לדבר עם מישהו?'), false);
+  // "נציג" is always heard (task b7c3e912), alone or asking to talk / be passed on — never as content of the site.
+  for (const t of ['נציג', 'נציג.', 'נציגה', 'נציג בבקשה', 'אני רוצה לדבר עם נציג', 'תעבירו אותי לנציג', 'אפשר לדבר עם מישהו?', 'בן אדם בבקשה', 'אפשר לדבר עם בן אדם?']) {
+    assert.equal(x2.asksForDiva(t), true, t);
+  }
+  for (const t of ['תוסיפו תמונה של הנציג שלנו', 'הנציג שלנו יופיע בעמוד הבית', 'מה המחיר?', 'שלום', 'מישהו שאל אותי על האתר']) {
+    assert.equal(x2.asksForDiva(t), false, t);
+  }
 });
 
 test('firstName: a plain first word only', () => {
@@ -894,9 +900,9 @@ test('come back: after payment → the site status (key status), no questionnair
     await welcomedYesterday(w);
     p.flip();
     await w.say(txt(SITE_TEXT));
-    const reply = w.sent.at(-1);
-    assert.equal(reply.text, texts.paidStatusText({ status: 'x2_sketching', stage: 3, business_name: 'סטודיו בדיקה' }));
-    assert.deepEqual(reply.buttons.map((b) => b.id), ['x2m:request', 'x2m:materials', 'x2m:ok']);
+    // Client mode off too (task b7c3e912): a paying express client gets the client's whole path, not the lead's flow.
+    assert.equal(w.clientTurns.length, 1);
+    assert.equal(w.clientTurns[0].contact.express, true);
     assert.equal(w.codeCalls.length, 1);
   } finally { menusMod._setDepsForTest(null); }
 });
@@ -909,7 +915,9 @@ test('come back: after payment, the portal does not know the phone → the site 
     await welcomedYesterday(w);
     p.flip();
     await w.say(txt(SITE_TEXT));
-    assert.equal(w.sent.at(-1).text, texts.paidStatusText({ status: 'x2_paid' }));
+    // Client mode off too (task b7c3e912): a paying express client gets the client's whole path, not the lead's flow.
+    assert.equal(w.clientTurns.length, 1);
+    assert.equal(w.clientTurns[0].contact.express, true);
     assert.equal(w.codeCalls.length, 1);
   } finally { menusMod._setDepsForTest(null); }
 });
@@ -990,7 +998,9 @@ test('paid claim: Booster has the payment → the site status, nothing pending',
     await welcomedYesterday(w);
     p.flip();
     await w.say(txt('השלמתי את התשלום'));
-    assert.equal(w.sent.at(-1).text, texts.paidStatusText({ status: 'x2_paid', stage: 3, business_name: 'סטודיו בדיקה' }));
+    // Client mode off too (task b7c3e912): a paying express client gets the client's whole path, not the lead's flow.
+    assert.equal(w.clientTurns.length, 1);
+    assert.equal(w.clientTurns[0].contact.express, true);
     assert.equal(w.session().pay_claim_at, undefined);
   } finally { menusMod._setDepsForTest(null); }
 });
@@ -1085,15 +1095,17 @@ for (const status of PAID_AFTER) {
       seedPaidSession(w);
       for (const make of FIRSTS) {
         const before = w.sent.length;
-        await w.say(make());
+        const turns = w.clientTurns.length;
+        assert.equal(await w.say(make()), true);
         const out = w.sent.slice(before);
-        assert.ok(out.length >= 1, 'no silence');
+        // Client mode off too (task b7c3e912): the whole path of a paying client — never the express lead's flow.
+        assert.ok(out.length >= 1 || w.clientTurns.length === turns + 1, 'no silence');
+        if (w.clientTurns.length > turns) assert.equal(w.clientTurns.at(-1).contact.express, true);
         assert.equal(w.codeCalls.length, 0);
         for (const m of out) {
           assert.notEqual(m.kind, 'code');
           assert.doesNotMatch(m.text ?? '', /הנה הקישור לשאלון|divazuc\.com\/express|מוכן לתשלום|עצרנו לפני/);
         }
-        assert.equal(out.at(-1).text, texts.paidStatusText({ status }));
       }
     } finally { menusMod._setDepsForTest(null); }
   });
@@ -1106,7 +1118,9 @@ test('paid_at from Booster alone (a status that is not a paid one) → the site 
     seedPaidSession(w);
     await w.say(txt('היי'));
     assert.equal(w.codeCalls.length, 0);
-    assert.equal(w.sent.at(-1).text, texts.paidStatusText({ status: 'x2_paid', stage: 3 }));
+    // Client mode off too (task b7c3e912): a paying express client gets the client's whole path, not the lead's flow.
+    assert.equal(w.clientTurns.length, 1);
+    assert.equal(w.clientTurns[0].contact.express, true);
   } finally { menusMod._setDepsForTest(null); }
 });
 
