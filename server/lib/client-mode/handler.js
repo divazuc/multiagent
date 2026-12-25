@@ -52,6 +52,11 @@ const GREETING_ONLY = /^\s*(?:היי+|הי|שלום|אהלן|הלו+|בוקר ט
 // A wish to cancel or how to ("אני רוצה לבטל…", "איך מבטלים?", "ביטול המנוי"): the cancel flow, not a question about the
 // refund. Only the conditional "אם אבטל / נבטל…" is a question (the real model round, 25.12).
 const CANCEL_WISH = /מבטל|לבטל|ביטול|תבטל|בטלו|בטלי/;
+// A short, explicit typed question on the next charge (Duet 25.12 12:00): "מתי החיוב הבא?", "מתי מחייבים אותי?",
+// "מתי יורד התשלום הבא?". The whole message is the question — a complaint, a sum or a mixed question stays with Diva.
+const NEXT_CHARGE_ASK = /^\s*(?:ו?מתי\s+(?:(?:יהיה|יבוא|יורד|ירד)\s+)?(?:ה?חיוב|ה?תשלום)(?:\s+ה?חודשי)?\s+(?:ה?בא|הקרוב)|ו?מתי\s+(?:(?:אתם|את)\s+)?(?:מחייבים|מחייבת|תחייבו|תחייבי)\s+אותי(?:\s+(?:שוב|בפעם הבאה|בחודש הבא))?|ו?מתי\s+יורד\s+(?:ה?תשלום|ה?חיוב|הכסף)(?:\s+ה?חודשי)?|(?:ה?חיוב|ה?תשלום)\s+ה?בא\s+מתי)[\s.!?]*$/;
+// "כמה אקבל בחזרה?" is a sum, not the date of the refund row: Diva, as the brief asks (25.12). "תוך כמה זמן" is a time.
+const REFUND_SUM = /סכום|כמה(?!\s+(?:זמן|ימים))/;
 const WHY_ONLY = /^\s*(?:רגע[\s,]*)?(?:אבל\s+)?למה(?:\s+(?:בדיוק|זה|ככה))?[\s.,!?]*$/;
 async function openQuestion(businessId, from, message) {
   try {
@@ -355,12 +360,14 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   // Nothing is cancelled. An explicit wish to cancel ("אני רוצה לבטל…") stays the agent's cancel flow.
   // A paying client the portal knows by phone only (task 31c2d903) too, when the portal has its x_state (its dates).
   if (x2Biz && (clients.length === 1 ? !boosterOnly : !!boosterOnly && !boosterOnly.portalKnows) && message && !mediaOnly && !materials && !openQ?.ids?.has('x2x:yes')
-      && !CANCEL_WISH.test(message) && (await import('./x2-cancel.js')).asksAboutRefund(message)
+      && (NEXT_CHARGE_ASK.test(message) || !CANCEL_WISH.test(message) && !REFUND_SUM.test(message) && (await import('./x2-cancel.js')).asksAboutRefund(message))
       && (clients.length === 1 || await (deps.menus ?? await import('./x2-menus.js')).expressState(from).then((st) => !!st && st.source !== 'booster', () => false))) {
+    // The same row as the billing menu's tap: "מתי החיוב הבא" (x2m:bill:next) or "עד מתי החזר מלא" (x2m:bill:refund).
+    const id = NEXT_CHARGE_ASK.test(message) ? 'x2m:bill:next' : 'x2m:bill:refund';
     const menus = deps.menus ?? await import('./x2-menus.js');
     const r = menus.menusOn?.() === false ? null : await menus.handlePaidMenu({
-      businessId, from, contact, message: { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'x2m:bill:refund', title: '' } } }, text: null,
-    }, now).catch((e) => { console.error('[client-mode] refund answer failed — the agent answers:', e.message); return null; });
+      businessId, from, contact, message: { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id, title: '' } } }, text: null,
+    }, now).catch((e) => { console.error('[client-mode] billing answer failed — the agent answers:', e.message); return null; });
     if (r?.handled) return r.done;
   }
   if (materials) {
