@@ -105,8 +105,12 @@ export default [
     world: W(), steps: [{ image: true, cell: 'image', expect: welcome }],
   },
   {
-    id: 'x2-17', row: 'new', name: 'הודעה ראשונה "אני רוצה לדבר עם דיוה": פתיחה ושורה לדיוה',
-    world: W(), steps: [{ say: 'אני רוצה לדבר עם דיוה', cell: 'diva', expect: { ...welcome, diva: true } }],
+    // Task d5e9a1b4 (the flowchart: '"נציג" מזוהה תמיד'): the handoff, not the welcome; the welcome on the way back.
+    id: 'x2-17', row: 'new', name: 'הודעה ראשונה "אני רוצה לדבר עם דיוה": העברה לדיוה, והפתיחה אחרי "לחזור לתהליך"',
+    world: W(), steps: [
+      { say: 'אני רוצה לדבר עם דיוה', cell: 'diva', expect: { match: 'כתבו לי כאן על מה מדובר', diva: true, buttons: ['x2d:back'] } },
+      { tick: MIN, tap: ['x2d:back', 'לחזור לתהליך'], expect: welcome },
+    ],
   },
   {
     id: 'x2-18', row: 'new', name: 'הפורטל לא עונה בהודעה הראשונה: ליזי של האקספרס עונה, לא הבוט הישן',

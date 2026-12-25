@@ -385,8 +385,13 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     const place = placeOf(lead) === 'pay' ? 'pay' : (row.last_code_at || lead?.status === 'x2_filling') ? 'form' : 'start';
     return whereStopped({ place, business: lead?.business ?? null, missing: lead?.requiredMissing ?? null });
   };
-  const backToStage = async (opening = false) => {
+  // welcome: a new contact whose very first message asked for Diva never got the welcome — on the way back it gets it.
+  const backToStage = async (opening = false, welcome = false) => {
     const s = await stageNow();
+    if (welcome && s.buttons === WELCOME_BUTTONS) {
+      await out.sendButtons({ to: from, text: x2Welcome({ name }), buttons: WELCOME_BUTTONS, businessId });
+      return;
+    }
     await out.sendButtons({ to: from, text: opening ? `${REMIND_OPENING}\n${s.text}` : s.text, buttons: s.buttons, businessId });
   };
 
@@ -568,16 +573,20 @@ export async function handleX2Message({ businessId, from, message, profileName, 
   // 1. The first message: the welcome ([חדש 1]) with its two buttons — the link and the code come after
   //    "יאללה, מתחילים" ([חדש 30]).
   //    A tap of "יאללה, מתחילים" / "לשלוח קוד חדש" on an old welcome (a deleted draft) is the start itself: below.
+  //    "נציג" / a wish to talk to Diva as the very first message (Duet 25.12 11:25; the flowchart: '"נציג" מזוהה תמיד'):
+  //    not the welcome — the handoff of section 2. welcome_sent_at is the same moment as talk_diva_at, so "לחזור לתהליך"
+  //    knows the welcome never went out (1b): a known lead goes back where it stopped, a new contact gets the welcome.
+  if (!row.welcome_sent_at && !tap && asksForDiva(text)) row.welcome_sent_at = iso;
   if (!row.welcome_sent_at && tap !== 'x2:start' && tap !== 'x2:code') {
     // Booster already has this lead in the questionnaire or after it (mismatch 24.12: a session lost or never kept, a
     // lead who stopped mid-way writing for the first time here): where the lead stopped, with that stage's buttons —
     // never the welcome again. A plain new contact (x2_contacted, no answers yet) gets the welcome.
-    const known = !x2 && !asksForDiva(text) ? await readLead() : null;
+    const known = !x2 ? await readLead() : null;
     // A question (or a voice note) as the very first message (matrix R4, 24.12): the opening goes out as always, and the
     // question reaches Diva — kept on the lead in Booster, else Lizi's own line to her. Nothing new is said to the client.
     const firstQuestion = async () => {
       const voice = !tap && !String(text ?? '').trim() && message?.type === 'audio';
-      if (!voice && (tap || !isQuestion(text) || claimsPaid(text) || asksForDiva(text))) return;
+      if (!voice && (tap || !isQuestion(text) || claimsPaid(text))) return;
       const question = voice ? '(הקלטה בוואטסאפ, בהודעה הראשונה)' : text.slice(0, 300);
       let kept = null;
       try { kept = await (deps.questionLead ?? (await import('../booster-client.js')).questionX2Lead)({ phone, text: question, messageId: message?.id ?? null }); } catch (e) {
@@ -596,9 +605,6 @@ export async function handleX2Message({ businessId, from, message, profileName, 
     await save();
     await out.sendButtons({ to: from, text: x2Welcome({ name }), buttons: WELCOME_BUTTONS, businessId });
     await firstQuestion();
-    if (asksForDiva(text)) {
-      await out.notify('contact', `${who} פנה לליזי וביקש לדבר איתך. ההודעה: "${text.slice(0, 300)}"`);
-    }
     return 'welcome';
   }
   row.welcome_sent_at ??= iso;
@@ -607,12 +613,13 @@ export async function handleX2Message({ businessId, from, message, profileName, 
 
   // 1b. Back to the process: "לחזור לתהליך" ([חדש 6]), "להמשיך בתהליך" ([חדש 5]), "כן, להמשיך בתהליך" ([חדש 40]).
   if (tap === 'x2d:back' || tap === 'x2q:back' || tap === 'x2k:go') {
+    const noWelcomeYet = Boolean(row.talk_diva_at) && Date.parse(row.talk_diva_at) === Date.parse(row.welcome_sent_at);
     clearTalk();
     row.diva_wait_at = null;
     if (tap === 'x2k:go' && row.diva_question_at) row.diva_go_at = iso;
     row.unclear_count = 0;
     await save();
-    await backToStage();
+    await backToStage(false, noWelcomeYet);
     return 'back';
   }
   // 1c. "לא, קודם תשובה מדיוה" ([חדש 41]): no reminders while Diva's answer is waited for (x2-outbox.js reads diva_wait_at).
