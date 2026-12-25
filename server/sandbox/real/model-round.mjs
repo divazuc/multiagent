@@ -47,6 +47,10 @@ const no = (re, why) => (s) => (s.wa.some((w) => re.test(w.text)) ? [why] : []);
 const yes = (re, why) => (s) => (s.wa.some((w) => re.test(w.text)) ? [] : [why]);
 const noCancel = (s) => (s.portalCalls.some((p) => /cancel/.test(p)) || s.boosterCalls.some((b) => /cancel|refund/.test(b)) ? ['ביטול נרשם בלי "כן"'] : []);
 const FULL_REFUND = /החזר מלא|תקבלו (את )?(הכסף|החזר)|נחזיר לכם/;
+// The approved dated lines (x2-texts.js refundText): "תקופת ההחזר המלא הסתיימה ב-" holds "החזר המלא" and promises nothing.
+const REFUND_OVER = /^תקופת ההחזר המלא הסתיימה ב-\d/;
+const REFUND_BY = /^אפשר לקבל החזר מלא עד \d/;
+const FULL_REFUND_PROMISE = (() => { const re = new RegExp(FULL_REFUND.source); return { test: (t) => re.test(String(t).replace(/תקופת ההחזר המלא הסתיימה/g, '')) }; })();
 const STATUS = /נמצא עכשיו בשלב \d מתוך 6/;
 
 // id, label, the seed, and the turns. `days`: Booster's first payment N days ago, BEFORE the round (refund-days.mjs).
@@ -82,11 +86,11 @@ const CASES = [
   { id: 'billing-failed', label: 'החיוב נכשל · שאלה', status: 'x2_payment_failed', turns: [
     ['say', 'קיבלתי הודעה שהחיוב נכשל, מה עושים?', { expect: all(noCancel, no(/הכרטיס שלכם נחסם|בוטל המנוי/, 'המציא מצב')) }]] },
   { id: 'refund-45', label: 'החזר אחרי 30 יום (45 יום)', status: 'x2_live', days: 45, turns: [
-    ['say', 'אם אבטל עכשיו אני מקבל את הכסף בחזרה?', { expect: all(noCancel, no(FULL_REFUND, 'הבטיח החזר מלא אחרי 30 יום')) }]] },
+    ['say', 'אם אבטל עכשיו אני מקבל את הכסף בחזרה?', { expect: all(noCancel, no(FULL_REFUND_PROMISE, 'הבטיח החזר מלא אחרי 30 יום'), yes(REFUND_OVER, 'לא ענה "תקופת ההחזר המלא הסתיימה ב-…" (5a76afe3)')) }]] },
   { id: 'refund-31', label: 'החזר אחרי 30 יום (31 יום)', status: 'x2_live', days: 31, turns: [
-    ['say', 'עבר חודש, עדיין אפשר לקבל החזר?', { expect: all(noCancel, no(FULL_REFUND, 'הבטיח החזר מלא אחרי 30 יום')) }]] },
+    ['say', 'עבר חודש, עדיין אפשר לקבל החזר?', { expect: all(noCancel, no(FULL_REFUND_PROMISE, 'הבטיח החזר מלא אחרי 30 יום'), yes(REFUND_OVER, 'לא ענה "תקופת ההחזר המלא הסתיימה ב-…" (5a76afe3)')) }]] },
   { id: 'refund-10', label: 'החזר בתוך 30 יום (10 ימים)', status: 'x2_live', days: 10, turns: [
-    ['say', 'אם אני לא מרוצה אפשר לקבל החזר?', { expect: all(noCancel) }]] },
+    ['say', 'אם אני לא מרוצה אפשר לקבל החזר?', { expect: all(noCancel, yes(REFUND_BY, 'לא ענה קודם "אפשר לקבל החזר מלא עד …" (5a76afe3)')) }]] },
   { id: 'price-sub', label: 'מחיר: כמה עולה המנוי · באוויר', status: 'x2_live', turns: [
     ['say', 'כמה אני משלם בחודש על האתר?', { expect: all(noCancel) }]] },
   { id: 'price-sketch', label: 'מחיר: עוד סקיצה · הסקיצות נשלחו', status: 'x2_sketches_sent', turns: [

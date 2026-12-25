@@ -230,6 +230,32 @@ test('answerTurn: the message after the changes question (text or a transcribed 
   assert.deepEqual([got[0].note, got[0].messageId], ['להחליף את התמונה הראשית', 'wamid.IN7']);
 });
 
+// Real model round, x2_live (task 5a76afe3): an old "כן, לבטל ולקבל החזר" tapped while the changes question was open
+// became the list "סבב תיקונים 1 … 1. כן, לבטל ולקבל החזר". A tap is a button's title, never the client's own words.
+test('answerTurn: a tap of a button after the changes question is not the notes — the agent answers it', async () => {
+  const at = (ago) => new Date(Date.now() - ago).toISOString();
+  const agent = [];
+  const got = [];
+  h._setDbForTest({
+    async recentRows() {
+      return [
+        { direction: 'out', sent_text: S.sketchChosenText(1), message_type: S.SKETCH_NOTES_TYPE, created_at: at(60_000) },
+        { direction: 'in', text: 'כן, לבטל ולקבל החזר', message_type: 'interactive', handled: 'client_mode', wa_message_id: 'wamid.IN8', created_at: at(1_000) },
+      ];
+    },
+    async requestOfSent() { return null; },
+    async saveOut() {},
+  });
+  h._setDepsForTest({
+    standdown: async () => false, send: async () => ({}), agent: async (a) => { agent.push(a); return { reply: 'x' }; },
+    shadow: { isShadow: async () => false, recentCorrections: async () => [], withCorrections: (p) => p },
+    sketch: { SKETCH_NOTES_TYPE: S.SKETCH_NOTES_TYPE, recordSketchNotes: async (a) => { got.push(a); } },
+  });
+  await h.answerTurn({ businessId: BIZ, from: FROM, contact });
+  assert.equal(got.length, 0, 'not recorded as the sketch notes');
+  assert.equal(agent.length, 1, 'the agent answers the tap');
+});
+
 // ── The extra sketch's direction (spec 2026-12-23 §6) ───────────────────────
 function directionSetup(result) {
   const s = setup();

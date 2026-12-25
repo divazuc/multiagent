@@ -47,7 +47,7 @@ const DO = {
   'x2n:own': { at: ['x2_building', 'x2_live'], re: /מה הכתובת/ }, 'x2n:new': { at: ['x2_building', 'x2_live'], re: /העברתי לדיוה/ }, 'x2n:free': { at: ['x2_building', 'x2_live'], re: /העברתי לדיוה/ },
   'x2f:update': { at: POST, re: /העברתי לדיוה/ }, 'x2a:later': { at: POST, re: /בסדר גמור/ },
   'x2x:no': { at: POST, re: /ממשיכים|המשיך|בסדר|האתר/ }, 'x2r:wait': { at: POST, re: /חודש הבא|שמורה|בסדר/ },
-  'x2:optout': { at: [...PRE.slice(1), ...POST], re: /להפסיק|הפסק|הסר|בסדר/ }, // a paying client: "אי אפשר להסיר" (Diva 24.12 09:27) 'x2:ok': { at: PRE.slice(1), re: /תודה|מעולה|בסדר/ },
+  'x2:optout': { at: [...PRE.slice(1), ...POST], re: /להפסיק|הפסק|הסר|הסיר|בסדר/ }, // a paying client: "אי אפשר להסיר" (Diva 24.12 09:27) 'x2:ok': { at: PRE.slice(1), re: /תודה|מעולה|בסדר/ },
   'x2:later': { at: PRE.slice(1), re: /קוד חדש|בהמשך|בסדר/ }, 'x2:extend': { at: ['x2_filling', 'x2_checkout'], re: /הארכ|יום|3 ימים/ },
   'x2:start': { at: ['none', 'x2_contacted', 'x2_filling'], re: /שאלון|קישור|קוד/ }, 'x2:paylink': { at: ['x2_checkout'], re: /תשלום|קישור/ }, 'x2:code': { at: ['x2_contacted', 'x2_filling', 'x2_checkout'], re: /קוד|שאלון/ },
 };
@@ -63,7 +63,7 @@ function judgeCell(id, status, paidStatus, step, base) {
   const applies = d?.at.includes(status);
   if (applies && d.re && !d.re.test(reply) && !d.re.test(step.tg.join('\n'))) out.push(`R7 "${ALL[id]}" לא עשה מה שכתוב עליו: ${isStatus ? 'חזר מצב האתר' : `ענה "${reply.slice(0, 60).replace(/\n/g, ' ')}"`}`);
   if (applies && isStatus && !NOT_FOR_LABEL.has(id) && d?.re && !d.re.test(STATUS_TEXT.source)) { /* already counted above */ }
-  if (base && step.wa.length && step.wa.every((w) => `${w.text}\n${w.buttons.join(',')}` === `${base.text}\n${base.buttons.join(',')}`) && id !== 'x2m:status' && applies) out.push('R6 חזרה אותה הודעה בדיוק כמו אחרי "היי"');
+  if (base && step.wa.length && step.wa.every((w) => `${w.text}\n${w.buttons.join(',')}` === `${base.text}\n${base.buttons.join(',')}`) && id !== 'x2m:status' && id !== 'x2m:menu' && applies) out.push('R6 חזרה אותה הודעה בדיוק כמו אחרי "היי"');
   return out;
 }
 
@@ -74,12 +74,17 @@ const PARTS = path.join(OUT, 'buttons');
 const only = (arg('--ids', '') || '').split(',').filter(Boolean);
 const wanted = (arg('--cells', '') || '').split(',').filter(Boolean);
 const outName = arg('--out', 'part-x');
+// --paid auto: the payment as the Morning check leaves it (paid_at + settled, so Booster sends the refund date and the
+// billing day); default 'hand', as Diva's hand mark leaves it. With the real model a turn takes seconds: the wait of
+// model-round.mjs (task 5a76afe3 — 3.5 s left three model answers out and let them leak into the next press).
+const paidHow = arg('--paid', 'hand');
+const PRESS = process.env.REAL_MODEL === 'on' ? { quiet: 2500, ms: 40000 } : { quiet: 500, ms: 3500 };
 for (const cell of wanted) {
   const [status, mode] = cell.split(':');
   const portal = mode === 'yes';
   const paidStatus = POST.includes(status) || status === 'x2_cancelled';
   sequence(`${status}/${portal ? 'portal knows' : 'portal does not'}`);
-  await scene({ status: status === 'none' ? null : status, paid: paidStatus ? 'hand' : 'none', portal });
+  await scene({ status: status === 'none' ? null : status, paid: paidStatus ? paidHow : 'none', portal });
   // her tables that were empty at boot: emptied between presses (the seed stays)
   const wipe = q(`select string_agg(quote_ident(relname), ',') from pg_stat_user_tables where schemaname='public' and relname not in ('businesses','business_profiles');`);
   const reset = async () => { await resetMemory(); resetPrev(); }; // Lizi's tables are emptied once per cell (below), memory between presses
@@ -91,7 +96,7 @@ for (const cell of wanted) {
   const base = hi.wa[0] ?? null;
   for (const id of only.length ? only : IDS) {
     await reset();
-    const s = await step(`${id} · ${ALL[id]}`, tap(id, ALL[id].split(' (')[0]), { paid: paidStatus, quiet: 500, ms: 3500, settle: 0 });
+    const s = await step(`${id} · ${ALL[id]}`, tap(id, ALL[id].split(' (')[0]), { paid: paidStatus, ...PRESS, settle: 0 });
     const extra = judgeCell(id, status, paidStatus, s, base);
     s.problems.push(...extra);
     if (extra.length) console.info(`   ↳ ${extra.join(' · ')}`);

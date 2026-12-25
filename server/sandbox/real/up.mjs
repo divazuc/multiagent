@@ -48,7 +48,24 @@ for (const [name, dir] of [['booster', BOOSTER_DIR], ['portal', PORTAL_DIR]]) {
 const locks = { booster: lockHash(BOOSTER_DIR), portal: lockHash(PORTAL_DIR) };
 
 // ── 2. Booster's local test DB (shared by every Booster worktree; up = no-op when already up) ─────────────
-const db = spawnSync(process.execPath, ['scripts/test-db.mjs', 'up'], { cwd: BOOSTER_DIR, encoding: 'utf8', env: plainEnv() });
+// REAL_OWN_DB=<name>: a stack of this harness alone (project booster-test-<name>, ports 54620–54622, its own lock and
+// users folder), so another worktree's rows on Diva's phone never reach a run (25.12). Only the scratch clone is patched.
+const OWN = process.env.REAL_OWN_DB;
+if (OWN) {
+  if (!/^[a-z0-9-]{2,20}$/.test(OWN)) { log('REAL_OWN_DB: a-z 0-9 - only'); process.exit(1); }
+  const patch = (rel, pairs) => {
+    const f = path.join(BOOSTER_DIR, rel);
+    let t = fs.readFileSync(f, 'utf8');
+    for (const [a, b] of pairs) t = t.split(a).join(b);
+    fs.writeFileSync(f, t);
+  };
+  sh('git', ['checkout', '-q', '--', 'supabase/config.toml', 'scripts/test-db.mjs', 'scripts/test-db/users.mjs'], BOOSTER_DIR);
+  patch('supabase/config.toml', [['"booster-test"', `"booster-test-${OWN}"`], ['54421', '54621'], ['54422', '54622'], ['54420', '54620']]);
+  patch('scripts/test-db.mjs', [["'booster-test'", `'booster-test-${OWN}'`], ["'divaz-booster-test-db'", `'divaz-booster-test-db-${OWN}'`]]);
+  patch('scripts/test-db/users.mjs', [["'booster-test'", `'booster-test-${OWN}'`], ["'divaz-booster-test-db.lock'", `'divaz-booster-test-db-${OWN}.lock'`]]);
+  log(`own test DB: booster-test-${OWN} on 54621`);
+}
+const db =spawnSync(process.execPath, ['scripts/test-db.mjs', 'up'], { cwd: BOOSTER_DIR, encoding: 'utf8', env: plainEnv() });
 const dbLine = String(db.stdout).trim().split('\n').pop();
 log(dbLine);
 if (db.status !== 0) process.exit(1);

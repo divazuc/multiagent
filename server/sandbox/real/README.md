@@ -207,3 +207,23 @@ REAL_MODEL=on node --env-file=<the same> sandbox/real/buttons.mjs --cells x2_liv
   run; Booster then answered for their lead (a paying client got the questionnaire reminder). Check before believing an R1.
 - `kit.mjs step(name, lizi.turn(…))` sent the message twice until 25.12 (the second one empty): the photo step of
   `seqs.mjs` ("תמונה אחרי 25 שעות") and its old-button step ran with that double message.
+
+## A Booster test DB of this harness alone, and the live stage with the real model (task 5a76afe3)
+
+The shared Booster test DB filled up with another worktree's clients on Diva's phone in the middle of ef6cb346. A run
+that must not mix with anyone gets its own scratch folder, its own ports and its own Supabase stack:
+
+```
+export LIZI_REAL_DIR=E:/hq/scratch/lizi-real-<name> REAL_OWN_DB=<name> REAL_BOOSTER_PORT=3071 REAL_PORTAL_PORT=3072 REAL_LIZI_PORT=3073 REAL_LIZI_PG_PORT=3074 REAL_LIZI_REST_PORT=3075
+node sandbox/real/up.mjs          # its own clones + project booster-test-<name> on 54620–54622 (patched in the scratch clone only)
+node sandbox/real/down.mjs --db   # stops the three and that stack (the shared one is never touched)
+```
+Every later command of the run needs the same `LIZI_REAL_DIR` and ports (not `REAL_OWN_DB`: the clone is already patched).
+
+`buttons.mjs --paid auto` seeds the payment as the Morning check leaves it (Booster then sends the refund date); the
+default stays `hand`. With `REAL_MODEL=on` a press waits like `model-round.mjs` (40 s, quiet 2.5 s): 3.5 s left three
+model answers out (no reply recorded) and let them leak into the next press.
+
+25.12, x2_live, the portal knows the client, the real model: 74 presses × (hand, auto). Found and fixed: an old "כן,
+לבטל ולקבל החזר" tapped while the changes question was open became the changes list (handler.js: a tap is never the
+notes or the fix). Left as it is: "מתי החיוב הבא" always goes to Diva — Booster's state has no next charge (date + sum).

@@ -49,6 +49,9 @@ const MATERIALS_NOT = /כמה|מחיר|עולה|₪|לבטל|ביטול|החזר
 const CANCELLED_ASK = /לחזור|חוזר|חוזרת|מחדש|לחדש|שוב|התחרט|מנוי|לבטל|ביטול|החזר|כמה|מחיר|עולה|עלות|₪|תשלום|חיוב|לשלם/;
 const GREETING_ONLY = /^\s*(?:היי+|הי|שלום|אהלן|הלו+|בוקר טוב|צהריים טובים|ערב טוב)[\s,]*(?:ליזי)?[\s.,!?]*$/;
 // A bare "why" ("למה", "רגע, למה?", "למה בדיוק"): in a cancel confirmation the question itself says what happens.
+// A wish to cancel or how to ("אני רוצה לבטל…", "איך מבטלים?", "ביטול המנוי"): the cancel flow, not a question about the
+// refund. Only the conditional "אם אבטל / נבטל…" is a question (the real model round, 25.12).
+const CANCEL_WISH = /מבטל|לבטל|ביטול|תבטל|בטלו|בטלי/;
 const WHY_ONLY = /^\s*(?:רגע[\s,]*)?(?:אבל\s+)?למה(?:\s+(?:בדיוק|זה|ככה))?[\s.,!?]*$/;
 async function openQuestion(businessId, from, message) {
   try {
@@ -251,17 +254,21 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   const clients = contact?.clients ?? [];
   const who = clients[0]?.contact_name ?? contact?.name ?? 'לקוח';
   const message = burst.map(rowText).filter(Boolean).join('\n');
+  // Only taps of buttons (an old button the routers did not take): a button's title, never the client's own words —
+  // not a fix, not the sketch notes (task 5a76afe3: "כן, לבטל ולקבל החזר" became a list of changes). The direction
+  // question below has a button of its own ("להתחיל בלי הערות"), so a tap there stays its answer.
+  const tapsOnly = burst.every((r) => r.message_type === 'interactive' || r.message_type === 'button');
 
   // Stage 6: the answer to "מה צריך לתקן?" (after a tap on "עוד לא, צריך תיקונים") is the fix.
   const lastOut = rows.filter((r) => r.direction === 'out').at(-1);
   const { FIX_TYPE, recordFix } = deps.updates ?? await import('./updates.js');
-  if (lastOut?.message_type === FIX_TYPE && lastOut.request_id && message) {
+  if (lastOut?.message_type === FIX_TYPE && lastOut.request_id && message && !tapsOnly) {
     await recordFix({ businessId, from, contact, requestId: lastOut.request_id, note: message.slice(0, 4000) });
     return null;
   }
   // Express 2.0: the answer to the sketches' changes question is the notes (or "הכל מושלם") — to Booster.
   const sketch = deps.sketch ?? await import('./x2-sketch.js');
-  if (lastOut?.message_type === sketch.SKETCH_NOTES_TYPE && message) {
+  if (lastOut?.message_type === sketch.SKETCH_NOTES_TYPE && message && !tapsOnly) {
     const last = burst.at(-1);
     await sketch.recordSketchNotes({ businessId, from, contact, note: message.slice(0, 2000), messageId: last.wa_message_id ?? `${from}:${last.created_at}` });
     return null;
@@ -322,6 +329,19 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
       const st = await (deps.menus ?? await import('./x2-menus.js')).expressState(from);
       if (st?.status === 'x2_cancelled') boosterOnly = { status: st.status, business: clients[0]?.client_name ?? null, portalKnows: true };
     } catch { /* unknown → the agent, as before */ }
+  }
+  // A free question about the refund, no cancel question open (real model round, task 5a76afe3): "אם אבטל עכשיו אני מקבל
+  // את הכסף בחזרה?" got "אני לא בטוחה" although Booster sent the date, and "אם אני לא מרוצה אפשר לקבל החזר?" got the
+  // cancel question. The approved answer of the "עד מתי החזר מלא" row from the client's own date: inside the 30 days
+  // "אפשר לקבל החזר מלא עד …", after them "תקופת ההחזר המלא הסתיימה ב-…", the refund used: its line; no date → Diva.
+  // Nothing is cancelled. An explicit wish to cancel ("אני רוצה לבטל…") stays the agent's cancel flow.
+  if (x2Biz && clients.length === 1 && message && !mediaOnly && !materials && !boosterOnly && !openQ?.ids?.has('x2x:yes')
+      && !CANCEL_WISH.test(message) && (await import('./x2-cancel.js')).asksAboutRefund(message)) {
+    const menus = deps.menus ?? await import('./x2-menus.js');
+    const r = menus.menusOn?.() === false ? null : await menus.handlePaidMenu({
+      businessId, from, contact, message: { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'x2m:bill:refund', title: '' } } }, text: null,
+    }, now).catch((e) => { console.error('[client-mode] refund answer failed — the agent answers:', e.message); return null; });
+    if (r?.handled) return r.done;
   }
   if (materials) {
     reply = await keepMaterials({ burst, cache, from, who, sendTelegram, sketch, sketching: status?.stage === 3 });
