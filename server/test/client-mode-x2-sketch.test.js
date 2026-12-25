@@ -165,6 +165,17 @@ test('"סקיצה נוספת ב-99 ₪" → an order in the portal at the price 
   assert.equal(s.saved[0].message_type, S.SKETCH_EXTRA_TYPE);
 });
 
+// Task 31c2d903: every express client after the payment is a client card in Booster without a portal contact; the
+// portal finds the lead by the phone (x_state) — the order goes as for a contact, never "no_client" to Diva.
+test('"סקיצה נוספת" from a paying client the portal knows by phone only → the same order, "הקישור בדרך"', async () => {
+  const s = withPortal();
+  const phoneOnly = { name: 'דיוה', clients: [], booster: { status: 'x2_sketches_sent' } };
+  assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact: phoneOnly, tap: 'x2s:extra', messageId: 'wamid.IN10' }), 'extra');
+  assert.deepEqual(s.portal, [['get_addons'], ['order_addon', { addon_key: 'extra_sketch', price_ils: 99 }]]);
+  assert.equal(s.notes.length, 0);
+  assert.equal(s.sent[0].text, S.SKETCH_EXTRA_ORDERED);
+});
+
 test('a second tap on "סקיצה נוספת" → "כבר הזמנתם", no second order', async () => {
   const s = withPortal({ before: true });
   assert.equal(await S.handleSketchTap({ businessId: BIZ, from: FROM, contact, tap: 'x2s:extra', messageId: 'wamid.IN9' }), 'extra_again');
@@ -182,6 +193,8 @@ test('the list or the portal fails → no order guessed: a line to Diva, the cli
     [{ throws: true }, /timeout/, 0],
     [{ before: 'down' }, /history_unavailable/, 0],
     [{ who: { clients: [...contact.clients, { client_ref: 'c-2', client_name: 'עוד עסק' }] } }, /multiple_clients/, 0],
+    [{ who: { clients: [] } }, /no_client/, 0], // neither a portal contact nor a paying client of Booster
+    [{ who: { clients: [], booster: { status: 'x2_sketches_sent' } }, order: { ok: false, error: 'not_found', status: 404 } }, /not_found/, 1], // the portal does not know the phone
   ]) {
     const s = withPortal(opts);
     const c = opts.who ?? contact;

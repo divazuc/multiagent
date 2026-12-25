@@ -335,8 +335,10 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   // cancel question. The approved answer of the "עד מתי החזר מלא" row from the client's own date: inside the 30 days
   // "אפשר לקבל החזר מלא עד …", after them "תקופת ההחזר המלא הסתיימה ב-…", the refund used: its line; no date → Diva.
   // Nothing is cancelled. An explicit wish to cancel ("אני רוצה לבטל…") stays the agent's cancel flow.
-  if (x2Biz && clients.length === 1 && message && !mediaOnly && !materials && !boosterOnly && !openQ?.ids?.has('x2x:yes')
-      && !CANCEL_WISH.test(message) && (await import('./x2-cancel.js')).asksAboutRefund(message)) {
+  // A paying client the portal knows by phone only (task 31c2d903) too, when the portal has its x_state (its dates).
+  if (x2Biz && (clients.length === 1 ? !boosterOnly : !!boosterOnly && !boosterOnly.portalKnows) && message && !mediaOnly && !materials && !openQ?.ids?.has('x2x:yes')
+      && !CANCEL_WISH.test(message) && (await import('./x2-cancel.js')).asksAboutRefund(message)
+      && (clients.length === 1 || await (deps.menus ?? await import('./x2-menus.js')).expressState(from).then((st) => !!st && st.source !== 'booster', () => false))) {
     const menus = deps.menus ?? await import('./x2-menus.js');
     const r = menus.menusOn?.() === false ? null : await menus.handlePaidMenu({
       businessId, from, contact, message: { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'x2m:bill:refund', title: '' } } }, text: null,
@@ -439,21 +441,31 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     const lastQ = (deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from);
     const C = await import('./x2-cancel.js');
     const cancelYes = lastQ?.ids?.has('x2x:yes') && C.confirmsRefund(message);
+    // The portal knows the client by phone (x_state, task 31c2d903): the cancel after "כן" and the add-on's price and
+    // order go there, as for a portal contact (x2-phone-only.js). A record the portal did not take → below, fail closed.
+    const own = x2Biz && !boosterOnly.portalKnows && !mediaOnly
+      ? await (deps.phoneOnly ?? (await import('./x2-phone-only.js')).phoneOnlyTurn)({ from, who, message, history, sendTelegram, now })
+        .catch((e) => { console.error('[client-mode] phone-only turn failed — Diva, as before:', e.message); return null; })
+      : null;
     let kept = null;
-    if (cancelYes) {
+    if (own && !own.failed) {
+      reply = own.reply;
+      buttons = own.buttons ?? null;
+      kept = { ok: true };
+    } else if (cancelYes || own?.failed) {
       kept = { ok: false };
       await notifyDiva({
         kind: KIND.question, client: who,
-        text: `💸 ${who} (…${String(from).slice(-4)}) אישר/ה ביטול מנוי ("${message.slice(0, 100)}") אחרי השאלה של ליזי. שילם/ה לפי בוסטר (${boosterOnly.status}), ${boosterOnly.portalKnows ? 'לפורטל אין את מצב האתר' : 'הפורטל לא מכיר את הטלפון'}, ולכן ליזי לא רשמה ביטול ולא הבטיחה החזר. כדאי לבדוק אם מגיע החזר ולבטל בעצמך.`,
+        text: `💸 ${who} (…${String(from).slice(-4)}) אישר/ה ביטול מנוי ("${message.slice(0, 100)}") אחרי השאלה של ליזי. שילם/ה לפי בוסטר (${boosterOnly.status}), ${boosterOnly.portalKnows ? 'לפורטל אין את מצב האתר' : own?.failed ? `הפורטל לא קיבל את רישום הביטול (${own.failed})` : 'הפורטל לא מכיר את הטלפון'}, ולכן ליזי לא רשמה ביטול ולא הבטיחה החזר. כדאי לבדוק אם מגיע החזר ולבטל בעצמך.`,
       }, { sendTelegram }).catch(() => {});
     } else try { kept = await (deps.question ?? (await import('../booster-client.js')).questionX2Lead)({ phone: normalizeIlPhone(from), text: message.slice(0, 1000), messageId: burst.at(-1)?.wa_message_id ?? null }); } catch (e) { kept = { ok: false, error: e.message }; }
-    if (!kept?.ok && !cancelYes) {
+    if (!kept?.ok && !cancelYes && !own?.failed) {
       await notifyDiva({
         kind: KIND.question, client: who,
         text: `🙋 ${who} (…${String(from).slice(-4)}) ${boosterOnly.portalKnows ? 'ביטל/ה את המנוי לפי בוסטר (x2_cancelled), ולפורטל אין את מצב האתר שלו/ה' : `שילם/ה לפי בוסטר (${boosterOnly.status}), הפורטל לא מכיר את הטלפון`}, וכתב/ה לליזי: "${message.slice(0, 1000)}". ליזי ענתה שהעברת לך. ${boosterOnly.portalKnows ? 'כדאי לענות לו/ה בעצמך.' : 'כדאי לענות לו/ה ולבדוק שהפורטל מכיר את הטלפון.'}`,
       }, { sendTelegram }).catch(() => {});
     }
-    reply = normalizePlaybook(null).voice.hold_phrase;
+    if (!own || own.failed) reply = normalizePlaybook(null).voice.hold_phrase;
     fixed = true;
   } else if (clients.length !== 1) {
     // A phone at two clients: which one is Diva's call for now (pilot is 1–2 clients).

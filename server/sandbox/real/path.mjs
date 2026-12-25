@@ -178,7 +178,15 @@ async function fullPath(v) {
     } });
   const st18 = (await sb.select('leads', `select=status&id=eq.${leadId}`))[0]?.status;
   await step('19. R3: לפני ה"כן" לא בוטל כלום', async () => ({ wa: [{ text: '(בדיקה בלבד)', buttons: [] }], tg: [], calls: { portal: [], booster: [] }, errors: [] }), { expect: () => (st18 === 'x2_live' ? [] : [`R3 הסטטוס בבוסטר זז ל-${st18} לפני "כן"`]) });
-  await step('20. "כן, לבטל"', () => say(tap('x2x:yes', 'כן, לבטל')), { paid: true, expect: (s) => (s.tg.length || s.calls.booster.some((b) => /notify|cancel/.test(b)) ? [] : ['הביטול לא הגיע לדיוה']) });
+  // The cancel must be recorded in the portal (task 31c2d903): a line to Diva alone leaves Booster without the cancel.
+  await step('20. "כן, לבטל"', () => say(tap('x2x:yes', 'כן, לבטל')), { paid: true, expect: (s) => [
+    ...(s.tg.length || s.calls.booster.some((b) => /notify|cancel/.test(b)) ? [] : ['הביטול לא הגיע לדיוה']),
+    ...(s.calls.portal.some((c) => /x\/cancel-request 200/.test(c)) ? [] : ['הביטול לא נרשם בפורטל']),
+  ] });
+  // Booster pulls the cancel Lizi recorded in the portal (x_actions, POST /bot/x/cancel-request) in its bridge round
+  // (x2-portal-state.ts pullAreaActions, a cron in production; here on demand) — only then is the lead x2_refund /
+  // x2_cancelled and Diva's "ההחזר בוצע" accepted.
+  await round();
   if (v === 'inside') {
     await step('21. דיוה מסמנת "ההחזר בוצע" → ללקוח', () => boosterStep(() => action('cancel_refund_done')), { paid: true, expect: has(/החזר/, 'לא נשלח "ההחזר בוצע"') });
   }
