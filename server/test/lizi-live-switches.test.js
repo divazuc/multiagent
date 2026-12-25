@@ -166,3 +166,39 @@ test('a voice note from a paying client with no transcription: an approved answe
     assert.ok(!out.some((t) => /\[תשובת מודל מדומה\]/.test(t)), `${status}: a free model answer to an untranscribed voice note: ${out.join(' | ')}`);
   }
 });
+
+// ── 6. "נציג" as the very first message (Duet 25.12 11:25, task d5e9a1b4) — fails on 231d06b ──
+// No x2_sessions row yet: a known lead in the questionnaire or after it got the welcome from the start, and a new contact
+// got the welcome with not a word about the wish (only Diva got a line). The approved flowchart: '"נציג" מזוהה תמיד'.
+// Now the same way as section 2: X2_TALK_DIVA with its button, talk_diva_at, one line to Diva; "לחזור לתהליך" after
+// it → a known lead where it stopped, a new contact the welcome (it never got one).
+const FIRST = [
+  { name: 'x2_filling', lead: { status: 'x2_filling', requiredMissing: ['logo'], price: null, business: 'עסק בדיקה' }, back: /^עצרנו בשאלון של/ },
+  { name: 'x2_materials_done', lead: { status: 'x2_materials_done', requiredMissing: [], price: 1490, business: 'עסק בדיקה' }, back: /^השאלון מלא, ונשאר רק התשלום/ },
+  { name: 'x2_checkout', lead: { status: 'x2_checkout', requiredMissing: [], price: 1490, business: 'עסק בדיקה' }, back: /^השאלון מלא, ונשאר רק התשלום/ },
+  { name: 'איש קשר חדש', lead: null, back: /^היי, נעים מאוד/ },
+];
+test('"נציג" as the first message on the live switches: the handoff, one line to Diva; "לחזור לתהליך" → where the lead stopped', async () => {
+  const wrong = [];
+  for (const s of FIRST) {
+    for (const say of ['נציג', 'אני רוצה לדבר עם נציג']) {
+      const w = await createWorld({ lead: s.lead, contact: null, xState: null, start: T_LIVE, env: ON });
+      const tag = `${s.name} · ${say}`;
+      if (!(await w.say(w.msg.text(say)))) { wrong.push(`${tag}: not claimed`); continue; }
+      const out = w.sent.slice(0);
+      if (out.length !== 1 || !out[0].text?.startsWith(texts.X2_TALK_DIVA.slice(0, 60))) wrong.push(`${tag}: not the handoff: ${out.map((m) => m.text).join(' | ').slice(0, 160)}`);
+      else if (JSON.stringify((out[0].buttons ?? []).map((b) => b.id)) !== '["x2d:back"]') wrong.push(`${tag}: buttons ${JSON.stringify(out[0].buttons)}`);
+      if (out.some((m) => QUESTIONNAIRE.test(m.text ?? ''))) wrong.push(`${tag}: the welcome or the stage`);
+      if (w.notes.length !== 1) wrong.push(`${tag}: ${w.notes.length} lines to Diva`);
+      const row = (w.db.tables.x2_sessions ?? [])[0];
+      if (!row?.talk_diva_at || !row?.welcome_sent_at) wrong.push(`${tag}: session ${JSON.stringify(row ?? null)}`);
+      const before = w.sent.length;
+      await w.say(w.msg.tap('x2d:back', 'לחזור לתהליך'));
+      const back = w.sent.slice(before).map((m) => m.text ?? '');
+      if (back.length !== 1 || !s.back.test(back[0])) wrong.push(`${tag}: back → ${back.join(' | ').slice(0, 160)}`);
+      if (w.notes.length !== 1) wrong.push(`${tag}: a line to Diva on the way back`);
+      if (!(w.db.tables.x2_sessions ?? [])[0] || (w.db.tables.x2_sessions)[0].talk_diva_at) wrong.push(`${tag}: still talking to Diva after the way back`);
+    }
+  }
+  assert.deepEqual(wrong, [], wrong.join('\n'));
+});
