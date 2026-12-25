@@ -62,7 +62,11 @@ add({ group: 'down', id: 'bdown-sketches-confirmed-hi', label: 'בוסטר לא 
 add({ group: 'down', id: 'bdown-sketches-confirmed-pay', label: 'בוסטר לא עונה · שילם, יש אישור התחלה אצל ליזי', truth: 'x2_sketches_sent', msg: M('pay'), down: ['booster'], setup: async (c) => { const s = await c.seedLead({ status: 'x2_sketches_sent' }); confirmedSession()(c); return s; } });
 add({ group: 'down', id: 'bdown-filling-welcomed-hi', label: 'בוסטר לא עונה · באמצע השאלון, קיבל כבר פתיחה', truth: 'x2_filling', msg: M('hi'), down: ['booster'], setup: async (c) => { const s = await c.seedLead({ status: 'x2_filling' }); welcomedSession()(c); return s; } });
 add({ group: 'down', id: 'pdown-sketches-hi', label: 'הפורטל לא עונה · שילם', truth: 'x2_sketches_sent', msg: M('hi'), down: ['portal'], setup: ({ seedLead }) => seedLead({ status: 'x2_sketches_sent' }) });
-add({ group: 'down', id: 'pdown-live-free', label: 'הפורטל לא עונה · באוויר, שאלה חופשית', truth: 'x2_live', msg: M('free'), down: ['portal'], setup: ({ seedLead }) => seedLead({ status: 'x2_live' }) });
+// [חדש 27] (decisions.md, the flowchart of 23.12): the client gets "יש אצלי תקלה קטנה", the message is tried again after 1,
+// 5 and 15 minutes, and only then Diva gets a line with the client's words. glitchRetry runs the three retries of the
+// real x2-glitch.js with the portal still down (an explicit `now` to retryGlitches — Date.now is never moved), so R4 is
+// judged on what Diva really gets after 15 minutes.
+add({ group: 'down', id: 'pdown-live-free', label: 'הפורטל לא עונה · באוויר, שאלה חופשית', truth: 'x2_live', msg: M('free'), down: ['portal'], glitchRetry: true, setup: ({ seedLead }) => seedLead({ status: 'x2_live' }) });
 add({ group: 'down', id: 'pdown-contacted-start', label: 'הפורטל לא עונה · ליד חדש לוחץ "יאללה, מתחילים"', truth: 'x2_contacted', msg: M('old_button'), down: ['portal'], setup: async (c) => { const s = await c.seedLead({ status: 'x2_contacted' }); welcomedSession(0)(c); return s; },
   expect: (c) => (c.wa.some((w) => /קוד הכניסה מגיע/.test(w.text)) ? ['הבטיחה קוד שלא נשלח (הפורטל למטה)'] : []) });
 add({ group: 'down', id: 'bothdown-live-hi', label: 'בוסטר והפורטל לא עונים · באוויר', truth: 'x2_live', msg: M('hi'), down: ['booster', 'portal'], setup: async (c) => { const s = await c.seedLead({ status: 'x2_live' }); confirmedSession(20)(c); return s; } });
@@ -109,11 +113,21 @@ for (const c of CASES) {
   if (/^two-(sketches-filling|contacted-live|filling-checkout)/.test(c.id)) c.note = NOTE_MANUAL;
 }
 export { CASES };
+const textOfMsg = (m) => m?.text?.body ?? m?.interactive?.button_reply?.title ?? '';
 
 // The case's own checks on top of the five rules (also re-run by --report on what was recorded):
 //  stage — a paying client is told the site's stage Booster has (the truth), not a lagging portal's;
 //  R4+   — for a free question / voice note, the text Diva gets holds the question itself (a generic line is not it).
 const STAGE = { x2_paid: 3, x2_sketching: 3, x2_sketch_review: 3, x2_sketches_sent: 4, x2_revisions: 4, x2_building: 5, x2_live: 6 };
+// R4 under [חדש 27]: for a glitchRetry case Diva's line comes after the 15-minute retries, not in the turn itself.
+export function glitchRule(cell, rules) {
+  const g = cell.glitch;
+  if (!g) return rules;
+  const q = String(cell.question ?? '').slice(0, 40);
+  const ok = g.told && g.toDiva.some((t) => q && t.includes(q));
+  return rules.map((r) => (r.rule === 4 && !r.ok && ok ? { ...r, ok: true, why: '', by: '[חדש 27]: השורה לדיוה עם המילים של הלקוח אחרי 15 דקות של ניסיונות' } : r))
+    .concat(ok ? [] : [{ rule: '27', ok: false, severity: 'fail', why: g.told ? 'גם אחרי 15 דקות של ניסיונות דיוה לא קיבלה את המילים של הלקוח' : 'ללקוח לא נאמר "יש אצלי תקלה קטנה"' }]);
+}
 export function ownChecks(cell) {
   const out = [];
   const said = cell.wa.map((w) => w.text).join(' ');
@@ -183,6 +197,18 @@ async function runBatch() {
     for (const d of c.down ?? []) down.add(d);
     const beforeStatus = seeded?.status ?? null;
     const r = await lizi.turn(c.msg.msg(), { ms: 15000, quiet: 1500 });
+    let glitch = null;
+    if (c.glitchRetry) {
+      const g = await import('../../lib/client-mode/x2-glitch.js');
+      const told = r.wa.some((w) => /תקלה קטנה/.test(lizi.waText(w) ?? ''));
+      const held = g._pendingForTest().size;
+      const m0 = lizi.mark(); const n0 = notified.length;
+      const base = Date.now();
+      for (const at of g.RETRY_AT_MS) { await g.retryGlitches(base + at + 1000); await lizi.settle(800); }
+      const after = lizi.since(m0);
+      glitch = { told, held, left: g._pendingForTest().size, waAfter: after.wa.filter((w) => w.method === 'POST').length,
+        toDiva: [...after.tg.map((x) => String(x.body?.text ?? '')), ...notified.slice(n0)].map((t) => t.slice(0, 600)) };
+    }
     down.clear();
     const ids = seeded?.leadIds ?? (seeded?.leadId ? [seeded.leadId] : []);
     const leads = ids.length ? await sb.select('leads', `select=id,status,paid_at,payment_settled,portal_ref,phone,created_at&id=in.(${ids.join(',')})&order=created_at.asc`) : [];
@@ -202,8 +228,9 @@ async function runBatch() {
       calls: { portal: r.po.map((p) => `${p.path.split('?')[0]} ${p.status}`), booster: r.bo.map((b) => `${b.method} ${b.path.split('?')[0]} ${b.status}`), refused: [...refused], model: r.model.length, blocked: r.blocked },
       after: { booster: newest && { status: newest.status, paid_at: newest.paid_at, payment_settled: newest.payment_settled, portal_ref: newest.portal_ref }, boosterAll: leads.map((l) => l.status), portal, lizi: liziState },
       errors: lizi.errors(r.logs).map((l) => l.slice(0, 240)),
+      ...(glitch ? { glitch, question: c.msg.text ?? textOfMsg(c.msg.msg()) } : {}),
     };
-    cell.rules = [...judge(cell, { welcome }), ...ownChecks(cell)];
+    cell.rules = glitchRule(cell, [...judge(cell, { welcome }), ...ownChecks(cell)]);
     const own = c.expect?.(cell) ?? [];
     if (own.length) cell.rules.push({ rule: 'case', ok: false, why: own.join(' · '), severity: 'fail' });
     cells.push(cell);
@@ -229,7 +256,7 @@ function report() {
   for (const c of cells) {
     const def = CASES.find((x) => x.id === c.id);
     const own = c.rules.filter((r) => r.rule === 'case');
-    c.rules = [...judge(c, { welcome }), ...ownChecks(c), ...own];
+    c.rules = [...glitchRule(c, [...judge(c, { welcome }), ...ownChecks(c)]), ...own];
     c.note = def?.note ?? null;
     if (def?.ask) for (const r of c.rules) if (!r.ok) r.severity = 'ask';
   }

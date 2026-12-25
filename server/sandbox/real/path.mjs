@@ -141,6 +141,9 @@ async function fullPath(v) {
   await step('7. "מאושר, נצא לדרך"', () => say(tap('x2p:go', 'מאושר, נצא לדרך')), { paid: true, expect: has(/48/, 'אין "תוך 48 שעות"') });
   // The sketch site answers (x2-sketch-site.ts sets x2_sketch_live_at), then Diva's "אישור ושליחה ללקוח".
   await setLead({ status: 'x2_sketch_review', x2_sketch_host: '127.0.0.1:3099', x2_sketch_live_at: new Date().toISOString() }); // a local sketch address (sketchOrigin: loopback on a local DB)
+  // …and the two rows it opens (x2-sketch-site.ts openSketchRows: kind 'sketch', sort_order 1 / 2, url of each variation,
+  // no shot here). Without them Booster refuses the choice (x2-bot-sketch.ts: 400 no_sketch) — not a defect of Lizi.
+  for (const n of [1, 2]) await retry(() => sb.insert('deliverables', { lead_id: leadId, kind: 'sketch', title: `סקיצה ${n}`, url: `http://127.0.0.1:3099/variation-${n}`, sort_order: n, visible: true }));
   await step('8. דיוה מאשרת את הסקיצות → "הסקיצות מוכנות"', () => boosterStep(() => action('sketches_approve')), { paid: true, expect: has(/סקיצ/, 'לא נשלח "הסקיצות מוכנות"') });
   // The sketch is published to the client: Booster's work-status round (x2-work-status.ts, a published deliverable)
   // moves the lead to x2_sketches_sent — no such round here, so the row is written (Booster refuses a choice before it).
@@ -161,7 +164,9 @@ async function fullPath(v) {
   // does not move it) — otherwise the portal still says "inside the 30 days" and Lizi rightly follows it.
   if (v === 'after') d1(`UPDATE x_state SET state = json_set(state, '$.paid_at', '${days(40)}', '$.refund_until', '${days(10)}')`);
   await resetMemory();
-  await step('15. האתר באוויר, "היי"', () => say(lizi.text('היי')), { paid: true, expect: has(/6 מתוך 6|באוויר/, 'לא נאמר שהאתר באוויר') });
+  // Diva 23.12 22:06–22:10 (decisions.md): an old button with no open question → the main menu when the site is live
+  // (the site's stage only before it); "היי" with no open question follows the same rule (1512fd53, decisions.md).
+  await step('15. האתר באוויר, "היי" → התפריט הראשי', () => say(lizi.text('היי')), { paid: true, expect: (s) => (s.wa.some((w) => w.buttons.some((b) => b.startsWith('x2m:status|'))) || s.wa.some((w) => /6 מתוך 6|באוויר/.test(w.text)) ? [] : ['לא התפריט הראשי ולא מצב האתר']) });
   await step('16. בקשת שינוי', () => say(lizi.text('אפשר לשנות את הכותרת בדף הבית ל"ברוכים הבאים"?')), { paid: true });
   await step('17. תוספת: "כמה עולה דומיין?"', () => say(lizi.text('כמה עולה להוסיף דומיין?')), { paid: true, expect: has(/₪|דומיין/, 'אין תשובה על התוספת') });
   await step(`18. ביטול (${v === 'inside' ? 'בתוך 30 יום' : 'אחרי 30 יום'}): "לבטל את המנוי"`, () => say(list('x2m:bill:cancel')), { paid: true,

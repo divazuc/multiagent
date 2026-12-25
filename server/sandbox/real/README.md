@@ -227,3 +227,16 @@ model answers out (no reply recorded) and let them leak into the next press.
 25.12, x2_live, the portal knows the client, the real model: 74 presses × (hand, auto). Found and fixed: an old "כן,
 לבטל ולקבל החזר" tapped while the changes question was open became the changes list (handler.js: a tap is never the
 notes or the fix). Left as it is: "מתי החיוב הבא" always goes to Diva — Booster's state has no next charge (date + sum).
+
+## Run again on the branch's final code (task ce04ac05, 25.12, own DB `booster-test-e5a0`)
+
+- `mismatch.mjs`: 54/54. `pdown-live-free` is judged by Diva's [חדש 27] (decisions.md: "ניסיונות אחרי 1, 5 ו-15 דקות"):
+  `glitchRetry` runs the three retries of the real `x2-glitch.js` with the portal still down (an explicit `now` to
+  `retryGlitches`, Date.now is not moved), and R4 holds only if Diva then gets the line with the client's words.
+  `--out` must start with `part-` (the report reads only `part-*.json`).
+- `path.mjs`: 42/45. Step 8 now also writes the two `deliverables` rows the sketch site opens (without them Booster
+  answers the choice 400 `no_sketch`). Step 15 follows Diva's 23.12 22:06–22:10 rule (live, no open question → the main
+  menu). Still failing, a real gap: a paying express client whom the portal does not know (every client after Booster's
+  "שולם") — "כמה עולה להוסיף דומיין?" goes to Diva instead of the price list answer, and "כן, לבטל ולקבל החזר" records
+  no cancel anywhere (handler.js fails closed: a line to Diva), so Diva's "ההחזר בוצע" in Booster is refused (409
+  `no_refund`) and the client never gets the refund-yes message.
