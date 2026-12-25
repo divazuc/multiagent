@@ -10,14 +10,18 @@
 // business_profiles of Diva's business, live.
 export const LIVE_DB = { client_mode_enabled: false, client_shadow: true };
 
-// The approved WhatsApp templates listed in Railway's LIZI_X2_TEMPLATES (a list, never 'all'). Live has 40 names
-// (Diva, 25.12); the agent that wrote this file could not read Railway, and the last value on record is the 13 names
-// of the upload kit of 24.12 (vault, runs/2026-12-24). Replace this list with Railway's exact value when it is at hand:
-// the cases that depend on a template (a reminder outside the 24 hours) follow it.
+// The approved WhatsApp templates listed in Railway's LIZI_X2_TEMPLATES (a list, never 'all'): the 40 names live,
+// all approved by Meta (read by Diva 25.12 09:18, task b246d765). The cases that depend on a template (a message
+// outside the 24 hours) follow it.
 export const LIVE_TEMPLATES = [
   'x2_materials_reminder', 'x2_materials_reminder_2', 'x2_pay_reminder', 'x2_purge_d7', 'x2_purge_d5', 'x2_purge_d1',
   'x2_purge_d1_final', 'x2_materials_done', 'x2_paid', 'x2_paid_confirm', 'x2_sketches_ready', 'x2_change_ready',
-  'x2_change_live',
+  'x2_change_live', 'x2_materials_reminder_v2', 'x2_materials_reminder_2_v2', 'x2_pay_reminder_v2', 'x2_purge_d7_v2',
+  'x2_purge_d5_v2', 'x2_materials_done_v2', 'x2_paid_v2', 'x2_paid_confirm_v2', 'x2_sketches_ready_v2',
+  'x2_change_ready_v2', 'x2_change_live_v2', 'x2_request_queued_v2', 'x2_request_review_v2', 'x2_request_started_v2',
+  'x2_addon_pay_v2', 'x2_addon_pay_yearly_v2', 'x2_addon_pay_pack_v2', 'x2_addon_paid_v2', 'x2_addon_paid_pack_v2',
+  'x2_confirm_reminder', 'x2_start_reminder', 'x2_sketches_reminder', 'x2_site_ready', 'x2_site_live',
+  'x2_refund_done', 'x2_sketch3_ready', 'x2_charge_failed',
 ];
 
 // The bot's env switches, live (Railway). LIZI_X2_BUSINESS_ID is each environment's own fake business id.
