@@ -348,7 +348,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
   if (materials) {
     reply = await keepMaterials({ burst, cache, from, who, sendTelegram, sketch, sketching: status?.stage === 3 });
     fixed = true;
-  } else if (x2Biz && (/^\s*(?:נציג|נציגה|נציג אנושי)[\s.!?]*$/.test(message) || asksForDiva(message))) {
+  } else if (x2Biz && asksForDiva(message)) {
     reply = x2Texts.X2_HANDOFF_DIVA;
     silence = true;
     const { notifyDiva, KIND } = await import('./notify.js');
@@ -390,7 +390,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     // stage → the approved status message (x2 script "status") with its buttons, as for a returning client.
     if (status.stage === 3) reply = x2Texts.X2_CONFIRM_ALREADY;
     else {
-      reply = x2Texts.paidStatusText(status.state, { business: clients[0]?.client_name ?? null });
+      reply = x2Texts.paidStatusText(status.state, { business: clients[0]?.client_name ?? null, now });
       buttons = [x2Texts.MENU_BUTTONS.request, x2Texts.MENU_BUTTONS.materials];
     }
   } else if (x2Biz && openQ?.ids?.has('x2s:1') && message && !ASKS_NOT_NOTES.test(message)) {
@@ -427,7 +427,8 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
         && !(deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from)?.ids?.has('x2x:no'))
     && (status ??= await expressStatus(from))) {
     // "שאלון", "לשלם", "להמשיך" from a client who already paid (a91d5c37): the site's status, never the questionnaire.
-    reply = x2Texts.paidStatusText(status.state, { business: contact?.booster?.business ?? clients[0]?.client_name ?? null });
+    reply = x2Texts.paidStatusText(status.state, { business: contact?.booster?.business ?? clients[0]?.client_name ?? null, now });
+    { const late = x2Texts.sketchesLateNotice({ from, who, state: status.state }, now); if (late) { const { notifyDiva, KIND } = await import('./notify.js'); await notifyDiva({ kind: KIND.question, client: who, text: late }, { sendTelegram }).catch(() => {}); } }
     buttons = [x2Texts.MENU_BUTTONS.request, x2Texts.MENU_BUTTONS.materials];
     fixed = true;
   } else if (boosterOnly) {
@@ -513,7 +514,8 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null 
     const arm = deps.armStanddown ?? (await import('../coexistence.js')).armStanddown;
     await arm(from, businessId, WANTS_DIVA_MINUTES).catch((e) => console.error('[client-mode] standdown for "wants Diva" failed:', e.message));
   };
-  if (!fixed && await shadow.isShadow(businessId)) {
+  // A paying express client is never in the shadow week (Diva 25.12): its answer goes out at once, as tested.
+  if (!fixed && !contact?.express && await shadow.isShadow(businessId)) {
     await shadow.createDraft({ businessId, sessionId: from, message, history, draft: reply, requestId, clients, who });
     await quiet();
     return reply;

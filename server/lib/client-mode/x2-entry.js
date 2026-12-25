@@ -44,7 +44,7 @@ import {
   isQuestion, asksToAsk, X2_TALK_DIVA, X2_TALK_DIVA_BUTTONS, TALK_DIVA_HOURS, X2_DIVA_QUESTION, X2_DIVA_QUESTION_BUTTONS, X2_DIVA_WAIT,
   REMIND_OPENING, whereStopped, X2_STUCK, X2_STUCK_DIVA,
   WELCOME_BUTTONS, RESEND_BUTTONS, X2_PAY_READY_BUTTONS, x2Extended, x2ExtendUsed, X2_BUTTONS, X2_LATER, X2_ALL_GOOD,
-  X2_FREE_TEXT, MENU_BUTTONS, stageOf, paidStatusText, X2_PAY_CHECKING, claimsPaid, X2_PAY_ALREADY_PAID, X2_PAY_CHECK_SLOW,
+  X2_FREE_TEXT, MENU_BUTTONS, stageOf, paidStatusText, sketchesLateNotice, X2_PAY_CHECKING, claimsPaid, X2_PAY_ALREADY_PAID, X2_PAY_CHECK_SLOW,
   x2Rejoin, X2_REJOIN_BUTTONS, X2_REJOIN_RESTART,
 } from './x2-texts.js';
 
@@ -151,10 +151,24 @@ export async function checkPaidNow(phone, { payCheck, lookupLead }) {
 // inside a longer question ("מה קורה אם לא מעוניינים בדומיין?").
 const OPT_OUT_RE = /^(?:הסר|הסירו|תסירו|להסיר|הסר אותי|הסירו אותי|תסירו אותי|לא מעוניין|לא מעוניינת|לא מעוניינים|לא מעונינים|לא מעונין|stop)$/i;
 export const wantsOptOut = (text) => OPT_OUT_RE.test(String(text ?? '').replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim());
-// Only an explicit wish to talk to Diva herself (decisions 01.12: never offered).
+// Only an explicit wish to talk to Diva herself (decisions 01.12: never offered), or to a person: "נציג" is always
+// heard (the approved flowchart), alone or in a sentence that asks to talk or be passed on ("אני רוצה לדבר עם נציג",
+// "תעבירו אותי לנציג", "אפשר לדבר עם מישהו?", "בן אדם בבקשה"). Diva 22.12 15:54: only when they ask to talk — a
+// sentence where the word is content of the site ("תוסיפו תמונה של הנציג שלנו") is not. One test for every stage
+// (x2-entry.js before the payment, handler.js and x2-confirm.js after it).
+const TALK_RE = /(לדבר|לשוחח|שיחה|תתקשר|שתתקשר|להתקשר|תחזור|שתחזור|תיצור קשר|שתיצור)/;
+const PASS_RE = /(תעביר|להעביר|העבר|תחבר|לחבר|לעבור)/;
+const PERSON_RE = /(נציג|נציגה|בן אדם|בנאדם|אדם אמיתי|מישהו אמיתי)/;
+const PERSON_ONLY_RE = /^(?:נציג|נציגה|נציג אנושי|נציגה אנושית|בן אדם|בנאדם|אדם אמיתי)(?: בבקשה| אפשר| עכשיו)?$/;
+const PERSON_OF_SITE_RE = /ה(?:נציג|נציגה|נציגים)\s+(?:של|שלנו|שלי|שלכם)|נציג(?:ה|י)?\s+(?:מכירות|שירות)\s+(?:של|שלנו)/;
 export const asksForDiva = (text) => {
   const t = String(text ?? '');
-  return /דיוה/.test(t) && /(לדבר|לשוחח|שיחה|תתקשר|שתתקשר|להתקשר|תחזור|שתחזור|תיצור קשר|שתיצור)/.test(t);
+  if (/דיוה/.test(t) && TALK_RE.test(t)) return true;
+  const bare = t.replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (PERSON_ONLY_RE.test(bare)) return true;
+  if (PERSON_OF_SITE_RE.test(t)) return false;
+  if (PERSON_RE.test(t) && (TALK_RE.test(t) || PASS_RE.test(t))) return true;
+  return /(?:לדבר|לשוחח)\s+עם\s+מישהו/.test(t);
 };
 
 // The first name from the WhatsApp profile, when it is a plain word.
@@ -493,7 +507,8 @@ export async function handleX2Message({ businessId, from, message, profileName, 
           await out.notify('question', `${who} שילם/ה לפי בוסטר (${paidLead.status}) והפורטל לא מכיר אותו/ה כלקוח (או לא ענה). ליזי ענתה לו/ה את מצב האתר לפי בוסטר, בלי שאלון ובלי תשלום. כדאי לבדוק שהפורטל מכיר את הטלפון.`);
         }
         await save();
-        await out.sendButtons({ to: from, text: paidStatusText(state, { business: paidLead.business ?? null }), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        await out.sendButtons({ to: from, text: paidStatusText(state, { business: paidLead.business ?? null, now }), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        { const late = sketchesLateNotice({ from, who: who, state }, now); if (late) await out.notify('question', late); }
         return 'paid_status';
       }
     }
@@ -671,7 +686,8 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       let state = null;
       try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }
       if (state && (state.stage ?? stageOf(state.status))) {
-        await out.sendButtons({ to: from, text: paidStatusText(state, { business: claim.lead?.business ?? null }), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        await out.sendButtons({ to: from, text: paidStatusText(state, { business: claim.lead?.business ?? null, now }), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        { const late = sketchesLateNotice({ from, who: who, state }, now); if (late) await out.notify('question', late); }
         return 'paid_status';
       }
     }
@@ -744,7 +760,8 @@ export async function handleX2Message({ businessId, from, message, profileName, 
       let state = null;
       try { state = await menus.expressState(from, now); } catch (e) { console.error('[x2] express state failed:', e.message); }
       if (state && (state.stage ?? stageOf(state.status))) {
-        await out.sendButtons({ to: from, text: paidStatusText(state, { business: lead?.business ?? null }), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        await out.sendButtons({ to: from, text: paidStatusText(state, { business: lead?.business ?? null, now }), buttons: [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood], businessId });
+        { const late = sketchesLateNotice({ from, who: who, state }, now); if (late) await out.notify('question', late); }
         return 'status';
       }
       await out.sendButtons({ to: from, text: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS, businessId });

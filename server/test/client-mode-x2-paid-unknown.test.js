@@ -91,11 +91,14 @@ for (const status of ['x2_contacted', 'x2_filling', 'x2_checkout', 'x2_purged'])
   });
 }
 
-test('client mode off: a paid lead the portal does not know stays with the express guard (the site status)', async () => {
+// Live has client_mode_enabled = false (task b7c3e912, Diva 25.12 07:35): a paying express client gets the client's
+// whole path all the same, and is never in the shadow week (contact.express).
+test('client mode off: a paid lead the portal does not know gets the paying client\'s whole path', async () => {
   const w = gateWorld({ lead: { status: 'x2_paid' }, clientMode: false });
   await w.say(txt('היי'));
-  assert.equal(w.x2Turns.length, 1);
-  assert.equal(w.turns.length, 0);
+  assert.equal(w.x2Turns.length, 0);
+  assert.equal(w.turns.length, 1);
+  assert.equal(w.turns[0].contact.express, true);
 });
 
 test('a double tap: the same button under the same message inside 10 seconds is answered once', async () => {

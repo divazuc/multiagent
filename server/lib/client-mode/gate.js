@@ -233,13 +233,26 @@ async function prepaidLead(from) {
   } catch { return false; }
 }
 
-// Booster has this phone as a paying express client (x2-entry.js payingLead). Unreadable → null (Lizi of the express
-// answers, as before: its paid guard).
-async function boosterPayingLead(from) {
+// A paying express client by Booster (x2-entry.js payingLead). Booster cannot be read → the portal's express state
+// (pushed by Booster) at a paid stage, as x2-entry.js's paid guard. Booster answered (a lead that is not paying, or
+// none) → its answer. → { status, business, name } | null.
+async function expressPayingLead(from, now) {
+  const entry = await import('./x2-entry.js');
   try {
     const lead = await (boosterLookupFn ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
-    return lead && (await import('./x2-entry.js')).payingLead(lead) ? lead : null;
-  } catch { return null; }
+    return lead && entry.payingLead(lead) ? lead : null;
+  } catch { /* Booster unreadable: the portal's state below */ }
+  try {
+    const { expressState } = await import('./x2-menus.js');
+    const { stageOf } = await import('./x2-texts.js');
+    const st = await expressState(from, now);
+    if (st && st.source !== 'booster' && !entry.REJOIN_STATUSES.has(st.status) && (st.stage ?? stageOf(st.status)) >= 3) {
+      return { status: st.status, business: st.business_name ?? null, name: null };
+    }
+  } catch (e) {
+    console.error('[client-gate] express state failed:', e.message);
+  }
+  return null;
 }
 
 async function divaInChat(from, businessId) {
@@ -351,12 +364,20 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
     // A client who paid by Booster (a payment Diva marked by hand, 24.12 14:58) while the portal does not know the
     // phone: the whole path of a paying client — the menus, every button, the materials, a question to Diva — not
     // only the site's status. The contact carries no portal client; the steps that need one fall to Diva.
-    const paid = clientModeOn ? await boosterPayingLead(from) : null;
+    // Also with client mode off (Diva 25.12: live has client_mode_enabled = false): a paying express client is served
+    // whatever that switch says — it is for Diva's other contacts only.
+    const paid = await expressPayingLead(from, now);
     if (!paid) return routeX2({ businessId: biz.id, from, message, profileName });
     contact = { name: profileName ?? paid.name ?? null, clients: [], booster: { status: paid.status, business: paid.business ?? null } };
   }
+  // A paying express client on the express business (Booster says so, or the portal's express state when Booster has
+  // no answer) gets the whole path of a paying client with client mode off too, and is never in the shadow week
+  // (handler.js reads contact.express). Any other contact of Diva's: exactly as before.
+  const express = x2 && (Boolean(contact.booster) || Boolean(await expressPayingLead(from, now)));
+  if (express) contact = { ...contact, express: true };
+  const served = clientModeOn || express;
   // A client, but client mode is off: leads, as before — on the express business, Lizi of the express.
-  if (!clientModeOn && x2 && (message?.type === 'interactive' || message?.type === 'button')) {
+  if (!served && x2 && (message?.type === 'interactive' || message?.type === 'button')) {
     // …and a tap under "הסקיצות מוכנות" still reaches Booster (x2-sketch.js), as with client mode on.
     if (await divaInChat(from, biz.id)) return true; // Diva is answering this chat herself
     try {
@@ -370,7 +391,7 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
       console.error('[client-gate] sketch tap failed (client mode off):', e.message);
     }
   }
-  if (!clientModeOn) return x2 ? routeX2({ businessId: biz.id, from, message, profileName, asClient: true }) : false;
+  if (!served) return x2 ? routeX2({ businessId: biz.id, from, message, profileName, asClient: true }) : false;
 
   try {
     const lookupLead = boosterLookupFn

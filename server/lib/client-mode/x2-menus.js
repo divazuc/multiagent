@@ -21,7 +21,7 @@ import { normalizeIlPhone } from '../booster-client.js';
 import {
   menuText, MENU_BUTTON, MENU_PREPAID, MENU_PAID, MENU_MATERIALS, MENU_BILLING, MENU_BUTTONS,
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_ASK, X2_MATERIALS_PROMPT, X2_UPDATE_ASK,
-  stageOf, prepaidStatusText, paidStatusText, nextChargeText, refundText, claimsPaid, X2_MATERIALS_SKETCHING, MATERIALS_TYPE,
+  stageOf, prepaidStatusText, paidStatusText, sketchesLateNotice, nextChargeText, refundText, claimsPaid, X2_MATERIALS_SKETCHING, MATERIALS_TYPE,
 } from './x2-texts.js';
 import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_USED_TEXT, paidThrough, cancelText, CANCEL_BUTTONS } from './x2-cancel.js';
 
@@ -210,7 +210,8 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
   switch (tap) {
     case 'x2m:status':
       if (!(state.stage ?? stageOf(state.status))) return unsure('את מצב ההזמנה');
-      await send(paidStatusText(state, { business: contact?.clients?.[0]?.client_name ?? null }), [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood]);
+      await send(paidStatusText(state, { business: contact?.clients?.[0]?.client_name ?? null, now }), [MENU_BUTTONS.request, MENU_BUTTONS.materials, MENU_BUTTONS.allGood]);
+      { const late = sketchesLateNotice({ from, who: contact?.clients?.[0]?.contact_name ?? contact?.name ?? null, state }, now); if (late) await out.notify('question', late); }
       return { handled: true, done: 'status' };
     case 'x2m:materials':
       // The sketches in the works (stage 3, Diva 24.12 15:01): her wording, word for word; what the client sends next is

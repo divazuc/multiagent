@@ -175,11 +175,29 @@ export const X2_ADDRESS_OWN = 'מה הכתובת? כתבו לי כאן, למשל
 // [חדש 27] something of Lizi's own is down (the portal, Booster): she tries again after 1, 5 and 15 minutes (x2-glitch.js).
 export const X2_GLITCH = 'יש אצלי תקלה קטנה. אני ממשיכה לנסות, ואחזור אליכם כאן.';
 
+// [חדש 39], word for word: the sketches in the works — no day and no hour anywhere (Diva 16.12). Once Booster's due time
+// passed: her second line, and Diva gets one line (sketchesLateNotice).
+export const X2_SKETCHING_NOW = 'הסקיצות בעבודה, ויגיעו לכאן עד 48 שעות מהאישור, בימי עסקים. בינתיים אין צורך לעשות כלום.';
+export const X2_SKETCHING_LATE = 'הסקיצות בעבודה, ואעדכן אתכם כאן ברגע שהן מוכנות.';
+export const sketchesLate = (state, now = Date.now()) => Boolean(state?.due_at) && Number.isFinite(Date.parse(state.due_at))
+  && Date.parse(state.due_at) < now && (state.stage ?? stageOf(state.status)) === 3;
+// The one line to Diva that the sketches' due time passed — once per client and due time (in this process).
+const lateSaid = new Set();
+export function sketchesLateNotice({ from, who, state }, now = Date.now()) {
+  if (!sketchesLate(state, now)) return null;
+  const key = `${String(from)}|${state.due_at}`;
+  if (lateSaid.has(key)) return null;
+  lateSaid.add(key);
+  if (lateSaid.size > 5000) lateSaid.delete(lateSaid.values().next().value);
+  return `⏰ ${who ?? 'לקוח'} (…${String(from).slice(-4)}): המועד של הסקיצות (${dayText(state.due_at)}) עבר והן עוד לא נשלחו. ליזי ענתה: "${X2_SKETCHING_LATE}"`;
+}
+export function _clearLateForTest() { lateSaid.clear(); }
+
 // [חדש 39] "where we stopped" after the subscription, by Booster's status — the lines of the flowchart, with the
 // buttons of that stage. Used after Diva's "עניתי" ([חדש 42]). null = no line for this status (the main menu).
 export function paidStage({ status, business }) {
   if (status === 'x2_paid') return { text: `הסיכום של ${biz(business)} מחכה לאישור שלכם. מתחילים את הסקיצות?`, buttons: [X2_BUTTONS.confirmStart, X2_BUTTONS.addMore] };
-  if (status === 'x2_sketching' || status === 'x2_sketch_review') return { text: 'הסקיצות בעבודה, ויגיעו לכאן עד 48 שעות מהאישור, בימי עסקים. בינתיים אין צורך לעשות כלום.', buttons: [X2_BUTTONS.addMaterials] };
+  if (status === 'x2_sketching' || status === 'x2_sketch_review') return { text: X2_SKETCHING_NOW, buttons: [X2_BUTTONS.addMaterials] };
   if (status === 'x2_sketches_sent') return { text: `שתי הסקיצות של ${biz(business)} מחכות לבחירה שלכם. מה בוחרים?`, buttons: [X2_BUTTONS.sketch1, X2_BUTTONS.sketch2, X2_BUTTONS.sketchExtra] };
   if (status === 'x2_revisions') return { text: 'הסקיצה שבחרתם מחכה להערות או לאישור שלכם. מה אומרים?', buttons: [X2_BUTTONS.sketchOk, X2_BUTTONS.sketchFix] };
   return null;
@@ -250,7 +268,7 @@ export function x2ExtendUsed({ link }) {
 // The free text Lizi sends inside the 24-hour window; outside it the approved
 // Meta template of the same key goes out (x2-outbox.js). Lists are bullet lines.
 const OPT_OUT_LINE = 'לא רוצים לקבל עוד הודעות? כתבו "הסר".';
-const bullets = (items) => items.map((s) => `• ${s}`).join('\n');
+const bullets = (items, current = null) => items.map((s, i) => (i + 1 === current ? `• *${s}*` : `• ${s}`)).join('\n');
 const hi = (name) => (name ? `שלום ${name}, כאן ליזי.` : 'שלום, כאן ליזי.');
 const biz = (b) => b || 'העסק שלכם';
 // The add-on messages greet by the first name only, without "כאן ליזי" (Booster's render()).
@@ -683,7 +701,7 @@ function statusLines({ business, stage, now }) {
   return [
     `האתר ${business ? `של ${business}` : 'שלכם'} נמצא עכשיו בשלב ${stage} מתוך 6: ${STAGES[stage - 1]}.`,
     'השלבים:',
-    bullets(STAGES),
+    bullets(STAGES, stage), // the current stage in WhatsApp bold, the words as they are
     ...now,
   ];
 }
@@ -702,14 +720,13 @@ export function prepaidStatusText({ status, missing = null, business = null, lin
 // After payment, from Booster's state for the personal area (x_state). business: the client's name in the portal,
 // when the state has no business name (tester 24.12, x2-65: never "האתר שלכם" when the name is known).
 const SKETCHES_NOW = 'בחרו את הסקיצה שהסגנון שלה הכי קרוב אליכם. אחרי הבחירה נדייק אותה יחד, עם עד 3 סבבי תיקונים.';
-export function paidStatusText(state, { business = null } = {}) {
+export function paidStatusText(state, { business = null, now: at = Date.now() } = {}) {
   const stage = state.stage ?? stageOf(state.status);
-  const due = state.due_at ? dayText(state.due_at) : null;
   const q = state.quota;
   const left = q && Number.isFinite(q.requests_month) && Number.isFinite(q.used)
     ? Math.max(0, q.requests_month - q.used) + (q.packs_left ?? 0) : null;
   const now = {
-    3: due ? `שתי הסקיצות יגיעו לכאן עד ${due}.` : null,
+    3: sketchesLate(state, at) ? X2_SKETCHING_LATE : X2_SKETCHING_NOW,
     // The sketches sent, none chosen yet: what is now and what comes next, in Diva's words of "הסקיצות מוכנות".
     4: state.round ? `זה סבב ${state.round} מתוך ${state.rounds_total ?? 3} של תיקונים.`
       : state.status === 'x2_sketches_sent' ? SKETCHES_NOW : null,
