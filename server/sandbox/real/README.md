@@ -240,3 +240,18 @@ notes or the fix). Left as it is: "מתי החיוב הבא" always goes to Diva
   "שולם") — "כמה עולה להוסיף דומיין?" goes to Diva instead of the price list answer, and "כן, לבטל ולקבל החזר" records
   no cancel anywhere (handler.js fails closed: a line to Diva), so Diva's "ההחזר בוצע" in Booster is refused (409
   `no_refund`) and the client never gets the refund-yes message.
+
+## Diva's live lead shape, on the live switches (task c4d8f0a3, 25.12)
+
+`REAL_LEAD_SHAPE=live` makes every paid seed look like Diva's live lead: `later_missing: ['testimonials']`, the 48-hour
+clock started 3 days ago and already past, the client card Booster's "שולם" opens (the lead's phone on the card, no
+contact) with its project, and a bridge round in every scene (`kit.mjs`), so the portal has the x_state and no contact.
+`model-round.mjs --portal no` runs the model round on it. `matrix.mjs` now honours `LIZI_SERVER_DIR` (same seams as the
+kit), so a cell can run on an older checkout. The add-on list of the test DB: only the 3 approved rows, a pay link only
+on `updates_5` (a placeholder on example.com).
+
+25.12 (ports 3081–3085, own DB `booster-test-e5a0`): matrix 162/162; before payment 45/45 identical to c59e973 word for
+word; buttons 1036 presses — the billing menu's "חבילת 5 עדכונים" went to Diva for every phone-only client (fixed:
+x2-phone-only.js quotes the pack); the model round 45/45 with **0 model calls**: with client mode off, a paying express
+client never reaches the model — every free question is "העברתי לדיוה" and a line to Diva with the words.
+Sketch choices in `x2_sketches_sent` / `x2_revisions` answer 400 here: the seed writes no `deliverables` rows (path.mjs does).

@@ -92,6 +92,18 @@ test('"כמה עולה להוסיף דומיין?" → the row of the approved l
   assert.equal(w.of('ask_diva').length, 0);
 });
 
+test('the billing menu\'s "חבילת 5 עדכונים" tap → the pack\'s quote from the approved list (task c4d8f0a3; was Diva)', async () => {
+  const pack = { key: 'updates_5', name: 'חבילת 5 עדכונים', aliases: ['עוד עדכונים'], builds: ['5 בקשות נוספות', 'לניצול תוך 60 יום מרגע התשלום'], price_ils: 49, recurring: 'none', status: 'approved' };
+  const w = world({ addons: { ok: true, addons: [...ADDONS, pack] } });
+  const r = await w.turn('חבילת 5 עדכונים');
+  assert.equal(r.reply, A.quoteText(A.cleanAddons([pack])[0]));
+  assert.match(r.reply, /49 ₪/);
+  assert.deepEqual(r.buttons, A.QUOTE_BUTTONS);
+  assert.equal(w.of('ask_diva').length, 0);
+  // the words alone, not the tap, still need a price word
+  assert.equal(await world({ addons: { ok: true, addons: [pack] } }).turn('יש חבילת 5 עדכונים חדשה?'), null);
+});
+
 test('no quote without a row or a price word: a change request, an add-on not in the list, an unreadable list → null (Diva, as before)', async () => {
   for (const [msg, opts] of [
     ['אפשר להוסיף עמוד צור קשר?', {}],

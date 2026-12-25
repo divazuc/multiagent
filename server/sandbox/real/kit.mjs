@@ -74,7 +74,7 @@ export function diff(a, b) {
 
 // ── a scene: one fresh case ────────────────────────────────────────────────────────────────────────────────────────
 // opts: status (Booster), paid 'hand'|'auto'|'none', portal: true = the portal knows the phone (a client card + a round)
-export async function scene({ status, paid = status && seed.PAID.has(status) ? 'hand' : 'none', portal = false, sync = portal, extra = {} } = {}) {
+export async function scene({ status, paid = status && seed.PAID.has(status) ? 'hand' : 'none', portal = false, sync = portal || process.env.REAL_LEAD_SHAPE === 'live', extra = {} } = {}) { // live shape: the bridge round of every 2 minutes has run
   await clearSeed();
   if (emptyAtBoot) lizi.psql(`truncate ${emptyAtBoot} cascade;`);
   leadId = null;

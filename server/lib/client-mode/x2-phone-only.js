@@ -16,6 +16,9 @@ import { normalizeIlPhone } from '../booster-client.js';
 // of the site ("להוסיף תמונה לדף הבית") — those stay with Diva, as before.
 const PRICE_ASK = /כמה (?:זה )?(?:עולה|עולים|עולות|יעלה|תעלה|זה)|מחיר|עלות|₪|שקל|להזמין|לרכוש|לקנות/;
 const NOT_ADDON = /לבטל|ביטול|החזר|מנוי|חיוב/;
+// The billing menu's "חבילת 5 עדכונים" (x2-menus.js passes the tap on to the add-ons step): the pack's own quote, as a
+// price question on it (task c4d8f0a3 — it went to Diva for every client after "שולם").
+const PACK_TAP = /^חבילת 5 עדכונים$/;
 
 let deps = {};
 export function _setDepsForTest(d) { deps = d ?? {}; }
@@ -52,7 +55,7 @@ export async function phoneOnlyTurn({ from, who, message, history, sendTelegram,
   if (A.addonsOn(deps.env ?? process.env)) {
     const ordered = await agent.addonTurn({ message, history, call, askDiva, who, state: {} });
     if (ordered) return ordered;
-    if (PRICE_ASK.test(message) && !NOT_ADDON.test(message)) {
+    if (PRICE_ASK.test(message) && !NOT_ADDON.test(message) || PACK_TAP.test(message.trim())) {
       let rows = null;
       try {
         const r = await call('get_addons', {});

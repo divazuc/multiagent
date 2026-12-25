@@ -128,7 +128,7 @@ for (const c of CASES.filter((x) => !wanted.length || wanted.includes(x.id))) {
   sequence(`${c.id} · ${c.label}`);
   resetPrev();
   // A full round first (the client card puts the phone in the portal's directory), then the dates, then the lead's round.
-  await scene({ status: c.status, paid: 'auto', portal: true, sync: true });
+  await scene({ status: c.status, paid: 'auto', portal: arg('--portal', 'yes') !== 'no', sync: true }); // --portal no: the portal knows no contact (Diva's live lead, c4d8f0a3)
   if (c.days) {
     const at = ago(c.days);
     await setLead({ paid_at: at, first_payment_at: at }).catch(() => setLead({ paid_at: at }));
