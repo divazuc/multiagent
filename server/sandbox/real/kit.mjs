@@ -141,7 +141,10 @@ export async function step(name, msg, opts = {}) {
   const before = await snap();
   let r;
   try {
-    r = await (typeof msg === 'function' ? msg() : lizi.turn(msg, { ms: opts.ms ?? 15000, quiet: opts.quiet ?? 1500 }));
+    // A turn already started (`step(name, lizi.turn(…))`) is awaited, never sent again: turn(<a promise>) posted a second,
+    // empty message right after the real one (model round 25.12: a photo after the materials prompt reached Booster
+    // twice, the empty one refused 400, and the client got "העברתי לדיוה" instead of Diva's 23:50 line).
+    r = await (typeof msg === 'function' ? msg() : typeof msg?.then === 'function' ? msg : lizi.turn(msg, { ms: opts.ms ?? 15000, quiet: opts.quiet ?? 1500 }));
   } catch (e) { r = { wa: [], tg: [], po: [], bo: [], logs: [], blocked: [], harnessError: e.message }; }
   const v = view(r);
   if (r.harnessError) v.errors.push(`harness: ${r.harnessError}`);

@@ -10,7 +10,10 @@ const fs = require('node:fs');
 
 const LOG = process.env.EGRESS_LOG;
 const WHO = process.env.EGRESS_WHO || `pid ${process.pid}`;
-const loop = (h) => /^(127\.\d+\.\d+\.\d+|::1|localhost|0\.0\.0\.0|::|::ffff:127\.0\.0\.1)$/i.test(String(h ?? '').replace(/^\[|\]$/g, ''));
+// EGRESS_ALLOW: hosts this one process may reach besides loopback — set only by lizi.mjs in REAL_MODEL mode, and only to
+// api.anthropic.com (ef6cb346: one round with the real model). Booster's and the portal's processes never get it.
+const ALLOW = new Set(String(process.env.EGRESS_ALLOW ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean));
+const loop = (h) => ALLOW.has(String(h ?? '').toLowerCase()) || /^(127\.\d+\.\d+\.\d+|::1|localhost|0\.0\.0\.0|::|::ffff:127\.0\.0\.1)$/i.test(String(h ?? '').replace(/^\[|\]$/g, ''));
 
 function record(kind, host, port) {
   const line = JSON.stringify({ at: new Date().toISOString(), who: WHO, pid: process.pid, kind, host, port: port ?? null });

@@ -13,7 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HERE, readState } from './config.mjs';
 
-const OUT_DIR = path.resolve(HERE, '../out/matrix');
+// REAL_MODEL=on (ef6cb346): the same matrix with the real model, kept apart from the mocked runs.
+const OUT_DIR = path.resolve(HERE, process.env.REAL_MODEL === 'on' ? '../out/matrix-model' : '../out/matrix');
 const argv = process.argv.slice(2);
 const flag = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
 
@@ -144,7 +145,7 @@ async function runBatch() {
         wa: wa.map(({ raw, ...w }) => w),
         tg: r.tg.map((x) => String(x.body?.text ?? '').slice(0, 300)),
         toDiva: r.tg.length > 0 || toDivaBooster.length > 0,
-        calls: { portal: r.po.map((p) => `${p.path.split('?')[0]} ${p.status}`), booster: r.bo.map((b) => `${b.method} ${b.path.split('?')[0]} ${b.status}`), model: r.model.length, blocked: r.blocked },
+        calls: { portal: r.po.map((p) => `${p.path.split('?')[0]} ${p.status}`), booster: r.bo.map((b) => `${b.method} ${b.path.split('?')[0]} ${b.status}`), model: r.model.length, modelUsd: r.model.reduce((a, m) => a + (m.usd ?? 0), 0), blocked: r.blocked },
         after: { booster: pick(lead), portal, lizi: liziState },
         errors: lizi.errors(r.logs).map((l) => l.slice(0, 240)),
       };
@@ -157,8 +158,9 @@ async function runBatch() {
   }
   await clearSeed();
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  fs.writeFileSync(path.join(OUT_DIR, `${part}.json`), JSON.stringify({ at: new Date().toISOString(), commits: state.commits, unhandled, cells }, null, 2));
-  console.info(`\n${cells.filter((c) => c.rules.every((x) => x.ok)).length}/${cells.length} cells pass · unhandled rejections: ${unhandled.length} → out/matrix/${part}.json`);
+  fs.writeFileSync(path.join(OUT_DIR, `${part}.json`), JSON.stringify({ at: new Date().toISOString(), commits: state.commits, unhandled, cost: lizi.rec.cost, cells }, null, 2));
+  const c = lizi.rec.cost;
+  console.info(`\n${cells.filter((x) => x.rules.every((y) => y.ok)).length}/${cells.length} cells pass · unhandled rejections: ${unhandled.length} · model $${c.usd.toFixed(3)} (${c.calls} calls · in ${c.input} · out ${c.output} · cache ${c.cacheRead}+${c.cacheWrite} · refused ${c.refused}) → ${path.basename(OUT_DIR)}/${part}.json`);
   await lizi.stop();
   process.exit(0);
 }

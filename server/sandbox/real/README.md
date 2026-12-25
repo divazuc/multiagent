@@ -180,3 +180,30 @@ Booster's `paid_at` and `first_payment_at` are moved back BEFORE the bridge roun
 itself (lead-view.ts, first payment + 30 days) and the portal gets it. Moving only `paid_at` after the payment (as the
 full path once did) leaves the portal's date of the payment day: `first_payment_at` wins. 25.12: 12/12 — a full refund
 only at 29 days; at 30, 31 and 45 never, nor ever for a client paid by hand whom the portal does not know.
+
+## One round with the real model (`model-round.mjs`, task ef6cb346)
+
+The matrix, the mismatch run and most buttons never reach the model for an express client the portal does not know:
+his messages are answered in code (a matrix cell with the real model made 0 calls, 25.12). The client agent answers only
+a client whose phone is a Booster client's contact (`portalClient`). `model-round.mjs` seeds that client and sends what
+only the model answers: free questions, add-ons, "להמשיך עם האתר", the billing menu and free billing questions, a refund
+after 10 / 31 / 45 days, prices, materials while the sketches are in the works, and coming back after a cancel / refund.
+
+```
+node --env-file=<the worktree's env file> sandbox/real/model-round.mjs [--cases id,id] [--out name]   # sets REAL_MODEL=on itself
+REAL_MODEL=on node --env-file=<the same> sandbox/real/buttons.mjs --cells x2_live:yes --out model-live
+```
+
+- `REAL_MODEL=on` (lizi.mjs): the key stays in Lizi's process; the egress guard allows `api.anthropic.com` in that
+  process only (`EGRESS_ALLOW`). Booster and the portal never get it.
+- Every call is priced (`lib/model-usage.js`) into `<LIZI_REAL_DIR>/model-ledger.json`, across runs. Past
+  `REAL_MODEL_BUDGET` dollars (default 3) the model answers "overloaded" again. Delete the ledger for a new round.
+- The three add-ons Diva approved (02.12) are written to the local portal after each scene — it has no price list until
+  Booster pushes one.
+- Judged by code only: an answer; no questionnaire / payment link for a paying client; no cancel without "כן"; no
+  invented price (only 99 / 49 / 100 / 349 / 390 / 350 ₪); no internal name or English; "אבדוק עם דיוה" kept (Diva
+  really got something); and per case what must or must not be said.
+- 25.12: the shared Booster test DB held another worktree's 18 clients and 2 leads on Diva's phone in the middle of a
+  run; Booster then answered for their lead (a paying client got the questionnaire reminder). Check before believing an R1.
+- `kit.mjs step(name, lizi.turn(…))` sent the message twice until 25.12 (the second one empty): the photo step of
+  `seqs.mjs` ("תמונה אחרי 25 שעות") and its old-button step ran with that double message.

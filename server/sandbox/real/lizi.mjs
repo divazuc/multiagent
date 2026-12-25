@@ -22,8 +22,16 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
   const S = state.secrets;
 
   // ── 1. the socket guard of this process, then no real secret in the env ──
+  // REAL_MODEL=on (task ef6cb346): the model is the real one. Its key comes from the worktree's .env.local
+  // (node --env-file), is kept in this process only, and api.anthropic.com is the one outside host it may reach.
+  // Every call is priced; past REAL_MODEL_BUDGET dollars (default 3) the model answers "overloaded" again.
+  const realModel = process.env.REAL_MODEL === 'on';
+  const modelKey = realModel ? process.env.ANTHROPIC_API_KEY : null;
+  if (realModel && !modelKey) throw new Error('REAL_MODEL=on needs ANTHROPIC_API_KEY (node --env-file=.env.local …)');
+  const budget = Number(process.env.REAL_MODEL_BUDGET ?? 3);
   process.env.EGRESS_LOG = EGRESS_LOG;
   process.env.EGRESS_WHO = 'lizi';
+  if (realModel) process.env.EGRESS_ALLOW = 'api.anthropic.com';
   createRequire(import.meta.url)('./egress-guard.cjs');
   for (const k of Object.keys(process.env)) if (SECRET_NAME.test(k)) delete process.env[k];
   process.env.FS_PG_PORT = String(PORTS.liziPg);
@@ -41,7 +49,7 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
     PUBLIC_BASE_URL: URLS.lizi, PORT: String(PORTS.lizi),
     WHATSAPP_APP_SECRET: S.whatsappAppSecret, WHATSAPP_ACCESS_TOKEN: 'local-fake-whatsapp-token', WHATSAPP_PHONE_NUMBER_ID: PNID,
     TELEGRAM_BOT_TOKEN: 'local-fake-telegram-token', TELEGRAM_CHAT_ID: '1',
-    ANTHROPIC_API_KEY: 'local-fake-anthropic-key', // answered below; never reaches the model
+    ANTHROPIC_API_KEY: modelKey ?? 'local-fake-anthropic-key', // mocked below unless REAL_MODEL=on
     DIVAZ_BUSINESS_ID: BIZ, STUDIO_AUTH_REQUIRED: 'true', ADMIN_API_KEY: S.adminKey, CRON_SECRET: S.cronSecret,
     LIZI_X2: 'on', LIZI_X2_BUSINESS_ID: BIZ, LIZI_X2_REMINDERS: 'on', LIZI_X2_MENUS: 'on', LIZI_X2_REQUESTS: 'on',
     LIZI_X2_ADDONS: 'on', LIZI_X2_CANCEL: 'on', LIZI_X2_TEMPLATES: 'all', LIZI_BOOSTER_NOTIFY: 'on',
@@ -49,7 +57,12 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
   });
 
   // ── 2. the outside world: three hosts answered here, loopback passed through, the rest refused ──
-  const rec = { wa: [], telegram: [], model: [], booster: [], portal: [], blocked: [] };
+  const rec = { wa: [], telegram: [], model: [], booster: [], portal: [], blocked: [], cost: { usd: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0, refused: 0 } };
+  const { priceUsage } = realModel ? await import(pathToFileURL(path.join(LIZI_CODE, 'lib/model-usage.js')).href) : {};
+  // The budget holds for the whole round, across the batches: every priced call is added to one ledger file.
+  const LEDGER = path.resolve(path.dirname(EGRESS_LOG), 'model-ledger.json');
+  const ledger = () => { try { return JSON.parse(fs.readFileSync(LEDGER, 'utf8')); } catch { return { usd: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0 }; } };
+  const spentBefore = realModel ? ledger().usd : 0;
   let waSeq = 0;
   const media = new Map(); // id → { bytes, mime }: what a client's photo / file / voice note downloads as
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -82,8 +95,25 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW === 'on', ver
       return m ? new Response(m.bytes, { status: 200, headers: { 'content-type': m.mime } }) : new Response('gone', { status: 404 });
     }
     if (url.hostname === 'api.telegram.org') { rec.telegram.push({ at: Date.now(), body: bodyOf(init) }); return json({ ok: true, result: { message_id: 1 } }); }
+    if (url.hostname === 'api.anthropic.com' && realModel && spentBefore + rec.cost.usd < budget) {
+      const started = Date.now();
+      const res = await nativeFetch(input, init);
+      const out = await res.clone().json().catch(() => null);
+      const u = out?.usage ?? {};
+      const model = out?.model ?? bodyOf(init)?.model;
+      // An unpriced model (a fallback) is priced as the dearest one we know, so the stop never comes late.
+      const usd = priceUsage({ model, ...u }) ?? priceUsage({ model: 'claude-sonnet-4-6', ...u }) ?? 0;
+      Object.assign(rec.cost, { usd: rec.cost.usd + usd, input: rec.cost.input + (u.input_tokens ?? 0), output: rec.cost.output + (u.output_tokens ?? 0),
+        cacheRead: rec.cost.cacheRead + (u.cache_read_input_tokens ?? 0), cacheWrite: rec.cost.cacheWrite + (u.cache_creation_input_tokens ?? 0), calls: rec.cost.calls + 1 });
+      rec.model.push({ at: started, path: url.pathname, status: res.status, model, usd, ms: Date.now() - started, real: true });
+      const L = ledger();
+      fs.writeFileSync(LEDGER, JSON.stringify({ usd: L.usd + usd, input: L.input + (u.input_tokens ?? 0), output: L.output + (u.output_tokens ?? 0),
+        cacheRead: L.cacheRead + (u.cache_read_input_tokens ?? 0), cacheWrite: L.cacheWrite + (u.cache_creation_input_tokens ?? 0), calls: L.calls + 1 }));
+      return res;
+    }
     if (url.hostname === 'api.anthropic.com') {
-      rec.model.push({ at: Date.now(), path: url.pathname });
+      if (realModel) rec.cost.refused++;
+      rec.model.push({ at: Date.now(), path: url.pathname, ...(realModel ? { overBudget: true } : {}) });
       return json({ type: 'error', error: { type: 'overloaded_error', message: 'real-env: the model is mocked' } }, 529);
     }
     if (isLoopback(url.hostname)) { // this machine: Booster, the portal, Lizi herself, the test DBs
