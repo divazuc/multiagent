@@ -48,6 +48,25 @@ export const HISTORY_ROWS = 30;
 export const WANTS_DIVA_MINUTES = 7 * 24 * 60;
 
 const pending = new Map(); // `${businessId}:${from}` → { timer, running, again, contact, quotedWaId, firstAt, lastAt, fast, batch, timing }
+// The messages scheduled for an answer that no turn has read yet (task 137caa25): `${businessId}:${from}` → Map(WhatsApp
+// id → when). A message that comes while an answer is being built is stored BEFORE that answer's row, so the cut by the
+// last answer (splitTurn) would leave it out of the next turn; by its id it is in, once. In memory: after a restart
+// nothing is waiting here and the turn cuts by the last answer as before (no message answered twice).
+const unread = new Map();
+export function _unreadForTest() { return unread; }
+function unreadOf(key, now = Date.now()) {
+  const m = unread.get(key);
+  if (!m) return new Set();
+  for (const [id, at] of m) if (now - at > BURST_WINDOW_MS) m.delete(id);
+  if (!m.size) unread.delete(key);
+  return new Set(m.keys());
+}
+function markRead(key, ids) {
+  const m = unread.get(key);
+  if (!m) return;
+  for (const id of ids) m.delete(id);
+  if (!m.size) unread.delete(key);
+}
 
 // ── seams ────────────────────────────────────────────────────────────────────
 let db = null;
@@ -166,6 +185,10 @@ export function scheduleClientReply({ businessId, from, message, contact, quiet 
   p.contact = contact;
   if (message?.context?.id) p.quotedWaId = message.context.id;
   const at = Date.now();
+  if (message?.id) {
+    if (!unread.has(key)) unread.set(key, new Map());
+    unread.get(key).set(message.id, at);
+  }
   // A message while the answer is being built belongs to the next burst (one answer to it after this one).
   const b = p.running ? (p.next ??= newBurst(at)) : (p.burst ??= newBurst(at));
   b.lastAt = at;
@@ -262,14 +285,17 @@ const rowText = (r) => {
   return [media, r.text && r.text !== r.media?.[0]?.caption ? r.text : ''].filter(Boolean).join(' ');
 };
 
-// The rows of this turn: the client's messages after the bot's last answer,
-// inside the burst window. Everything before them is history.
-export function splitTurn(rows, now = Date.now()) {
+// The rows of this turn: the client's messages after the bot's last answer, and the ones still waiting for a turn
+// (`waiting`: their WhatsApp ids, stored before that answer while it was being built), inside the burst window.
+// Everything else up to the last answer is history.
+export function splitTurn(rows, now = Date.now(), waiting = null) {
   let lastOut = -1;
   rows.forEach((r, i) => { if (r.direction === 'out') lastOut = i; });
-  const after = rows.slice(lastOut + 1).filter((r) => r.direction === 'in' && r.handled === 'client_mode');
+  const late = (r, i) => i <= lastOut && r.wa_message_id && waiting?.has(r.wa_message_id);
+  const after = rows.filter((r, i) => (i > lastOut || late(r, i)) && r.direction === 'in' && r.handled === 'client_mode');
   const burst = after.filter((r) => now - new Date(r.created_at).getTime() <= BURST_WINDOW_MS);
-  const history = rows.slice(0, lastOut + 1).map((r) => ({ role: r.direction === 'out' ? 'assistant' : 'user', content: rowText(r) }));
+  const history = rows.slice(0, lastOut + 1).filter((r, i) => !(late(r, i) && burst.includes(r)))
+    .map((r) => ({ role: r.direction === 'out' ? 'assistant' : 'user', content: rowText(r) }));
   return { burst, history };
 }
 
@@ -372,7 +398,10 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
   if (current() && process.env.LIZI_X2 === 'on' && businessId === process.env.LIZI_X2_BUSINESS_ID) expressStatus(from);
   const rows = await store.recentRows(businessId, from);
   if (hold?.(rows)) return HOLD;
-  const { burst, history } = splitTurn(rows, now);
+  const key = `${businessId}:${from}`;
+  const { burst, history } = splitTurn(rows, now, unreadOf(key, now));
+  // Every message this turn read is taken: answered here, never again (its id leaves the waiting list).
+  markRead(key, rows.filter((r) => r.direction === 'in' && r.wa_message_id).map((r) => r.wa_message_id));
   if (!burst.length) return null;
 
   if (await stoodDownP) return null; // Diva took over meanwhile

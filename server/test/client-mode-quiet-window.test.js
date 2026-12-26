@@ -30,7 +30,7 @@ function world({ lastOut = null, x2 = true } = {}) {
   // On the express business a paying client the portal knows by phone only; elsewhere a regular portal contact.
   const who = x2 ? contact : { name: 'מיכל', clients: [{ client_ref: 'c-1', client_name: 'מיכל בע"מ', contact_name: 'מיכל' }] };
   const w = { rows, sent: [], toBooster: [], fixes: [], notes: [], menus: 0, agent: [] };
-  h._setDbForTest({ async recentRows() { return rows.slice(); }, async requestOfSent() { return null; }, async saveOut(r) { rows.push({ ...r, created_at: new Date().toISOString() }); }, async saveMedia() {} });
+  h._setDbForTest({ async recentRows() { if (w.readMs) await new Promise((r) => setTimeout(r, w.readMs)); return rows.slice(); }, async requestOfSent() { return null; }, async saveOut(r) { rows.push({ ...r, created_at: new Date().toISOString() }); }, async saveMedia() {} });
   h._setDepsForTest({
     // no quietMs: the real default windows
     standdown: async () => false,
@@ -51,7 +51,12 @@ function world({ lastOut = null, x2 = true } = {}) {
     question: async () => ({ ok: true }),
     tools: {},
     playbook: { voice: {} },
-    agent: async (input) => { w.agent.push(input); if (w.slowAgent) await w.slowAgent; return { reply: 'קיבלתי 🙏' }; },
+    agent: async (input) => {
+      w.agent.push(input);
+      if (w.slowAgent) await w.slowAgent;
+      if (w.agentMs) await new Promise((r) => setTimeout(r, w.agentMs));
+      return { reply: 'קיבלתי 🙏' };
+    },
   });
   let n = 0;
   // What the gate does for a stored message: the row, then the schedule with the window of the message's kind.
@@ -64,6 +69,7 @@ function world({ lastOut = null, x2 = true } = {}) {
       media: type === 'image' ? [{ type: 'image', id: `m-${n}`, mime: 'image/jpeg' }] : null,
       created_at: new Date().toISOString(),
     });
+    message = { id: `wamid.in-${n}`, ...message };
     h.scheduleClientReply({ businessId: BIZ, from: FROM, contact: who, message, quiet: await h.quietKind({ businessId: BIZ, from: FROM, message }) });
     await flush();
   };
@@ -74,7 +80,7 @@ const img = () => ({ type: 'image', image: { id: 'x', mime_type: 'image/jpeg' } 
 async function tick(ms) { mock.timers.tick(ms); await flush(); }
 
 test.beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-26T14:15:47Z') }));
-test.afterEach(() => { mock.timers.reset(); h._pendingForTest().clear(); });
+test.afterEach(() => { mock.timers.reset(); h._pendingForTest().clear(); h._unreadForTest().clear(); });
 
 test('the defaults: fixed answer 2 s, any other 6 s, a burst at most 15 s, materials / fixes / media 30 s — none set on Railway', () => {
   delete process.env.LIZI_QUIET_FAST_MS;
@@ -185,9 +191,10 @@ test('a short message after a fix / notes question still waits the normal 6 s (n
   assert.equal(w2.fixes[0].note, 'היי');
 });
 
-// As before (p.again): the turn is armed again for the continuation, once. (Unchanged and not fixed here: that message
-// is stored before the answer, so the follow-up turn finds nothing after the answer — reported in the task summary.)
-test('a message while the answer is being built → the chat is armed again once for the continuation (as before)', async () => {
+// A message while the answer is being built (p.again, task 137caa25): it is stored BEFORE that answer's row, and the
+// next turn used to cut by the last answer — so it was never answered and Diva never knew. Now it goes into the next
+// turn by its id: answered once, and the first message never again.
+test('a message while the answer is being built → answered by the next turn, once; the first message never again', async () => {
   const w = world({ x2: false });
   let release;
   w.slowAgent = new Promise((r) => { release = r; });
@@ -202,5 +209,48 @@ test('a message while the answer is being built → the chat is armed again once
   assert.ok(h._pendingForTest().get(`${BIZ}:${FROM}`)?.burst, 'armed again for the continuation');
   await tick(6_000);
   assert.equal(h._pendingForTest().size, 0);
-  assert.equal(w.sent.length, 1, 'never a second answer to the first message');
+  assert.equal(w.sent.length, 2, 'the late message gets its own answer');
+  assert.equal(w.agent[1].message, 'ועוד משהו', 'the second turn is the late message alone');
+  assert.ok(!w.agent[1].history.some((m) => m.content === 'ועוד משהו'), 'not also in the history');
+  await tick(60_000);
+  assert.equal(w.sent.length, 2, 'never a third answer');
+});
+
+// The permanent check of the brief: 0.5 s, 1 s and 3 s after the build started (the agent takes 5 s), with the chat
+// read at once and with a slow read (1.5 s: the message at 0.5 s / 1 s is already in the rows the turn reads).
+for (const readMs of [0, 1_500]) {
+  for (const late of [500, 1_000, 3_000]) {
+    test(`a message ${late / 1000} s after the build started (chat read in ${readMs / 1000} s) → answered exactly once, the first once`, async () => {
+      const w = world({ x2: false });
+      w.agentMs = 5_000;
+      w.readMs = readMs;
+      await w.say(txt('שאלה ראשונה'));
+      await tick(6_000); // the turn starts
+      await tick(late);
+      await w.say(txt('הודעה באמצע'));
+      for (let i = 0; i < 20; i++) await tick(1_000);
+      const answered = (t) => w.agent.filter((a) => a.message.split('\n').includes(t)).length;
+      assert.equal(answered('שאלה ראשונה'), 1, 'the first message is answered once');
+      assert.equal(answered('הודעה באמצע'), 1, 'the late message is answered once');
+      assert.equal(w.sent.length, w.agent.length, 'one WhatsApp answer per turn');
+      assert.equal(h._pendingForTest().size, 0);
+      assert.equal(h._unreadForTest().size, 0, 'nothing left waiting');
+    });
+  }
+}
+
+test('after a restart nothing is answered twice: the next message gets one answer, about itself only', async () => {
+  const w = world({ x2: false });
+  await w.say(txt('שאלה ראשונה'));
+  await tick(6_000);
+  assert.equal(w.sent.length, 1);
+  // A restart: the timers and what waited in memory are gone; the rows stay.
+  h._pendingForTest().clear();
+  h._unreadForTest().clear();
+  await w.say(txt('שאלה שנייה'));
+  await tick(6_000);
+  assert.equal(w.sent.length, 2);
+  assert.equal(w.agent[1].message, 'שאלה שנייה', 'the answered message is not answered again');
+  await tick(60_000);
+  assert.equal(w.sent.length, 2);
 });
