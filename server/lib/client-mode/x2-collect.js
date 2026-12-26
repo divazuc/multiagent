@@ -59,7 +59,7 @@ export function openList(row, now = Date.now()) {
 export const waitsForTap = (row, now = Date.now()) => ASKING.has(openList(row, now)?.state);
 
 // extra: on a confirmed list, where it went (route: portal · joined · quota · materials · notes · pick · diva) and the
-// portal's request id.
+// portal's request id (and on 'quota' the requests left that its three choices were for — x2-told.js compares them).
 export const listMedia = (state, changes, extra = null) => [{ type: LIST_TYPE, state, changes, ...(extra ?? {}) }];
 
 // One update per line, as the portal's parseChanges: no numbering or bullet of its own, no empty line.
@@ -259,7 +259,7 @@ export async function collectTurn({ store, businessId, from, who, burst, lastOut
   if (go && changes.length) {
     const messageId = burst.at(-1)?.wa_message_id ?? null;
     const done = await (deps.confirm ?? confirmList)({ businessId, from, who, changes, sendTelegram, messageId }, now);
-    return { reply: done.reply, buttons: done.buttons ?? null, media: listMedia('done', changes, { route: done.route ?? null, request_id: done.requestId ?? null }) };
+    return { reply: done.reply, buttons: done.buttons ?? null, media: listMedia('done', changes, { route: done.route ?? null, request_id: done.requestId ?? null, ...(Number.isInteger(done.left) && { left: done.left }) }) };
   }
   if (added) {
     const a = afterUpdate(changes);
@@ -327,7 +327,7 @@ export async function confirmList({ businessId, from, who, changes, sendTelegram
       const left = R.quotaLeft(state.quota);
       if (left === null) return toDiva('והיא נפתחה בפורטל מעל הבקשות שנשארו החודש, ולליזי אין את המכסה');
       const units = Number.isInteger(res.units) && res.units > 0 ? res.units : R.unitsOf(changes.length);
-      return { reply: R.shortText(units, left, Number(state.quota?.requests_month) || undefined), buttons: R.shortButtons(left), route: 'quota', requestId: res.id ?? null };
+      return { reply: R.shortText(units, left, Number(state.quota?.requests_month) || undefined), buttons: R.shortButtons(left), route: 'quota', requestId: res.id ?? null, left };
     }
     return { reply: R.OPENED_TEXT, buttons: R.MORE_BUTTONS, route: res.joined ? 'joined' : 'portal', requestId: res.id ?? null };
   }

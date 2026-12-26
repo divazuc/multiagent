@@ -265,6 +265,55 @@ async function stageOfLead({ out, to, session, params }) {
   const where = place === 'pay' ? 'pay' : (session?.last_code_at || lead?.status === 'x2_filling') ? 'form' : 'start';
   return whereStopped({ place: where, business, missing: lead?.requiredMissing ?? null });
 }
+// x2_request_received of a request Lizi opened from the chat (x2-told.js, task 5d0b7e14): → { waMessageId, after } when
+// the event says what her answer said (no second message), else null — also when nothing ties the event to her list for
+// sure (no portal_request_id, no list row with it, the rows could not be read): the message goes out as today.
+// `after` passes a choice the client tapped on her three choices before the event to Booster, with this request's id.
+// A held choice that cannot be tied (no id on the event) or whose request Booster sorted otherwise: one line to Diva.
+async function toldInChat({ db, businessId, phone, to, eventId, params, out, now }) {
+  if (!db.told) return null;
+  const told = await import('./x2-told.js');
+  const rc = await import('./x2-request-choice.js');
+  const who = `${params.name ?? 'לקוח'} (…${String(to).slice(-4)})`;
+  const unsure = async (rows) => {
+    for (const r of rows) {
+      const choice = await told.claimHeld(db.told, r.id, now).catch(() => null);
+      if (!choice) continue;
+      await out.notify(`${who} בחר/ה "${rc.CHOICE_HE[choice]}" על בקשת עדכון לפני שבוסטר מיין אותה, וליזי לא בטוחה שזו אותה בקשה, אז הבחירה לא הועברה לבוסטר. ההודעה של בוסטר על הבקשה יצאה ללקוח: כדאי לבדוק את הבקשה בבוסטר.`)
+        .catch((e) => console.error('[x2-outbox] notify failed:', e.message));
+    }
+  };
+  let row = null;
+  try {
+    if (!params.portal_request_id) {
+      await unsure(await told.heldOpen(db.told, { businessId, to }, now));
+      return null;
+    }
+    row = await told.toldRow(db.told, { businessId, to, portalRequestId: params.portal_request_id });
+  } catch (e) {
+    console.error('[x2-outbox] reading what Lizi told failed — sent as today:', e.message);
+    return null;
+  }
+  // No id of Lizi's message: her answer never reached the client, so Booster's goes out.
+  if (!row?.wa_message_id) return null;
+  if (!told.sameNews(told.listOfRow(row), params)) {
+    await unsure([row]).catch(() => {});
+    return null;
+  }
+  return {
+    waMessageId: row.wa_message_id ?? null,
+    after: async () => {
+      let choice = null;
+      try { choice = await told.claimHeld(db.told, row.id, now); } catch (e) { console.error('[x2-outbox] held choice claim failed:', e.message); }
+      if (!choice) return;
+      const res = await (out.sendChoice ?? (await import('../booster-client.js')).sendX2RequestChoice)({ phone, requestId: rc.requestOfEvent(eventId), choice })
+        .catch((e) => ({ ok: false, error: e.message }));
+      if (res?.ok || res?.error === 'already_chosen') return;
+      await out.notify(rc.choiceFailedLine(who, choice, res?.error)).catch((e) => console.error('[x2-outbox] notify failed:', e.message));
+    },
+  };
+}
+
 const forgetQuestion = async (businessId, to) => (await import('./x2-last-question.js')).forgetQuestion?.(businessId, to);
 
 const REQUEST_STATES = new Set(['queued', 'short', 'review']);
@@ -293,8 +342,10 @@ const latest = (...isos) => isos.filter((s) => Number.isFinite(Date.parse(s ?? '
 let deps = {};
 export function _setDepsForTest(d) { deps = d ?? {}; }
 
-export function _realDbWith(supabase) {
+export function _realDbWith(supabase, told = null) {
   return {
+    // Lizi's own update-list rows (x2-told.js): what she already told the client about a request she opened.
+    told,
     async getEvent(eventId) {
       const { data, error } = await supabase.from('x2_outbox_log').select('*').eq('event_id', eventId).maybeSingle();
       if (error) throw error;
@@ -369,7 +420,7 @@ export function _realDbWith(supabase) {
 async function getDb() {
   if (deps.db) return deps.db;
   const { supabase } = await import('../supabase.js');
-  return _realDbWith(supabase);
+  return _realDbWith(supabase, (await import('./x2-told.js')).toldStore(supabase));
 }
 
 async function io() {
@@ -384,6 +435,7 @@ async function io() {
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
     standdown: standdownActive,
     lookupLead: (await import('../booster-client.js')).lookupBoosterLeadByPhone,
+    sendChoice: (await import('../booster-client.js')).sendX2RequestChoice,
   };
 }
 
@@ -492,6 +544,16 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   const after = async () => {
     try { await def.after?.({ db, businessId, phone, to }); } catch (e) { console.error('[x2-outbox] after failed:', e.message); }
   };
+  if (key === 'x2_request_received') {
+    const told = await toldInChat({ db, businessId, phone, to, eventId, params, out, now });
+    if (told) {
+      // Lizi said it in the chat when she opened the request: the row is final (Booster takes 'sent' and goes on to the
+      // next stages), with the id of Lizi's own message, so a tap on its three choices finds this request.
+      await mark({ status: 'sent', channel: 'text', reason: 'told_in_chat', wa_message_id: told.waMessageId, sent_at: new Date(now).toISOString() });
+      await told.after();
+      return done({ status: 'sent', channel: 'text', reason: 'told_in_chat', wa_message_id: told.waMessageId });
+    }
+  }
   let stageButtons = null;
   if (def.stage) {
     let session = null;
