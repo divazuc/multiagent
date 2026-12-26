@@ -50,7 +50,10 @@ Mocked, and why:
 - **The model**: answered with "overloaded" (529), so every path that needs it shows its fail-safe. No real key is
   used. A case that needs a real model answer cannot be checked here.
 - **Morning**: Booster has no key, so the payment check does not reach it. A payment is seeded as Booster's own
-  result (`paid_at` + `payment_settled`, or only the status for a hand mark). The Morning check itself is not tested here.
+  result (`paid_at` + `payment_settled`, or only the status for a hand mark). The Morning check itself: `pay-detect.mjs`
+  (task 55476c78) — a local Morning on `127.0.0.1:3096` answers the document search in the real shape, and while it runs a
+  swap point in the scratch clone only (put back at the end) lets `sweepX2Payments` read it on the local DB, through the
+  real round (`/api/telegram/engine-check`) and the real `/api/bot/x2/pay-check`.
 - **The bridge round** runs when a case asks (`seed.mjs` `syncPortal()`), not every 2 minutes by a cron. A "portal
   lags behind Booster" case is a change in Booster without a round.
 - **Booster's crons** (10-minute round, reminders) do not run by themselves.
