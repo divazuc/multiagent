@@ -82,9 +82,9 @@ export const TAP_REPEAT_MS = 10 * 1000;
 const lastTaps = new Map(); // phone → { key, at }
 export function repeatTap(phone, message, now = Date.now()) {
   const id = message?.interactive?.button_reply?.id ?? message?.interactive?.list_reply?.id ?? message?.button?.payload ?? null;
-  // The choices under Booster's request update and the change's answer have their own approved second-tap answer
-  // ("כבר קיבלתי את הבחירה") — those are never swallowed.
-  if (!id || /^x2[rc]:/.test(String(id))) return false;
+  // The choices under Booster's request update have their own approved second-tap answer ("כבר קיבלתי את הבחירה") —
+  // those are never swallowed. The change's buttons (x2c:) have none: a second "כן, לפרסם" was "העברתי לדיוה" again.
+  if (!id || /^x2r:/.test(String(id))) return false;
   const key = `${id}|${message?.context?.id ?? ''}`;
   const last = lastTaps.get(phone);
   lastTaps.set(phone, { key, at: now });
