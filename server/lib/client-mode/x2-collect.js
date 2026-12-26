@@ -13,8 +13,10 @@
 //     confirmList below opens the request by the stage of the site (task daadcb01).
 //   A change typed with no "בקשת עדכון" by a live client opens the list only when sure (typedRequest, item 7).
 //   "היי" or nothing to add → the open question again, with the same buttons.
-//   Not an update — "נציג", a cancel, a billing question, a clear question, any other button, a photo / file / voice note
-//     (part 4), the answer to another question → null: its own route, and the list stays as it is.
+//   A photo / file / voice note in an open list (part 4) → one update (its caption + a mark that the file is in the lead's
+//     card), kept at once in the lead's materials in Booster; a voice note with no transcript → one line to Diva too.
+//   Not an update — "נציג", a cancel, a billing question, a clear question, any other button, the answer to another
+//     question → null: its own route, and the list stays as it is.
 //
 // The list lives in the database, on Lizi's own answer rows (client_messages, direction 'out', message_type LIST_TYPE,
 // media = [{ type: LIST_TYPE, state, changes }]), so it holds through a restart, a day or a week; no migration.
@@ -136,15 +138,59 @@ const TAP = new Set(['interactive', 'button']);
 // Prompts whose answer is not an update: "יש לי שאלה" and "כן, אוסיף" (x2-menus.js).
 const OTHER_PROMPTS = new Set([X2_ASK, X2_WRITE_PROMPT]);
 
+// A photo / file / voice note in an open list (part 4 of d2449325): one update — its caption (a voice note: its transcript)
+// and a short mark that the file is in the lead's card in Booster.
+const KIND_HE = { image: 'תמונה', document: 'קובץ', video: 'וידאו', audio: 'הקלטה' };
+export const FILE_MARK = (type) => `(📎 ${KIND_HE[type] ?? 'קובץ'} בכרטיס הליד)`;
+export function mediaUpdate(m, text = null) {
+  const words = String((m?.type === 'audio' && !m.too_long ? m.transcript : null) ?? m?.caption ?? text ?? '').replace(/\s+/g, ' ').trim().slice(0, 1000);
+  return [words, FILE_MARK(m?.type)].filter(Boolean).join(' ');
+}
+
+// Each file at once in the lead's materials in Booster (booster-client.js materialsX2Lead), once by its WhatsApp id.
+// What was not kept, and a voice note with no transcript (so it is on live: no transcription), → one line to Diva.
+async function keepFiles({ files, cache, from, who, sendTelegram }) {
+  const phone = normalizeIlPhone(from);
+  const lines = [];
+  for (const { r, m } of files) {
+    const got = m.id ? cache.get(m.id) : null;
+    const label = KIND_HE[m.type] ?? 'קובץ';
+    let res;
+    if (!got) res = { ok: false, error: m.state ?? 'not_downloaded' };
+    else {
+      try {
+        res = await (deps.materials ?? (await import('../booster-client.js')).materialsX2Lead)({
+          phone, messageId: r.wa_message_id ?? `${from}:${r.created_at}`, kind: m.type,
+          text: (m.type === 'audio' ? m.transcript : null) ?? m.caption ?? null,
+          file: { name: got.name, mime: got.mime, bytes: got.bytes },
+        });
+      } catch (e) { res = { ok: false, error: e.message }; }
+    }
+    if (!res?.ok) lines.push(`${label}${m.caption ? ` ("${String(m.caption).slice(0, 100)}")` : ''} לא נשמר/ה בחומרים בבוסטר (${res?.error ?? 'לא ידוע'}), הקובץ בשיחה בוואטסאפ`);
+    else if (m.type === 'audio' && !m.transcript) lines.push(`הקלטה${m.too_long ? ' ארוכה מ-5 דקות' : ''} בלי תמלול, נשמרה בכרטיס הליד: כדאי להאזין לה`);
+  }
+  if (!lines.length) return;
+  const { notifyDiva, KIND } = await import('./notify.js');
+  await notifyDiva({
+    kind: KIND.question, client: who,
+    text: `📎 ${who} (…${String(from).slice(-4)}) שלח/ה קובץ כעדכון בבקשת העדכון: ${lines.join(' · ')}.`,
+  }, { sendTelegram }).catch(() => {});
+}
+
 // One turn of a client with an open list (handler.js, before any other fixed answer). Returns
 //   { reply, buttons, media } — the answer, and the list to keep on its row (LIST_TYPE)
 //   null — not for the list: the turn goes on as before, and the list stays.
 // lastOut: the chat's last answer row; lastQ: the chat's last question with buttons (x2-last-question.js), if known.
-export async function collectTurn({ store, businessId, from, who, burst, lastOut, lastQ = null, openQ = null, isLive = async () => false, asksForDiva, sendTelegram }, now = Date.now()) {
-  if (!burst?.length || burst.some((r) => MEDIA.has(r.message_type) || r.media?.length)) return null; // media: part 4
+export async function collectTurn({ store, businessId, from, who, burst, lastOut, lastQ = null, openQ = null, isLive = async () => false, asksForDiva, sendTelegram, cache = new Map() }, now = Date.now()) {
+  if (!burst?.length) return null;
+  const hasMedia = (r) => MEDIA.has(r.message_type) || r.media?.length;
+  // Stickers only: not an update (their own fixed answer).
+  if (burst.every((r) => r.message_type === 'sticker')) return null;
   const row = await lastListRow(store, businessId, from);
   const list = openList(row, now);
   const taps = burst.every((r) => TAP.has(r.message_type));
+  // A photo / file / voice note counts only in an open list (part 4); with no list open: as before.
+  if (!list && burst.some(hasMedia)) return null;
   if (!list) {
     // Confirmed already: "להתחיל לעבוד על זה" again (an old copy, a late double tap) — the same answer, nothing again.
     const done = listOf(row);
@@ -173,7 +219,18 @@ export async function collectTurn({ store, businessId, from, who, burst, lastOut
   let added = false;
   let go = false;
   let moved = false;
+  const files = []; // the media updates of this turn, kept in the lead's materials below
   for (const r of burst) {
+    if (r.message_type === 'sticker') continue;
+    if (hasMedia(r)) {
+      const m = r.media?.[0] ?? { type: r.message_type };
+      const text = mediaUpdate(m, r.text);
+      changes = state === 'short' ? [text] : [...changes, text];
+      state = 'got';
+      added = true;
+      files.push({ r, m });
+      continue;
+    }
     const t = bare(r.text);
     if (!t) continue;
     const asking = ASKING.has(state) && (mine || added || moved);
@@ -198,6 +255,7 @@ export async function collectTurn({ store, businessId, from, who, burst, lastOut
     state = 'got';
     added = true;
   }
+  if (files.length) await keepFiles({ files, cache, from, who, sendTelegram });
   if (go && changes.length) {
     const messageId = burst.at(-1)?.wa_message_id ?? null;
     const done = await (deps.confirm ?? confirmList)({ businessId, from, who, changes, sendTelegram, messageId }, now);

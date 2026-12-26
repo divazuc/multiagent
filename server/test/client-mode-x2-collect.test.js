@@ -49,6 +49,13 @@ function world({ q = null } = {}) {
     question: async (a) => { w.questions.push(a); return { ok: true }; },
     agent: async () => { w.agent++; return { reply: 'סוכן' }; },
     tools: {}, playbook: { voice: {} },
+    // Media (part 4): a fake WhatsApp download — JPEG / Ogg bytes by the media id, 'big' over 16MB; no transcription.
+    media: {
+      token: async () => 'tok',
+      download: async (id) => (id.startsWith('big') ? { too_large: true, size: 20e6 }
+        : { bytes: Buffer.from(id.startsWith('aud') ? [0x4f, 0x67, 0x67, 0x53, 0, 0, 0, 0] : [0xff, 0xd8, 0xff, 0xe0, 1, 2]), size: 6 }),
+      transcribe: async () => w.transcript ?? null,
+    },
   });
   // The stage (part 3): none known by default → Diva, as before. w.state / w.portalRes / w.boosterRes set per test.
   w.state = null; w.portal = []; w.materials = []; w.notes = [];
@@ -68,6 +75,15 @@ function world({ q = null } = {}) {
     for (const x of texts) {
       const tap = typeof x === 'object';
       add({ direction: 'in', message_type: tap ? 'interactive' : 'text', text: tap ? x.tap : x, wa_message_id: `wi${n + 1}` });
+    }
+    w.sent.length = 0;
+    await h.answerTurn({ businessId: BIZ, from: FROM, contact });
+    return w.sent.at(-1) ?? null;
+  };
+  // A photo / file / voice note of the client (one message per item), then one turn.
+  w.sayMedia = async (...items) => {
+    for (const it of items) {
+      add({ direction: 'in', message_type: it.type, text: it.caption ?? null, wa_message_id: `wi${n + 1}`, media: [{ id: it.id, type: it.type, caption: it.caption ?? null, filename: it.filename ?? null }] });
     }
     w.sent.length = 0;
     await h.answerTurn({ businessId: BIZ, from: FROM, contact });
@@ -431,3 +447,91 @@ test('a tap on Lizi\'s own quota answer goes to Booster\'s waiting request (no i
   assert.equal(await RC.handleRequestChoice({ businessId: BIZ, from: FROM, contact, message: tap('other') }), null);
   RC._setDepsForTest({});
 });
+
+// ── part 4: a photo, a file or a voice note as an update (task f7567d50) ──────────────────────────────────────────
+
+test('a photo with a caption in an open list: one update (caption + the mark), kept at once in the lead\'s materials', async () => {
+  const w = world();
+  await w.open();
+  const out = await w.sayMedia({ type: 'image', id: 'img1', caption: 'זאת התמונה לראש העמוד' });
+  assert.equal(out.text, GOT);
+  assert.deepEqual(out.buttons.map((b) => b.title), ['עדכון נוסף', 'להתחיל לעבוד על זה']);
+  assert.deepEqual(w.list().changes, [`זאת התמונה לראש העמוד ${C.FILE_MARK('image')}`]);
+  assert.equal(w.materials.length, 1);
+  assert.equal(w.materials[0].kind, 'image');
+  assert.equal(w.materials[0].text, 'זאת התמונה לראש העמוד');
+  assert.equal(w.materials[0].file.mime, 'image/jpeg');
+  assert.ok(w.materials[0].messageId, 'once by its WhatsApp id');
+  assert.equal(w.telegram.length, 0, 'nothing to Diva');
+  assert.equal(w.agent, 0);
+});
+
+test('a photo with no caption → the mark alone; a file and text together → two updates, one answer', async () => {
+  const w = world();
+  await w.open();
+  await w.sayMedia({ type: 'image', id: 'img2' });
+  assert.deepEqual(w.list().changes, [C.FILE_MARK('image')]);
+  add2(w, 'לשים את הקובץ בעמוד אודות');
+  await w.sayMedia({ type: 'document', id: 'doc1', filename: 'menu.pdf' });
+  assert.equal(w.sent.length, 1);
+  assert.deepEqual(w.list().changes, [C.FILE_MARK('image'), 'לשים את הקובץ בעמוד אודות', C.FILE_MARK('document')]);
+  assert.equal(w.materials.length, 2);
+});
+
+test('a voice note with no transcript (as live): counted, saved, and one line to Diva', async () => {
+  const w = world();
+  await w.open();
+  const out = await w.sayMedia({ type: 'audio', id: 'aud1' });
+  assert.equal(out.text, GOT);
+  assert.deepEqual(w.list().changes, [C.FILE_MARK('audio')]);
+  assert.equal(w.materials.length, 1);
+  assert.equal(w.materials[0].kind, 'audio');
+  assert.equal(w.telegram.length, 1);
+  assert.ok(w.telegram[0].includes('הקלטה בלי תמלול'), w.telegram[0]);
+  // With a transcript: its words are the update, nothing to Diva.
+  const w2 = world();
+  w2.transcript = 'להחליף את הכותרת';
+  await w2.open();
+  await w2.sayMedia({ type: 'audio', id: 'aud2' });
+  assert.deepEqual(w2.list().changes, [`להחליף את הכותרת ${C.FILE_MARK('audio')}`]);
+  assert.equal(w2.telegram.length, 0);
+});
+
+test('the fifth update a photo → the approved 5 line; a file Booster could not keep / too large → counted, one line to Diva', async () => {
+  const w = world();
+  await w.open();
+  await w.say('א1', 'א2', 'א3', 'א4');
+  const out = await w.sayMedia({ type: 'image', id: 'img5' });
+  assert.equal(out.text, FIVE);
+  const w2 = world();
+  w2.boosterRes = () => ({ ok: false, error: 'down' });
+  await w2.open();
+  assert.equal((await w2.sayMedia({ type: 'image', id: 'img6' })).text, GOT);
+  assert.equal(w2.list().changes.length, 1);
+  assert.equal(w2.telegram.length, 1);
+  assert.ok(w2.telegram[0].includes('down'));
+  const w3 = world();
+  await w3.open();
+  await w3.sayMedia({ type: 'video', id: 'big1' });
+  assert.equal(w3.list().changes.length, 1);
+  assert.equal(w3.materials.length, 0, 'never sent: not downloaded');
+  assert.ok(w3.telegram[0].includes('too_large'));
+});
+
+test('a photo with no list open: as before (not collected, nothing kept by the list)', async () => {
+  const w = world();
+  await w.sayMedia({ type: 'image', id: 'img7', caption: 'תשנו את זה' });
+  assert.equal(w.list(), null);
+});
+
+test('the confirm after a photo (live): the portal request has the caption with the mark', async () => {
+  const w = world();
+  w.state = { status: 'x2_live', stage: 6, quota: {} };
+  await w.open();
+  await w.sayMedia({ type: 'image', id: 'img8', caption: 'הלוגו החדש' });
+  await w.say(GO);
+  assert.equal(w.portal.length, 1);
+  assert.deepEqual(w.portal[0].changes, [`הלוגו החדש ${C.FILE_MARK('image')}`]);
+});
+
+function add2(w, text) { w.rows.push({ id: w.rows.length + 1000, handled: 'client_mode', direction: 'in', message_type: 'text', text, wa_message_id: `wt${w.rows.length}`, created_at: new Date(Date.parse(w.rows.at(-1).created_at) + 500).toISOString() }); }
