@@ -1,5 +1,6 @@
 // A message stored while Lizi built an answer (task 137caa25) is answered by the next turn — read as the client wrote
-// it: a late confirmation ("כן", "לבטל") never confirms anything — the question it had not read is asked again.
+// it: the chat as it was then, and a confirmation ("כן", "לבטל") in it never confirms a question it had not read, or one
+// already answered.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -9,6 +10,7 @@ process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
 const h = await import('../lib/client-mode/handler.js');
 const realSketch = await import('../lib/client-mode/x2-sketch.js');
 const lqReal = await import('../lib/client-mode/x2-last-question.js');
+const guards = await import('../lib/client-mode/guards.js');
 
 const BIZ = 'biz-late';
 const FROM = '972528250088'; // Diva's own number — the only phone tests may use
@@ -50,40 +52,48 @@ function world({ rows: spec, q = null, late = [] }) {
 }
 const cancelToDiva = (w) => w.telegram.some((t) => t.includes('אישר/ה ביטול'));
 
-test('splitTurn: the late message is in the burst once, not in the history; without the waiting ids the cut as before', () => {
+test('splitTurn: the late message is in the burst once; its history and view end before the answer it had not seen', () => {
   const rows = [
     { direction: 'in', handled: 'client_mode', wa_message_id: 'a', text: 'שאלה', created_at: new Date(Date.now() - 3000).toISOString() },
     { direction: 'in', handled: 'client_mode', wa_message_id: 'b', text: 'ועוד', created_at: new Date(Date.now() - 2000).toISOString() },
     { direction: 'out', handled: 'client_mode', sent_text: 'תשובה', created_at: new Date(Date.now() - 1000).toISOString() },
   ];
   const old = h.splitTurn(rows);
-  assert.deepEqual(old.burst, []);
+  assert.deepEqual(old.burst, [], 'without the waiting ids: the cut at the last answer, as before');
   assert.equal(old.lateAt, null);
   const r = h.splitTurn(rows, Date.now(), new Set(['b']));
   assert.deepEqual(r.burst.map((x) => x.text), ['ועוד']);
-  assert.deepEqual(r.history.map((m) => m.content), ['שאלה', 'תשובה']);
+  assert.deepEqual(r.history.map((m) => m.content), ['שאלה']);
+  assert.ok(!r.seen.some((x) => x.direction === 'out'));
   assert.equal(r.lateAt, Date.parse(rows[1].created_at));
+  assert.equal(r.consumed, true, '"שאלה" came after the last answer the client saw: that answer was the earlier turn\'s');
 });
 
-test('a late "כן" written before the cancel question was sent never confirms it: the question again, with its buttons', async () => {
+test('guards: a history that ends with the client\'s own message has no question to confirm (fail closed)', () => {
+  const asked = [{ role: 'assistant', content: 'לבטל את הבקשה "לוגו"?' }];
+  assert.ok(guards.confirmsCancel('כן', asked), 'as before: "כן" right after the question confirms it');
+  const late = [...asked, { role: 'user', content: 'כן' }];
+  assert.equal(guards.lastAssistantText(late), '');
+  assert.equal(guards.confirmsCancel('כן', late), false);
+  assert.equal(guards.confirmsOpening('כן', [{ role: 'assistant', content: 'לפתוח בקשה?' }, { role: 'user', content: 'כן' }]), false);
+});
+
+test('a late "כן" written before the cancel question was sent never confirms it', async () => {
   const w = world({ rows: [['רוצה לבטל', 0], ['כן', 1], [CANCEL_Q, 2, 'out']], q: 2, late: [2] });
   await h.answerTurn({ businessId: BIZ, from: FROM, contact });
   assert.ok(!cancelToDiva(w), 'no cancel');
-  assert.equal(w.phoneOnly.length, 0, 'nothing recorded through the portal');
-  assert.equal(w.buttons.length, 1);
-  assert.equal(w.buttons[0].text, CANCEL_Q, 'the same question, word for word');
-  assert.equal(w.saved.at(-1)?.sent_text, CANCEL_Q);
+  assert.ok(w.phoneOnly.every((a) => !a.history.some((m) => m.content === CANCEL_Q)), 'the unseen question is not in its history');
+  assert.ok(w.phoneOnly.every((a) => a.history.at(-1)?.role === 'user'), 'the history ends with the client: no question to confirm');
   assert.equal(h._unreadForTest().size, 0, 'read once');
 });
 
-test('a late second "כן" after a cancel already answered: no second cancel, nothing more sent', async () => {
+test('a late second "כן" after a cancel question already answered: no second cancel', async () => {
   const w = world({ rows: [[CANCEL_Q, 0, 'out'], ['כן', 1], ['כן', 1.5], ['העברתי לדיוה', 3, 'out']], q: 0, late: [3] });
   await h.answerTurn({ businessId: BIZ, from: FROM, contact });
   assert.ok(!cancelToDiva(w), 'no second cancel');
-  assert.equal(w.sent.length + w.buttons.length, 0);
 });
 
-test('a late message that is not a confirmation is answered as usual, once', async () => {
+test('a late message that is not a confirmation is answered, once, about itself', async () => {
   const w = world({ rows: [['שאלה', 0], ['ומה עם הלוגו?', 1], ['תשובה', 2, 'out']], late: [2] });
   await h.answerTurn({ businessId: BIZ, from: FROM, contact });
   assert.equal(w.phoneOnly.length, 1);

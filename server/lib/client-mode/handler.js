@@ -100,7 +100,7 @@ const WHY_ONLY = /^\s*(?:רגע[\s,]*)?(?:אבל\s+)?למה(?:\s+(?:בדיוק|�
 async function openQuestion(businessId, from, message) {
   try {
     const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
-    const q = lq.openQuestionOf(businessId, from);
+    const q = await questionOf(businessId, from, 'openQuestionOf');
     if (!q || q.kind !== 'buttons') return null;
     if (message && lq.answeredByText(q, message, (await import('./guards.js')).isPlainYes)) { q.answered = true; return null; }
     return q;
@@ -287,55 +287,36 @@ const rowText = (r) => {
 
 // The rows of this turn: the client's messages after the bot's last answer, and the ones still waiting for a turn
 // (`waiting`: their WhatsApp ids, stored before that answer while it was being built), inside the burst window.
-// Everything else up to the last answer is history. `lateAt`: the time of the first late message of the burst (null:
-// none), which the client wrote before the answer after it.
+// Everything before them is history. A late message is read as the client wrote it: `seen` is the chat as it was then
+// (the answers after it are not in it, nor in the history), and `lateAt` its time — a question sent after it was not
+// seen, so the message never answers it (never a "כן" to a question the client had not read). `consumed`: a message
+// of the client already came after the last answer it saw (the one the earlier turn answered), so that answer's
+// question is answered already — the late message confirms nothing (never a second cancel or order). The history then
+// ends with the client's message, where no confirmation guard finds a question (guards.js lastAssistantText).
 export function splitTurn(rows, now = Date.now(), waiting = null) {
   let lastOut = -1;
   rows.forEach((r, i) => { if (r.direction === 'out') lastOut = i; });
-  const late = (r, i) => i <= lastOut && !!r.wa_message_id && !!waiting?.has(r.wa_message_id);
-  const after = rows.filter((r, i) => (i > lastOut || late(r, i)) && r.direction === 'in' && r.handled === 'client_mode');
-  const burst = after.filter((r) => now - new Date(r.created_at).getTime() <= BURST_WINDOW_MS);
-  const lateRows = rows.filter((r, i) => late(r, i) && burst.includes(r));
-  const history = rows.slice(0, lastOut + 1).filter((r) => !lateRows.includes(r))
-    .map((r) => ({ role: r.direction === 'out' ? 'assistant' : 'user', content: rowText(r) }));
-  return { burst, history, lateAt: lateRows.length ? new Date(lateRows[0].created_at).getTime() : null };
+  const isLate = (r, i) => i <= lastOut && !!r.wa_message_id && !!waiting?.has(r.wa_message_id);
+  const inWindow = (r) => now - new Date(r.created_at).getTime() <= BURST_WINDOW_MS;
+  const first = rows.findIndex((r, i) => isLate(r, i) && r.direction === 'in' && r.handled === 'client_mode' && inWindow(r));
+  const cut = first >= 0 ? first : lastOut + 1;
+  const burst = rows.filter((r, i) => (i > lastOut || (first >= 0 && i >= first && isLate(r, i)))
+    && r.direction === 'in' && r.handled === 'client_mode' && inWindow(r));
+  const seen = first >= 0 ? [...rows.slice(0, first), ...burst] : rows;
+  const history = rows.slice(0, cut).map((r) => ({ role: r.direction === 'out' ? 'assistant' : 'user', content: rowText(r) }));
+  const lastSeenOut = rows.slice(0, cut).findLastIndex((r) => r.direction === 'out');
+  const consumed = first >= 0 && rows.slice(lastSeenOut + 1, first).some((r) => r.direction === 'in');
+  return { burst, history, seen, lateAt: first >= 0 ? new Date(rows[first].created_at).getTime() : null, consumed };
 }
 
-// A late message that only confirms ("כן", "לא", a button's title, "לבטל") was written before the answer after it,
-// so it never confirms anything (fail closed: never a "כן" to a question the client had not read, never a second
-// cancel or order). The answer after it asks something → that question again, its buttons too; it does not → that
-// answer already covered it, nothing more is sent. true = the turn is done.
-async function lateConfirmation({ businessId, from, rows, burst, lateAt, send, store, clients }) {
-  if (!burst.every((r) => r.message_type === 'text' || r.message_type === 'interactive' || r.message_type === 'button')) return false;
-  const text = burst.map((r) => String(r.text ?? '').trim()).filter(Boolean).join('\n');
-  if (!text) return false;
+// The chat's last question with buttons (x2-last-question.js), as the client of this turn saw it: one sent after the
+// late message of the turn (splitTurn lateAt), or one already answered (consumed), is none.
+const lateTurns = new Map(); // `${businessId}:${from}` → { lateAt, consumed }, while that turn runs
+async function questionOf(businessId, from, which) {
   const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
-  const { isPlainYes } = await import('./guards.js');
-  const q = lq.lastQuestionOf?.(businessId, from) ?? null;
-  const confirms = lq.answeredByText?.({ args: { buttons: q?.args?.buttons ?? [] } }, text, isPlainYes)
-    || (await import('./x2-cancel.js')).confirmsRefund(text);
-  if (!confirms) return false;
-  const lastOut = rows.filter((r) => r.direction === 'out').at(-1);
-  const after = lastOut && new Date(lastOut.created_at).getTime() > lateAt ? lastOut : null;
-  const asked = q && q.at > lateAt && q.args?.text ? q : null;
-  let sent = null;
-  let again = null;
-  if (asked && ['buttons', 'list'].includes(asked.kind)) {
-    const wa = deps.wa ?? await import('../wa-send.js');
-    sent = await lq.resendQuestion(asked, wa);
-    again = asked.args.text;
-  } else if (after && /\?\s*$/.test(after.sent_text ?? after.text ?? '')) {
-    again = after.sent_text ?? after.text;
-    sent = await send({ to: from, text: again, businessId });
-  }
-  if (again) {
-    await store.saveOut({
-      business_id: businessId, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
-      message_type: after?.message_type ?? 'text', text: again, draft: again, sent_text: again, client_refs: clients,
-      handled: 'client_mode', request_id: after?.request_id ?? null,
-    }).catch((e) => console.error('[client-mode] saving the reply failed:', e.message));
-  }
-  return true;
+  const q = lq[which]?.(businessId, from);
+  const late = lateTurns.get(`${businessId}:${from}`);
+  return q && late && (late.consumed || q.at > late.lateAt) ? null : q;
 }
 
 async function expressKnown(from) {
@@ -438,16 +419,22 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
   const rows = await store.recentRows(businessId, from);
   if (hold?.(rows)) return HOLD;
   const key = `${businessId}:${from}`;
-  const { burst, history, lateAt } = splitTurn(rows, now, unreadOf(key, now));
+  const { burst, history, seen, lateAt, consumed } = splitTurn(rows, now, unreadOf(key, now));
   // Every message this turn read is taken: answered here, never again (its id leaves the waiting list).
   markRead(key, rows.filter((r) => r.direction === 'in' && r.wa_message_id).map((r) => r.wa_message_id));
   if (!burst.length) return null;
+  if (lateAt == null) return turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP, isStoodDown, rows, burst, history }, now);
+  lateTurns.set(key, { lateAt, consumed });
+  try {
+    return await turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP, isStoodDown, rows: seen, burst, history }, now);
+  } finally {
+    lateTurns.delete(key);
+  }
+}
+
+async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP, isStoodDown, rows, burst, history }, now) {
 
   if (await stoodDownP) return null; // Diva took over meanwhile
-  if (lateAt != null) {
-    const send = deps.send ?? (await import('../wa-send.js')).sendWhatsAppMessage;
-    if (await lateConfirmation({ businessId, from, rows, burst, lateAt, send, store, clients: contact?.clients ?? [] })) return null;
-  }
 
   // Before the agent reads the burst: check and transcribe its media (saved on the rows).
   const saveMedia = store.saveMedia?.bind(store);
@@ -637,7 +624,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
       // בקשות פתוחות" from the agent. A bare "continue" is the site's status here too — not under the cancel question,
       // whose "להמשיך עם האתר" keeps the site (the agent's approved line).
       || x2Biz && clients.length === 1 && CONTINUE_ONLY.test(message)
-        && !(deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from)?.ids?.has('x2x:no'))
+        && !(await questionOf(businessId, from, 'lastQuestionOf'))?.ids?.has('x2x:no'))
     && (status ??= await expressStatus(from))) {
     // "שאלון", "לשלם", "להמשיך" from a client who already paid (a91d5c37): the site's status, never the questionnaire.
     reply = x2Texts.paidStatusText(status.state, { business: contact?.booster?.business ?? clients[0]?.client_name ?? null, now });
@@ -652,7 +639,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
     const { normalizePlaybook } = await import('./playbook.js');
     // "כן, לבטל" under the cancel / refund question (path 24.12): no portal client to record the cancel on — nothing is
     // recorded and no refund is promised (fail closed); Diva gets the cancel itself, not a bare "כן, לבטל".
-    const lastQ = (deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from);
+    const lastQ = (await questionOf(businessId, from, 'lastQuestionOf'));
     const C = await import('./x2-cancel.js');
     const cancelYes = lastQ?.ids?.has('x2x:yes') && C.confirmsRefund(message);
     // The portal knows the client by phone (x_state, task 31c2d903): the cancel after "כן" and the add-on's price and
