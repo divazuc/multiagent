@@ -48,6 +48,25 @@ export const HISTORY_ROWS = 30;
 export const WANTS_DIVA_MINUTES = 7 * 24 * 60;
 
 const pending = new Map(); // `${businessId}:${from}` → { timer, running, again, contact, quotedWaId, firstAt, lastAt, fast, batch, timing }
+// The messages scheduled for an answer that no turn has read yet (task 137caa25): `${businessId}:${from}` → Map(WhatsApp
+// id → when). A message that comes while an answer is being built is stored BEFORE that answer's row, so the cut by the
+// last answer (splitTurn) would leave it out of the next turn; by its id it is in, once. In memory: after a restart
+// nothing is waiting here and the turn cuts by the last answer as before (no message answered twice).
+const unread = new Map();
+export function _unreadForTest() { return unread; }
+function unreadOf(key, now = Date.now()) {
+  const m = unread.get(key);
+  if (!m) return new Set();
+  for (const [id, at] of m) if (now - at > BURST_WINDOW_MS) m.delete(id);
+  if (!m.size) unread.delete(key);
+  return new Set(m.keys());
+}
+function markRead(key, ids) {
+  const m = unread.get(key);
+  if (!m) return;
+  for (const id of ids) m.delete(id);
+  if (!m.size) unread.delete(key);
+}
 
 // ── seams ────────────────────────────────────────────────────────────────────
 let db = null;
@@ -81,7 +100,7 @@ const WHY_ONLY = /^\s*(?:רגע[\s,]*)?(?:אבל\s+)?למה(?:\s+(?:בדיוק|�
 async function openQuestion(businessId, from, message) {
   try {
     const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
-    const q = lq.openQuestionOf(businessId, from);
+    const q = await questionOf(businessId, from, 'openQuestionOf');
     if (!q || q.kind !== 'buttons') return null;
     if (message && lq.answeredByText(q, message, (await import('./guards.js')).isPlainYes)) { q.answered = true; return null; }
     return q;
@@ -118,6 +137,15 @@ export function _realDbWith(supabase) {
       const { error } = await supabase.from('client_messages').update({ media }).eq('id', id);
       if (error) throw error;
     },
+    // The chat's last update list (x2-collect.js): Lizi's last answer row of that type, any age.
+    async lastList(businessId, sessionId) {
+      const { LIST_TYPE } = await import('./x2-collect.js');
+      const { data, error } = await supabase.from('client_messages').select('*')
+        .eq('business_id', businessId).eq('session_id', sessionId).eq('direction', 'out').eq('message_type', LIST_TYPE)
+        .order('created_at', { ascending: false }).limit(1);
+      if (error) throw error;
+      return data?.[0] ?? null;
+    },
     async saveOut(row) {
       let { error } = await supabase.from('client_messages').insert(row);
       if (error && row.request_id !== undefined) {
@@ -153,6 +181,8 @@ export async function quietKind({ businessId, from, message }) {
     const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
     const q = lq.openQuestionOf(businessId, from);
     if (q?.kind === 'buttons' && lq.answeredByText(q, t, (await import('./guards.js')).isPlainYes)) return 'fast';
+    // An update request being collected (x2-collect.js): every message is answered at once, no model.
+    if ((await import('./x2-collect.js')).openList(await (await getDb()).lastList?.(businessId, from))) return 'fast';
     return 'normal';
   } catch { return 'normal'; }
 }
@@ -166,6 +196,10 @@ export function scheduleClientReply({ businessId, from, message, contact, quiet 
   p.contact = contact;
   if (message?.context?.id) p.quotedWaId = message.context.id;
   const at = Date.now();
+  if (message?.id) {
+    if (!unread.has(key)) unread.set(key, new Map());
+    unread.get(key).set(message.id, at);
+  }
   // A message while the answer is being built belongs to the next burst (one answer to it after this one).
   const b = p.running ? (p.next ??= newBurst(at)) : (p.burst ??= newBurst(at));
   b.lastAt = at;
@@ -262,15 +296,38 @@ const rowText = (r) => {
   return [media, r.text && r.text !== r.media?.[0]?.caption ? r.text : ''].filter(Boolean).join(' ');
 };
 
-// The rows of this turn: the client's messages after the bot's last answer,
-// inside the burst window. Everything before them is history.
-export function splitTurn(rows, now = Date.now()) {
+// The rows of this turn: the client's messages after the bot's last answer, and the ones still waiting for a turn
+// (`waiting`: their WhatsApp ids, stored before that answer while it was being built), inside the burst window.
+// Everything before them is history. A late message is read as the client wrote it: `seen` is the chat as it was then
+// (the answers after it are not in it, nor in the history), and `lateAt` its time — a question sent after it was not
+// seen, so the message never answers it (never a "כן" to a question the client had not read). `consumed`: a message
+// of the client already came after the last answer it saw (the one the earlier turn answered), so that answer's
+// question is answered already — the late message confirms nothing (never a second cancel or order). The history then
+// ends with the client's message, where no confirmation guard finds a question (guards.js lastAssistantText).
+export function splitTurn(rows, now = Date.now(), waiting = null) {
   let lastOut = -1;
   rows.forEach((r, i) => { if (r.direction === 'out') lastOut = i; });
-  const after = rows.slice(lastOut + 1).filter((r) => r.direction === 'in' && r.handled === 'client_mode');
-  const burst = after.filter((r) => now - new Date(r.created_at).getTime() <= BURST_WINDOW_MS);
-  const history = rows.slice(0, lastOut + 1).map((r) => ({ role: r.direction === 'out' ? 'assistant' : 'user', content: rowText(r) }));
-  return { burst, history };
+  const isLate = (r, i) => i <= lastOut && !!r.wa_message_id && !!waiting?.has(r.wa_message_id);
+  const inWindow = (r) => now - new Date(r.created_at).getTime() <= BURST_WINDOW_MS;
+  const first = rows.findIndex((r, i) => isLate(r, i) && r.direction === 'in' && r.handled === 'client_mode' && inWindow(r));
+  const cut = first >= 0 ? first : lastOut + 1;
+  const burst = rows.filter((r, i) => (i > lastOut || (first >= 0 && i >= first && isLate(r, i)))
+    && r.direction === 'in' && r.handled === 'client_mode' && inWindow(r));
+  const seen = first >= 0 ? [...rows.slice(0, first), ...burst] : rows;
+  const history = rows.slice(0, cut).map((r) => ({ role: r.direction === 'out' ? 'assistant' : 'user', content: rowText(r) }));
+  const lastSeenOut = rows.slice(0, cut).findLastIndex((r) => r.direction === 'out');
+  const consumed = first >= 0 && rows.slice(lastSeenOut + 1, first).some((r) => r.direction === 'in');
+  return { burst, history, seen, lateAt: first >= 0 ? new Date(rows[first].created_at).getTime() : null, consumed };
+}
+
+// The chat's last question with buttons (x2-last-question.js), as the client of this turn saw it: one sent after the
+// late message of the turn (splitTurn lateAt), or one already answered (consumed), is none.
+const lateTurns = new Map(); // `${businessId}:${from}` → { lateAt, consumed }, while that turn runs
+async function questionOf(businessId, from, which) {
+  const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
+  const q = lq[which]?.(businessId, from);
+  const late = lateTurns.get(`${businessId}:${from}`);
+  return q && late && (late.consumed || q.at > late.lateAt) ? null : q;
 }
 
 async function expressKnown(from) {
@@ -372,8 +429,21 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
   if (current() && process.env.LIZI_X2 === 'on' && businessId === process.env.LIZI_X2_BUSINESS_ID) expressStatus(from);
   const rows = await store.recentRows(businessId, from);
   if (hold?.(rows)) return HOLD;
-  const { burst, history } = splitTurn(rows, now);
+  const key = `${businessId}:${from}`;
+  const { burst, history, seen, lateAt, consumed } = splitTurn(rows, now, unreadOf(key, now));
+  // Every message this turn read is taken: answered here, never again (its id leaves the waiting list).
+  markRead(key, rows.filter((r) => r.direction === 'in' && r.wa_message_id).map((r) => r.wa_message_id));
   if (!burst.length) return null;
+  if (lateAt == null) return turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP, isStoodDown, rows, burst, history }, now);
+  lateTurns.set(key, { lateAt, consumed });
+  try {
+    return await turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP, isStoodDown, rows: seen, burst, history }, now);
+  } finally {
+    lateTurns.delete(key);
+  }
+}
+
+async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP, isStoodDown, rows, burst, history }, now) {
 
   if (await stoodDownP) return null; // Diva took over meanwhile
 
@@ -435,7 +505,25 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
   if (x2Biz && message) openQ = await openQuestion(businessId, from, message);
   const mediaOnly = burst.every((r) => MEDIA_ONLY.has(r.message_type) && !r.text && !r.media?.[0]?.caption);
   const greeting = x2Biz && GREETING_ONLY.test(message);
-  if (greeting && !openQ && (status = await expressStatus(from))) {
+  // An update request being collected after "בקשת עדכון" (x2-collect.js, task d2449325): each message is an update and
+  // gets Diva's approved line at once; anything that is not an update goes on below, and the list stays.
+  let collected = null;
+  let fixed = false;
+  let outType = 'text';
+  const collect = x2Biz && message ? deps.collect ?? await import('./x2-collect.js') : null;
+  if (collect?.collects(contact)) {
+    collected = await collect.collectTurn({
+      store, businessId, from, who, burst, lastOut, lastQ: await questionOf(businessId, from, 'lastQuestionOf'), openQ, asksForDiva, sendTelegram, cache,
+      isLive: async () => (status ??= await expressStatus(from))?.stage === 6,
+    }, now).catch((e) => { console.error('[client-mode] update list failed — on as before:', e.message); return null; });
+    if (collected) {
+      reply = collected.reply;
+      buttons = collected.buttons;
+      outType = collect.LIST_TYPE;
+      fixed = true;
+    }
+  }
+  if (greeting && !openQ && !collected && (status = await expressStatus(from))) {
     // A bare greeting, no open question (x2-81 "שלום?"): a live client gets the greeting and the main menu, one not
     // live yet the current stage — as for an old button. The menu module sends and records it itself.
     const menus = deps.menus ?? await import('./x2-menus.js');
@@ -456,9 +544,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
       materials = asked ? (status?.stage === 3 || !clients.length) : status?.stage === 3;
     }
   }
-  // Fixed, approved wording (as the menus): it goes out at once, also in the shadow week.
-  let fixed = false;
-  let outType = 'text';
+  // Fixed, approved wording (as the menus, and the update list above): it goes out at once, also in the shadow week.
   // A client the portal knows, whose subscription was cancelled (x2_cancelled, served to its period's end): the portal
   // has no site state for him, so the agent answered blind — "כשביטלתם, קיבלתם החזר מלא?" and nothing to Diva (real
   // model round 25.12). A message about coming back, the subscription, a price or a refund goes to Diva with its words.
@@ -475,7 +561,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
   // "אפשר לקבל החזר מלא עד …", after them "תקופת ההחזר המלא הסתיימה ב-…", the refund used: its line; no date → Diva.
   // Nothing is cancelled. An explicit wish to cancel ("אני רוצה לבטל…") stays the agent's cancel flow.
   // A paying client the portal knows by phone only (task 31c2d903) too, when the portal has its x_state (its dates).
-  if (x2Biz && (clients.length === 1 ? !boosterOnly : !!boosterOnly && !boosterOnly.portalKnows) && message && !mediaOnly && !materials && !openQ?.ids?.has('x2x:yes')
+  if (!collected && x2Biz && (clients.length === 1 ? !boosterOnly : !!boosterOnly && !boosterOnly.portalKnows) && message && !mediaOnly && !materials && !openQ?.ids?.has('x2x:yes')
       && (NEXT_CHARGE_ASK.test(message) || !CANCEL_WISH.test(message) && !REFUND_SUM.test(message) && (await import('./x2-cancel.js')).asksAboutRefund(message))
       && (clients.length === 1 || await (deps.menus ?? await import('./x2-menus.js')).expressState(from).then((st) => !!st && st.source !== 'booster', () => false))) {
     // The same row as the billing menu's tap: "מתי החיוב הבא" (x2m:bill:next) or "עד מתי החזר מלא" (x2m:bill:refund).
@@ -486,7 +572,9 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
     }, now).catch((e) => { console.error('[client-mode] billing answer failed — the agent answers:', e.message); return null; });
     if (r?.handled) return r.done;
   }
-  if (materials) {
+  if (collected) {
+    // answered above
+  } else if (materials) {
     reply = await keepMaterials({ burst, cache, from, who, sendTelegram, sketch, sketching: status?.stage === 3 });
     fixed = true;
   } else if (x2Biz && asksForDiva(message)) {
@@ -565,7 +653,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
       // בקשות פתוחות" from the agent. A bare "continue" is the site's status here too — not under the cancel question,
       // whose "להמשיך עם האתר" keeps the site (the agent's approved line).
       || x2Biz && clients.length === 1 && CONTINUE_ONLY.test(message)
-        && !(deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from)?.ids?.has('x2x:no'))
+        && !(await questionOf(businessId, from, 'lastQuestionOf'))?.ids?.has('x2x:no'))
     && (status ??= await expressStatus(from))) {
     // "שאלון", "לשלם", "להמשיך" from a client who already paid (a91d5c37): the site's status, never the questionnaire.
     reply = x2Texts.paidStatusText(status.state, { business: contact?.booster?.business ?? clients[0]?.client_name ?? null, now });
@@ -580,7 +668,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
     const { normalizePlaybook } = await import('./playbook.js');
     // "כן, לבטל" under the cancel / refund question (path 24.12): no portal client to record the cancel on — nothing is
     // recorded and no refund is promised (fail closed); Diva gets the cancel itself, not a bare "כן, לבטל".
-    const lastQ = (deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from);
+    const lastQ = (await questionOf(businessId, from, 'lastQuestionOf'));
     const C = await import('./x2-cancel.js');
     const cancelYes = lastQ?.ids?.has('x2x:yes') && C.confirmsRefund(message);
     // The portal knows the client by phone (x_state, task 31c2d903): the cancel after "כן" and the add-on's price and
@@ -672,7 +760,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
     business_id: businessId, session_id: from, direction: 'out',
     wa_message_id: sent?.messages?.[0]?.id ?? null, message_type: outType,
     text: reply, draft: reply, sent_text: reply, client_refs: clients,
-    handled: 'client_mode', request_id: requestId,
+    handled: 'client_mode', request_id: requestId, ...(collected ? { media: collected.media } : {}),
   }).catch((e) => console.error('[client-mode] saving the reply failed:', e.message));
   await quiet();
   return reply;

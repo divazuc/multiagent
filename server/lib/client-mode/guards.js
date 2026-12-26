@@ -44,6 +44,9 @@ const YES = /(?:^|[^֐-׿])(כן|יאללה|סבבה|בטח|נכון|מאשר|מ
 const NOT_YET = /(?:^|[^֐-׿])(לא|רגע|אל|עוד לא|אחשוב|תחכי|חכי|בעצם)(?=$|[^֐-׿])/;
 
 export function lastAssistantText(history = []) {
+  // A history that ends with the client's own message (a late message, handler.js splitTurn): its question was
+  // answered already — none here, so no confirmation matches it (fail closed).
+  if (history.at(-1)?.role === 'user') return '';
   for (let i = history.length - 1; i >= 0; i--) {
     if (history[i]?.role === 'assistant') return String(history[i].content ?? '');
   }

@@ -118,7 +118,13 @@ async function io() {
       const { count, error } = await supabase.from('client_messages').select('id', { count: 'exact', head: true })
         .eq('business_id', businessId).eq('session_id', from).eq('direction', 'out').eq('message_type', SKETCH_SENT_TYPE);
       if (error) throw error;
-      return count ?? 0;
+      // An update list confirmed after the sketches (x2-collect.js, route 'notes') was a round sent to Booster too.
+      const { LIST_TYPE } = await import('./x2-collect.js');
+      const { data: lists, error: e2 } = await supabase.from('client_messages').select('media')
+        .eq('business_id', businessId).eq('session_id', from).eq('direction', 'out').eq('message_type', LIST_TYPE);
+      if (e2) throw e2;
+      const notes = (lists ?? []).filter((r) => (Array.isArray(r.media) ? r.media : []).some((m) => m?.type === LIST_TYPE && m.state === 'done' && m.route === 'notes')).length;
+      return (count ?? 0) + notes;
     },
     // A third sketch was already ordered in this chat: Lizi's "הקישור בדרך" is in its history.
     async orderedExtra(businessId, from) {

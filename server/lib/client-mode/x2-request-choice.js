@@ -14,12 +14,17 @@
 // no outbox row behind them: null here, and the agent's turn answers as before.
 // Booster did not take the choice → Diva gets a line and the client the "not sure"
 // sentence (the pack: Diva's addon-yes sentence, as Lizi's own pack choice).
+//
+// Lizi's own quota answer before Booster's event for that request came in (task 5d0b7e14): Booster has not sorted the
+// request yet, so the choice is held on the list row (x2-told.js) and the client gets the same answer at once; the event
+// (x2-outbox.js) passes it to Booster with its request id, once. After the event the tap finds the event's row by the
+// id of Lizi's message (the outbox row keeps it) and goes as a tap on Booster's own message.
 import { normalizeIlPhone } from '../booster-client.js';
 import { X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, MENU_BUTTONS } from './x2-texts.js';
 import { PACK_TEXT, PACK_BUTTONS } from './x2-requests.js';
 
 const CHOICE_OF = { 'x2r:part': 'part', 'x2r:pack': 'pack', 'x2r:wait': 'wait' };
-const CHOICE_HE = { part: 'רק הראשונים', pack: 'להוסיף 5 עדכונים', wait: 'לחכות לחודש הבא' };
+export const CHOICE_HE = { part: 'רק הראשונים', pack: 'להוסיף 5 עדכונים', wait: 'לחכות לחודש הבא' };
 const MORE = [MENU_BUTTONS.menu, MENU_BUTTONS.allGood];
 
 // 'part' | 'pack' | 'wait' | null — a reply button (free text) or a template quick reply.
@@ -53,12 +58,24 @@ async function io() {
     sendButtons: wa.sendWhatsAppButtons,
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
     sendChoice: booster.sendX2RequestChoice,
+    told: (await import('./x2-told.js')).toldStore(supabase),
     // The outbox row of the message the button was on: only Booster's request update counts.
     async outboxRow(businessId, phone, waMessageId) {
       const { data, error } = await supabase.from('x2_outbox_log').select('event_id, key')
         .eq('business_id', businessId).eq('phone', phone).eq('wa_message_id', waMessageId).maybeSingle();
       if (error) throw error;
       return data ?? null;
+    },
+    // Lizi's own answer row of a confirmed update list that went over the month's requests (x2-collect.js), by the
+    // WhatsApp id of the message the button was on.
+    async quotaList(businessId, from, waMessageId) {
+      const { LIST_TYPE } = await import('./x2-collect.js');
+      const { data, error } = await supabase.from('client_messages').select('id, wa_message_id, media, created_at')
+        .eq('business_id', businessId).eq('session_id', from).eq('direction', 'out').eq('message_type', LIST_TYPE)
+        .eq('wa_message_id', waMessageId).limit(1);
+      if (error) throw error;
+      const m = (Array.isArray(data?.[0]?.media) ? data[0].media : []).find((x) => x?.type === LIST_TYPE);
+      return m?.state === 'done' && m.route === 'quota' ? { ...m, row: data[0] } : null;
     },
     // The answer joins the chat's history, so the agent's next turn sees it.
     async saveOut(row) {
@@ -85,35 +102,83 @@ export async function handleRequestChoice({ businessId, from, contact, message }
     console.error('[x2-request-choice] outbox log read failed — the agent answers:', e.message);
     return null;
   }
-  if (row?.key !== 'x2_request_received') return null;
-  const requestId = requestOfEvent(row.event_id);
-
-  const send = async (text, buttons) => {
-    let sent = null;
-    try { sent = await out.sendButtons({ to: from, text, buttons, businessId }); } catch (e) {
-      console.error('[x2-request-choice] send failed:', e.message);
+  // Lizi's own quota answer on a confirmed update list (x2-collect.js, route 'quota'): the request was opened in the
+  // portal over the month's requests and Booster parks it — the choice goes to Booster's one waiting request (no id).
+  let requestId = null;
+  if (row?.key === 'x2_request_received') requestId = requestOfEvent(row.event_id);
+  else {
+    let mine = null;
+    try { mine = typeof out.quotaList === 'function' ? await out.quotaList(businessId, from, quoted) : null; } catch (e) {
+      console.error('[x2-request-choice] reading the update list failed — the agent answers:', e.message);
     }
-    await out.saveOut({
-      business_id: businessId, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
-      message_type: 'text', text, sent_text: text, client_refs: contact?.clients ?? null, handled: 'client_mode',
-    }).catch((e) => console.error('[x2-request-choice] saving the answer failed:', e.message));
-  };
+    if (!mine) return null;
+    if (mine.request_id && mine.row && out.told) return holdTap({ out, businessId, from, contact, phone, quoted, choice, mine });
+  }
 
+  const send = sender({ out, businessId, from, contact });
+  return passOn({ out, send, phone, requestId, choice, from, contact });
+}
+
+const whoOf = (contact, from) => `${contact?.clients?.[0]?.contact_name ?? contact?.name ?? 'לקוח'} (…${String(from).slice(-4)})`;
+// Diva's line when Booster did not take a choice (also for a held one, x2-outbox.js).
+export const choiceFailedLine = (who, choice, error) =>
+  `${who} בחר/ה "${CHOICE_HE[choice]}" על בקשת עדכון שגדולה ממה שנשאר החודש, ובוסטר לא קיבל את הבחירה (${error ?? 'לא ידוע'}). הבקשה מחכה ללקוח בבוסטר: כדאי להמשיך אותה בעצמך.`;
+
+const sender = ({ out, businessId, from, contact }) => async (text, buttons) => {
+  let sent = null;
+  try { sent = await out.sendButtons({ to: from, text, buttons, businessId }); } catch (e) {
+    console.error('[x2-request-choice] send failed:', e.message);
+  }
+  await out.saveOut({
+    business_id: businessId, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
+    message_type: 'text', text, sent_text: text, client_refs: contact?.clients ?? null, handled: 'client_mode',
+  }).catch((e) => console.error('[x2-request-choice] saving the answer failed:', e.message));
+};
+
+const answerOf = (choice, changes = null) => (choice === 'part' ? [partText(changes), MORE]
+  : choice === 'pack' ? [PACK_TEXT, PACK_BUTTONS] : [WAIT_NEXT_TEXT, MORE]);
+
+async function passOn({ out, send, phone, requestId, choice, from, contact }) {
   const res = await out.sendChoice({ phone, requestId, choice });
   if (res?.ok) {
-    if (choice === 'part') await send(partText(res.changes), MORE);
-    else if (choice === 'pack') await send(PACK_TEXT, PACK_BUTTONS);
-    else await send(WAIT_NEXT_TEXT, MORE);
+    await send(...answerOf(choice, res.changes));
     return { handled: true, done: choice };
   }
   if (res?.error === 'already_chosen') {
     await send(ALREADY_TEXT, MORE);
     return { handled: true, done: 'already' };
   }
-  const who = `${contact?.clients?.[0]?.contact_name ?? contact?.name ?? 'לקוח'} (…${String(from).slice(-4)})`;
-  await out.notify(`${who} בחר/ה "${CHOICE_HE[choice]}" על בקשת עדכון שגדולה ממה שנשאר החודש, ובוסטר לא קיבל את הבחירה (${res?.error ?? 'לא ידוע'}). הבקשה מחכה ללקוח בבוסטר: כדאי להמשיך אותה בעצמך.`)
+  await out.notify(choiceFailedLine(whoOf(contact, from), choice, res?.error))
     .catch((e) => console.error('[x2-request-choice] notify failed:', e.message));
   if (choice === 'pack') await send(PACK_TEXT, PACK_BUTTONS);
   else await send(X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS);
   return { handled: true, done: 'diva' };
+}
+
+// A tap on Lizi's own three choices before Booster's event (the request not sorted there yet): held on the list row, and
+// the client gets the answer of the choice at once (no count of changes: Booster has not said it). A second tap: the
+// "already" answer. Booster's event came in meanwhile (its row has Lizi's message id now): the held choice goes to it
+// here, claimed once, so the event and the tap never both send it.
+async function holdTap({ out, businessId, from, contact, phone, quoted, choice, mine }) {
+  const told = await import('./x2-told.js');
+  const send = sender({ out, businessId, from, contact });
+  let held;
+  try { held = await told.holdChoice(out.told, mine.row, choice); } catch (e) {
+    console.error('[x2-request-choice] holding the choice failed — Booster without the id:', e.message);
+    return passOn({ out, send, phone, requestId: null, choice, from, contact });
+  }
+  if (held !== 'held') {
+    await send(ALREADY_TEXT, MORE);
+    return { handled: true, done: 'already' };
+  }
+  let row = null;
+  try { row = await out.outboxRow(businessId, phone, quoted); } catch { /* the event delivers it */ }
+  const requestId = row?.key === 'x2_request_received' ? requestOfEvent(row.event_id) : null;
+  if (requestId) {
+    let mineNow = null;
+    try { mineNow = await told.claimHeld(out.told, mine.row.id); } catch (e) { console.error('[x2-request-choice] claim failed:', e.message); }
+    if (mineNow) return passOn({ out, send, phone, requestId, choice, from, contact });
+  }
+  await send(...answerOf(choice));
+  return { handled: true, done: 'held' };
 }

@@ -198,6 +198,13 @@ export function makePortalTools({ phone, clientRef, who = 'לקוח', sendTelegr
       return res.ok ? { ok: true, order_id: res.id ?? null } : res;
     },
 
+    // An express client's confirmed update list (x2-collect.js): one request by the phone (POST /bot/x/request); the
+    // same list again joins the open request (joined), never a second one. 409 not_live: the site is not live yet.
+    async x_request({ changes, mode = 'all' } = {}) {
+      const res = await bot('POST', '/x/request', { phone_norm: phone, changes, mode });
+      return res.ok ? { ok: true, joined: res.joined === true, id: res.id ?? null, units: res.units ?? null, over_quota: res.over_quota === true } : res;
+    },
+
     // The client's yes on the subscription cancel (E2d): Booster pulls it from the portal.
     async record_cancel({ kind, paid_at = null, refund_until = null, confirmed_at } = {}) {
       const res = await bot('POST', '/x/cancel-request', { phone_norm: phone, client_ref: clientRef, kind, paid_at, refund_until, confirmed_at });
