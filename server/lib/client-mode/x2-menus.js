@@ -114,18 +114,25 @@ async function newerFromBooster(from, state) {
 // The portal's state is kept 10 minutes (as before); Booster's status is never kept between messages (task 64bdb9c3):
 // it is read for every message, once in its handling and in parallel with the portal (turn-memo.js), so after a
 // payment or an approval the next message is answered by the new status.
-export async function expressState(from, now = Date.now()) {
+// { fresh }: past the cached copy (the confirm of an update list, x2-collect.js: the month's quota may have changed since).
+export async function expressState(from, now = Date.now(), { fresh = false } = {}) {
   const phone = normalizeIlPhone(from);
   if (!phone) return null;
   const withBooster = Boolean(deps.lookupLead || !deps.fetchXState);
   if (withBooster) prefetch(leadKey(phone), async () => (deps.lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from));
   const hit = stateCache.get(phone);
   let portal;
-  if (hit && now - hit.at < STATE_CACHE_MS) portal = hit.portal;
+  if (hit && !fresh && now - hit.at < STATE_CACHE_MS) portal = hit.portal;
   else {
-    portal = await once(xStateKey(phone), () => (deps.fetchXState ?? fetchXState)(phone));
-    stateCache.set(phone, { at: now, portal });
-    if (stateCache.size > 5000) stateCache.delete(stateCache.keys().next().value);
+    try {
+      portal = await once(xStateKey(phone), () => (deps.fetchXState ?? fetchXState)(phone));
+      stateCache.set(phone, { at: now, portal });
+      if (stateCache.size > 5000) stateCache.delete(stateCache.keys().next().value);
+    } catch (e) {
+      // A fresh read the portal did not answer: the cached copy, as without { fresh }.
+      if (!(fresh && hit && now - hit.at < STATE_CACHE_MS)) throw e;
+      portal = hit.portal;
+    }
   }
   // The portal has no state for this phone while Booster has it as a paying client (a payment marked by hand, 24.12
   // 14:58): the state is Booster's status, marked source 'booster' — every menu works, and a fact only the portal's

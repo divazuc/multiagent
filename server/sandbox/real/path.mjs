@@ -167,7 +167,13 @@ async function fullPath(v) {
   // Diva 23.12 22:06–22:10 (decisions.md): an old button with no open question → the main menu when the site is live
   // (the site's stage only before it); "היי" with no open question follows the same rule (1512fd53, decisions.md).
   await step('15. האתר באוויר, "היי" → התפריט הראשי', () => say(lizi.text('היי')), { paid: true, expect: (s) => (s.wa.some((w) => w.buttons.some((b) => b.startsWith('x2m:status|'))) || s.wa.some((w) => /6 מתוך 6|באוויר/.test(w.text)) ? [] : ['לא התפריט הראשי ולא מצב האתר']) });
-  await step('16. בקשת שינוי', () => say(lizi.text('אפשר לשנות את הכותרת בדף הבית ל"ברוכים הבאים"?')), { paid: true });
+  // A change request (task e7436606): "בקשת עדכון" → the change → "להתחיל לעבוד על זה". Until 26.12 this step sent the
+  // change with no check and passed while no request was ever opened; now it fails unless the portal holds the request.
+  const reqsBefore = Number((await dbs()).portal?.requests ?? 0);
+  await step('16. "בקשת עדכון"', () => say(list('x2m:request')), { paid: true, expect: has(/מה לשנות באתר/, 'אין שאלת "מה לשנות באתר?"') });
+  await step('16b. השינוי', () => say(lizi.text('לשנות את הכותרת בדף הבית ל"ברוכים הבאים"')), { paid: true, expect: has(/^קיבלתי! יש עדכון נוסף/, 'אין "קיבלתי! יש עדכון נוסף…"') });
+  await step('16c. "להתחיל לעבוד על זה" → בקשה בפורטל', () => say(tap('x2l:go', 'להתחיל לעבוד על זה')), { paid: true, expect: both(has(/נשלח לביצוע/, 'אין "נשלח לביצוע"'),
+    (s) => (Number(s.after.portal?.requests ?? 0) === reqsBefore + 1 ? [] : [`לא נפתחה בקשה בפורטל (בקשות: ${s.after.portal?.requests ?? 0}, לפני: ${reqsBefore})`])) });
   await step('17. תוספת: "כמה עולה דומיין?"', () => say(lizi.text('כמה עולה להוסיף דומיין?')), { paid: true, expect: has(/₪|דומיין/, 'אין תשובה על התוספת') });
   await step(`18. ביטול (${v === 'inside' ? 'בתוך 30 יום' : 'אחרי 30 יום'}): "לבטל את המנוי"`, () => say(list('x2m:bill:cancel')), { paid: true,
     expect: (s) => {

@@ -255,3 +255,26 @@ word; buttons 1036 presses — the billing menu's "חבילת 5 עדכונים" 
 x2-phone-only.js quotes the pack); the model round 45/45 with **0 model calls**: with client mode off, a paying express
 client never reaches the model — every free question is "העברתי לדיוה" and a line to Diva with the words.
 Sketch choices in `x2_sketches_sent` / `x2_revisions` answer 400 here: the seed writes no `deliverables` rows (path.mjs does).
+
+## An express client's update request, end to end (`collect.mjs`, task e7436606)
+
+```
+node sandbox/real/collect.mjs [--cases one,two,five,six,shorten,together,image,voice,hi,restart,double,quota,short,down,area] [--out name]
+```
+
+A live express client in Diva's live shape (`REAL_LEAD_SHAPE=live`), the card named `PWTEST …` (Booster's sorting then uses
+its fake model) and the project's express setup as "שולם" leaves it (`agent_setup.express2.lead_id`, 10 requests a month,
+agents on). Per step: the exact text and button ids to the client against the approved constants (as `x2Outbound` puts them
+on the wire: no "הכל בסדר"), the portal's `requests`, Booster's `client_requests`, Lizi's list row, what reached Diva, and the
+reply time (an update ≤ 7 s, a button ≤ 2.5 s; the real quiet windows, no `quietMs`). "Booster's round" is the bridge
+(`/api/portal-bridge/sync` with the card: pulls and sorts the request, pushes the area state) and then the 10-minute round
+(`/api/telegram/engine-check`: "received" through Lizi, the held choices). A restart is Lizi's memory emptied (her DB stays).
+The portal down: a refused connection from Lizi's side. A personal-area request: the row the area's form writes (source `portal`).
+A full month: the first request of the case is opened in the chat, then its units in Booster are raised (`useMonth`) —
+the month is always 10 (`REQUESTS_PER_MONTH`); a smaller `requests_month` on the project is not what the area pushes.
+A repeat tap carries the id of the message it sits under (`wamid.real-<n>`, the mock's ids in order).
+
+26.12 (own DB `booster-test-64bd`, ports 3091–3095, Booster 59a668e, portal a651052): 15 cases, 87/87 steps (an update ≤ 6.2 s — a photo, kept in Booster first; a text ≈ 2.1 s; a button ≤ 2.3 s). The matrix 162/162 and 1036 button presses (the 14 paid cells) word for word as on c831476, the code before this chain. Found and fixed: the
+month's quota came from the 10-minute copy of the portal's state (a client whose month filled in between was told "10 left"
+and then got Booster's true numbers as a second message) — the confirm reads the state fresh (the portal down: the cached copy, as before); a late repeat tap on "להתחיל"
+lost its buttons. `path.mjs` step 16 now opens the request through "בקשת עדכון" and fails unless the portal holds it.

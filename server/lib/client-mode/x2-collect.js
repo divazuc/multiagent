@@ -195,7 +195,12 @@ export async function collectTurn({ store, businessId, from, who, burst, lastOut
     // Confirmed already: "להתחיל לעבוד על זה" again (an old copy, a late double tap) — the same answer, nothing again.
     const done = listOf(row);
     if (done?.state === 'done' && burst.every((r) => bare(r.text) === X2_COLLECT_GO.title) && now - Date.parse(row.created_at ?? 0) <= LIST_KEEP_MS) {
-      return { reply: row.sent_text ?? row.text, buttons: null, media: row.media };
+      // …its buttons too, by the route the confirm took (real environment 26.12: they were dropped).
+      const m = row.media.find((x) => x?.type === LIST_TYPE);
+      const R = await import('./x2-requests.js');
+      const buttons = m.route === 'portal' || m.route === 'joined' ? R.MORE_BUTTONS
+        : m.route === 'quota' && Number.isInteger(m.left) ? R.shortButtons(m.left) : null;
+      return { reply: row.sent_text ?? row.text, buttons, media: row.media };
     }
     // A change typed without "בקשת עדכון" by a client whose site is live (item 7): only when the rule below is sure —
     // the same collection from its first update. Anything else: as before.
@@ -309,7 +314,9 @@ export async function confirmList({ businessId, from, who, changes, sendTelegram
   };
 
   let state = null;
-  try { state = await (deps.state ?? (await import('./x2-menus.js')).expressState)(from, now); } catch (e) {
+  // Fresh, not the 10-minute copy: the month's quota may have moved since (a request that went to work) — the numbers
+  // told here are the portal's of now, the same ones Booster's "received" carries (real environment 26.12).
+  try { state = await (deps.state ?? (await import('./x2-menus.js')).expressState)(from, now, { fresh: true }); } catch (e) {
     console.error('[x2-collect] reading the stage failed — Diva:', e.message);
   }
   const { stageOf } = await import('./x2-texts.js');

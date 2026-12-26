@@ -63,7 +63,7 @@ function world({ q = null } = {}) {
   w.boosterRes = () => ({ ok: true });
   C._setDepsForTest({
     question: async (a) => { w.questions.push(a); return { ok: true }; },
-    state: async () => w.state,
+    state: async (f, n, o) => { w.stateOpts = o; return w.state; },
     tools: { x_request: async (a) => { w.portal.push(a); return w.portalRes(a); } },
     materials: async (a) => { w.materials.push(a); return w.boosterRes(a); },
     sketch: async (a) => { w.notes.push(a); return w.boosterRes(a); },
@@ -315,6 +315,7 @@ test('live: the confirm opens ONE portal request with the list → OPENED_TEXT a
   assert.equal(w.questions.length, 0, 'nothing to Diva');
   const again = await w.say(GO);
   assert.equal(again.text, R.OPENED_TEXT);
+  assert.deepEqual(again.buttons, R.MORE_BUTTONS, 'the same answer, its buttons too (real environment 26.12: they were dropped)');
   assert.equal(w.portal.length, 1, 'never a second request');
   // two taps in one turn: one call
   const w2 = world(); w2.state = live;
@@ -342,6 +343,11 @@ test('live, over the month: the existing three choices (shortText / shortButtons
   assert.equal(done.text, R.shortText(2, 1, 10));
   assert.deepEqual(done.buttons, R.shortButtons(1));
   assert.equal(w.rows.filter((r) => r.message_type === C.LIST_TYPE).at(-1).media[0].route, 'quota');
+  const again = await w.say(GO);
+  assert.equal(again.text, done.text);
+  assert.equal(w.stateOpts?.fresh, true, 'the confirm reads the stage and the month fresh, not a cached copy');
+  assert.deepEqual(again.buttons, R.shortButtons(1), 'an old copy of the tap: the same three choices again');
+  assert.equal(w.portal.length, 1);
 });
 
 test('live, the portal fails or answers not_live → the list to Diva with one line why, SKETCH_FAILED; the list is kept', async () => {
@@ -535,3 +541,24 @@ test('the confirm after a photo (live): the portal request has the caption with 
 });
 
 function add2(w, text) { w.rows.push({ id: w.rows.length + 1000, handled: 'client_mode', direction: 'in', message_type: 'text', text, wa_message_id: `wt${w.rows.length}`, created_at: new Date(Date.parse(w.rows.at(-1).created_at) + 500).toISOString() }); }
+
+test('expressState { fresh }: past the cached copy — the month as the portal holds it now (real environment 26.12)', async () => {
+  // The portal's state is cached 10 minutes; a request that went to work in between fills the month, and the cached copy
+  // still says 10 left: Lizi's three choices then told "10 left" and Booster's round sent the true numbers after them.
+  let calls = 0;
+  let quota = { requests_month: 10, used: 0 };
+  menus._setDepsForTest({ fetchXState: async () => { calls++; return { status: 'x2_live', stage: 6, quota: { ...quota } }; } });
+  assert.equal((await menus.expressState(FROM)).quota.used, 0);
+  quota = { requests_month: 10, used: 10 };
+  assert.equal((await menus.expressState(FROM)).quota.used, 0, 'the cache, as before');
+  assert.equal((await menus.expressState(FROM, Date.now(), { fresh: true })).quota.used, 10);
+  assert.equal((await menus.expressState(FROM)).quota.used, 10, 'the fresh read is kept');
+  assert.equal(calls, 2);
+  // The portal does not answer the fresh read: the cached copy, as before (the request call then fails on its own).
+  menus._setDepsForTest({ fetchXState: async () => { calls++; if (calls === 2) return { status: 'x2_live', stage: 6, quota: { requests_month: 10, used: 3 } }; throw new Error('fetch failed'); } });
+  calls = 1;
+  const PH = '0528250088';
+  await menus.expressState(PH, Date.now(), { fresh: true });
+  assert.equal((await menus.expressState(PH, Date.now(), { fresh: true })).quota.used, 3);
+  menus._setDepsForTest({});
+});
