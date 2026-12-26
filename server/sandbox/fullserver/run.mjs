@@ -233,7 +233,7 @@ console.info(`full server on :${PORT}, local test DB ${dbInfo.restUrl}, business
   check('paid client text: portal lookup made', n.po.some((p) => p.path === '/bot/lookup'), n.po.map((p) => p.path).join(','));
   check('paid client text: saved in client_messages', cm > 0, `${cm} rows`);
   check('paid client text: no server error', !errLines(n).length, errLines(n).join(' ‖ '));
-  // The client agent answers after 30 s of quiet (handler.js QUIET_MS). Here the model is blocked (no key, no
+  // The client agent answers after a quiet window (handler.js: 2 s for a fixed answer, 6 s for any other). Here the model is blocked (no key, no
   // network): the customer must still get something, or Diva a line — never silence.
   await waitFor(() => rec.blocked.some((b) => /anthropic/.test(b)) || rec.wa.length > m.wa, 40000);
   await settle(3000);

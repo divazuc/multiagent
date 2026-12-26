@@ -70,6 +70,9 @@ async function load() {
 export async function createWorld({
   stage = 'new', lead, contact, xState = null, clientMode = LIVE_DB.client_mode_enabled, shadowMode = LIVE_DB.client_shadow, start = Date.now(),
   env: envExtra = {}, agent = null, portalTools = null, quietMs = 20, transcript = null,
+  // The latency bench (sandbox/latency.mjs, task 64bdb9c3): { db, booster, portal, meta } ms added to every call of that
+  // kind, so the bench measures the real code's waits. null = no delay (every other use of the world).
+  latency = null,
 } = {}) {
   const m = await load();
   const st = STAGES[stage];
@@ -91,6 +94,9 @@ export async function createWorld({
     transcript,
   };
   const failIf = (svc) => { if (fail[svc]) throw FAIL_ERR[fail[svc]](); };
+  const sleep = (ms) => (ms ? new Promise((r) => setTimeout(r, ms)) : null);
+  const trace = (what) => { if (process.env.LATENCY_TRACE) console.error(`[trace] ${Date.now() % 100000} ${what}`); };
+  const slow = (kind, fn) => (latency?.[kind] ? async (...a) => { trace(`${kind} start`); await sleep(latency[kind]); trace(`${kind} end`); return fn(...a); } : fn);
 
   // ── env the bot's switches read (fake secrets stay from guard.install) ──
   // The live switches by default (sandbox/live-switches.js, task b7c3e912); a case's own env wins.
@@ -100,11 +106,22 @@ export async function createWorld({
 
   // ── one database ──
   const db = memDb({ now: () => now });
+  if (latency?.db) {
+    const from = db.from.bind(db);
+    db.from = (t) => {
+      const b = from(t);
+      trace(`db ${t}`);
+      const then = b.then.bind(b);
+      b.then = (res, rej) => sleep(latency.db).then(() => then(res, rej));
+      return b;
+    };
+  }
   db.tables.businesses = [{ id: BIZ, wa_phone_number_id: PNID, name: 'דיוה אוסט בניית אתרים' }];
   db.tables.business_profiles = [{ business_id: BIZ, client_mode_enabled: clientMode, client_shadow: shadowMode }];
 
   // ── the recorder ──
   const rec = (kind, source) => async (args = {}) => {
+    if (latency?.meta) await sleep(latency.meta);
     const wa_id = `wamid.sandbox-${++waSeq}`;
     if (args.to && String(args.to).replace(/\D/g, '') !== FROM) throw new Error(`sandbox: a send to a phone that is not Diva's (${args.to})`);
     // What lib/wa-send.js does at the exit (x2Outbound): no voice line, no "הכל עובד" / "הכל בסדר"; templates as they are.
@@ -113,7 +130,7 @@ export async function createWorld({
       args = { ...args, text: o.text, ...(kind === 'list' ? { rows: o.buttons } : { buttons: o.buttons }) };
       if (kind === 'buttons' && !o.buttons?.length) kind = 'text';
     }
-    sent.push({ kind, source, ...structuredClone(args), wa_id, at: now });
+    sent.push({ kind, source, ...structuredClone(args), wa_id, at: now, ...(latency ? { realAt: Date.now() } : {}) });
     // …and what it remembers there: the chat's last question with buttons (x2-last-question.js).
     if (kind === 'buttons') lastQ.rememberQuestion(args.to, wa_id, 'buttons', { ...args, businessId: args.businessId ?? BIZ }, (args.buttons ?? []).map((b) => b.id), now);
     if (kind === 'list') lastQ.rememberQuestion(args.to, wa_id, 'list', { ...args, businessId: args.businessId ?? BIZ }, (args.rows ?? []).map((r) => r.id), now);
@@ -138,13 +155,13 @@ export async function createWorld({
   });
 
   // ── Booster ──
-  const lookupLead = async () => { booster.push({ fn: 'lookupLead' }); failIf('booster'); return state.lead ? { ...state.lead } : null; };
-  const boosterCall = (fn, answer) => async (args) => {
+  const lookupLead = slow('booster', async () => { booster.push({ fn: 'lookupLead' }); failIf('booster'); return state.lead ? { ...state.lead } : null; });
+  const boosterCall = (fn, answer) => slow('booster', async (args) => {
     booster.push({ fn, args });
     if (fail.booster === 'down') return { ok: false, error: 'timeout' };
     if (fail.booster === 'error') return { ok: false, error: 'http_500' };
     return answer(args);
-  };
+  });
   const extendLead = boosterCall('extendLead', () => {
     if (state.extended) return { ok: false, error: 'already_extended' };
     state.extended = true;
@@ -188,7 +205,7 @@ export async function createWorld({
 
   // ── portal ──
   let codes = 0;
-  const portalLookup = async (phone) => { portal.push({ fn: 'lookup', args: { phone } }); failIf('lookup'); failIf('portal'); return state.contact; };
+  const portalLookup = slow('portal', async (phone) => { portal.push({ fn: 'lookup', args: { phone } }); failIf('lookup'); failIf('portal'); return state.contact; });
   const requestCode = async (args) => {
     const lastHour = portal.filter((c) => c.fn === 'requestCode' && c.at > now - 3600e3).length;
     portal.push({ fn: 'requestCode', args, at: now });
@@ -196,12 +213,12 @@ export async function createWorld({
     if (lastHour >= 3) return { limited: true }; // the portal's own limit: 3 an hour per phone
     return { code: String(100000 + ++codes) };
   };
-  const fetchXState = async (phone) => { portal.push({ fn: 'xState', args: { phone } }); failIf('portal'); return state.xState; };
+  const fetchXState = slow('portal', async (phone) => { portal.push({ fn: 'xState', args: { phone } }); failIf('portal'); return state.xState; });
   // The portal's price list as Booster sends it (approved rows only): the 5-update pack of 17.12, 49 ₪ + VAT, 60 days.
   const ADDONS = [{ key: 'updates_5', name: 'חבילת 5 עדכונים', price_ils: 49, recurring: 'none', status: 'approved', packages: ['x2_landing', 'x2_site'], builds: ['5 בקשות עדכון נוספות', 'לניצול תוך 60 יום מרגע התשלום'] },
     { key: 'extra_sketch', name: 'סקיצה נוספת', price_ils: 99, recurring: 'none', status: 'approved', packages: ['x2_landing', 'x2_site'] }];
   const fake = portalTools ?? m.evalMod.fakePortal({ client: { name: 'עסק בדיקה', sites: ['sandbox.example.com'] }, addons: ADDONS }, now);
-  const portalRest = async (method, path, body) => { portal.push({ fn: 'rest', args: { method, path, body } }); failIf('portal'); return { ok: true, updates: [] }; };
+  const portalRest = slow('portal', async (method, path, body) => { portal.push({ fn: 'rest', args: { method, path, body } }); failIf('portal'); return { ok: true, updates: [] }; });
 
   // ── wire every seam ──
   const g = m.gate;

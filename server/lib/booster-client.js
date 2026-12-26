@@ -3,6 +3,8 @@
 // calls the Express 2.0 endpoints (extend, opt-out) and notify. The OLD express
 // calls (lead intake, materials-declared, payment proof, approvals execute)
 // were removed with that flow (12.2026, archive/express-v1).
+import { forget, leadKey } from './client-mode/turn-memo.js';
+
 const BASE = () => (process.env.BOOSTER_BASE_URL ?? 'https://booster.divdev.co').replace(/\/$/, '');
 
 // Production sits behind a Cloudflare Access app that requires service-token
@@ -47,6 +49,12 @@ export function warnOnIncompleteBoosterEnv(env = process.env) {
     console.warn('[booster] env incomplete — the express funnel is degraded. Missing:', missing.join(', '));
   }
   return missing;
+}
+
+// A write to Booster for this phone: the lead read earlier in the same handling is stale (client-mode/turn-memo.js).
+function forgetLead(phone) {
+  const p = normalizeIlPhone(phone);
+  if (p) forget(leadKey(p));
 }
 
 export function normalizeIlPhone(raw) {
@@ -131,6 +139,7 @@ export async function lookupBoosterLeadByPhone(phone) {
 export const EXTEND_TIMEOUT_MS = 5000;
 
 export async function extendX2Lead({ phone }) {
+  forgetLead(phone); // a write: a later read in the same handling is fresh (client-mode/turn-memo.js)
   try {
     const res = await fetch(`${BASE()}/api/bot/x2/extend`, {
       method: 'POST',
@@ -166,6 +175,7 @@ export async function extendX2Lead({ phone }) {
 export const REQUEST_CHOICE_TIMEOUT_MS = 8000;
 
 export async function sendX2RequestChoice({ phone, requestId = null, choice }) {
+  forgetLead(phone); // a write: a later read in the same handling is fresh (client-mode/turn-memo.js)
   try {
     const res = await fetch(`${BASE()}/api/bot/x2/request-choice`, {
       method: 'POST',
@@ -209,6 +219,7 @@ export async function sendX2Site({ phone, action, text = null, messageId = null 
 }
 
 async function postX2Answer(path, { phone, requestId, action, text, messageId }) {
+  forgetLead(phone); // a write: a later read in the same handling is fresh (client-mode/turn-memo.js)
   if (!process.env.BOOSTER_BOT_LOOKUP_SECRET) return { ok: false, error: 'not_configured' };
   const phoneNorm = normalizeIlPhone(phone);
   if (!phoneNorm) return { ok: false, error: 'bad_phone' };
@@ -304,6 +315,7 @@ export async function materialsX2Lead({ phone, messageId, kind, text = null, fil
 export const PAY_CHECK_TIMEOUT_MS = 8000;
 
 export async function payCheckX2Lead({ phone }) {
+  forgetLead(phone); // a write: a later read in the same handling is fresh (client-mode/turn-memo.js)
   if (!process.env.BOOSTER_BOT_LOOKUP_SECRET) return { ok: false, error: 'not_configured' };
   const phoneNorm = normalizeIlPhone(phone);
   if (!phoneNorm) return { ok: false, error: 'bad_phone' };
@@ -335,6 +347,7 @@ export async function payCheckX2Lead({ phone }) {
 export const OPT_OUT_TIMEOUT_MS = 5000;
 
 export async function optOutX2Lead({ phone, at }) {
+  forgetLead(phone); // a write: a later read in the same handling is fresh (client-mode/turn-memo.js)
   try {
     const res = await fetch(`${BASE()}/api/bot/x2/opt-out`, {
       method: 'POST',
@@ -364,6 +377,7 @@ export async function optOutX2Lead({ phone, at }) {
 export const SKETCH_TIMEOUT_MS = 5000;
 
 export async function sketchX2Lead({ phone, action, n = null, text = null, messageId }) {
+  forgetLead(phone); // a write: a later read in the same handling is fresh (client-mode/turn-memo.js)
   try {
     const res = await fetch(`${BASE()}/api/bot/x2/sketch`, {
       method: 'POST',
@@ -395,6 +409,7 @@ export async function sketchX2Lead({ phone, action, n = null, text = null, messa
 export const X2_START_TIMEOUT_MS = 5000;
 
 export async function x2StartAction({ phone, action, text, kind, messageId }) {
+  forgetLead(phone); // a write: a later read in the same handling is fresh (client-mode/turn-memo.js)
   try {
     const body = action === 'add'
       ? { phone_norm: normalizeIlPhone(phone), action, text, kind, message_id: messageId }

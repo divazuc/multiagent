@@ -60,10 +60,12 @@ if (OWN) {
     fs.writeFileSync(f, t);
   };
   sh('git', ['checkout', '-q', '--', 'supabase/config.toml', 'scripts/test-db.mjs', 'scripts/test-db/users.mjs'], BOOSTER_DIR);
-  patch('supabase/config.toml', [['"booster-test"', `"booster-test-${OWN}"`], ['54421', '54621'], ['54422', '54622'], ['54420', '54620']]);
+  // REAL_OWN_DB_PORT: the stack's first port (default 54620), when another own stack already holds 54620–54622.
+  const base = Number(process.env.REAL_OWN_DB_PORT ?? 54620);
+  patch('supabase/config.toml', [['"booster-test"', `"booster-test-${OWN}"`], ['54421', String(base + 1)], ['54422', String(base + 2)], ['54420', String(base)]]);
   patch('scripts/test-db.mjs', [["'booster-test'", `'booster-test-${OWN}'`], ["'divaz-booster-test-db'", `'divaz-booster-test-db-${OWN}'`]]);
   patch('scripts/test-db/users.mjs', [["'booster-test'", `'booster-test-${OWN}'`], ["'divaz-booster-test-db.lock'", `'divaz-booster-test-db-${OWN}.lock'`]]);
-  log(`own test DB: booster-test-${OWN} on 54621`);
+  log(`own test DB: booster-test-${OWN} on ${base + 1}`);
 }
 const db =spawnSync(process.execPath, ['scripts/test-db.mjs', 'up'], { cwd: BOOSTER_DIR, encoding: 'utf8', env: plainEnv() });
 const dbLine = String(db.stdout).trim().split('\n').pop();

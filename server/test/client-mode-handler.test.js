@@ -1,4 +1,4 @@
-// Client-mode turn (spec 2026-11-05 §6.2, stage 3): the ~30s quiet window, one
+// Client-mode turn (spec 2026-11-05 §6.2, stage 3): the quiet window, one
 // answer per burst, the stand-down check, the stored reply, and the real portal
 // tools (signed, scoped, statuses in the agent's words).
 import test from 'node:test';

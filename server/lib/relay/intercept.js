@@ -14,28 +14,41 @@
 //
 // Same lazy-import discipline as the rest of lib/relay: supabase.js is only
 // imported inside the call, never at module top level.
+import { cachedBusinessRead } from '../business-identity.js';
+
 let db = null; // test seam
 export function _setDbForTest(fake) { db = fake; }
 
 let handler = null; // test seam for handleContactMessage
 export function _setHandlerForTest(fn) { handler = fn; }
 
-async function realDb() {
-  const { supabase } = await import('../supabase.js');
+// The business and its persona are kept a minute (lib/business-identity.js, task 64bdb9c3): only clean answers are
+// kept, so a lookup ERROR still throws here and the gate below still fails closed on it. The contact lookup itself
+// (handleContactMessage → business_contacts) is never kept: it is read fresh for every message.
+export function _realDbWith(supabase) {
   return {
-    async getBusinessByPhoneNumberId(phoneNumberId) {
-      const { data, error } = await supabase.from('businesses')
-        .select('id, name').eq('wa_phone_number_id', phoneNumberId).maybeSingle();
-      if (error) throw error;
-      return data ?? null;
+    getBusinessByPhoneNumberId(phoneNumberId) {
+      return cachedBusinessRead(supabase, `biz-by-pnid:${phoneNumberId}`, async () => {
+        const { data, error } = await supabase.from('businesses')
+          .select('id, name').eq('wa_phone_number_id', phoneNumberId).maybeSingle();
+        if (error) throw error;
+        return data ?? null;
+      });
     },
-    async getPersona(businessId) {
-      const { data, error } = await supabase.from('business_profiles')
-        .select('persona').eq('business_id', businessId).maybeSingle();
-      if (error) throw error;
-      return data?.persona ?? null;
+    getPersona(businessId) {
+      return cachedBusinessRead(supabase, `persona:${businessId}`, async () => {
+        const { data, error } = await supabase.from('business_profiles')
+          .select('persona').eq('business_id', businessId).maybeSingle();
+        if (error) throw error;
+        return data?.persona ?? null;
+      });
     },
   };
+}
+
+async function realDb() {
+  const { supabase } = await import('../supabase.js');
+  return _realDbWith(supabase);
 }
 
 // Returns TRUE when the message must not reach runAgentPipeline — either the

@@ -25,6 +25,8 @@
 
 import crypto from 'node:crypto';
 import { normalizeIlPhone } from '../booster-client.js';
+import { cachedBusinessRead, _clearBusinessCacheForTest } from '../business-identity.js';
+import { inHandling, once, prefetch, leadKey, current, latencyLine } from './turn-memo.js';
 
 // Booster lead statuses in which the express funnel is still running — the
 // leads pipeline knows how to handle these stages and client mode does not.
@@ -74,7 +76,7 @@ let paidOptOutFn = null;
 export function _setPaidOptOutForTest(fn) { paidOptOutFn = fn; }
 
 const lookupCache = new Map(); // normalized phone → { at, contact }
-export function _clearCacheForTest() { lookupCache.clear(); lastTaps.clear(); }
+export function _clearCacheForTest() { lookupCache.clear(); lastTaps.clear(); _clearBusinessCacheForTest(); }
 
 export const TAP_REPEAT_MS = 10 * 1000;
 const lastTaps = new Map(); // phone → { key, at }
@@ -92,17 +94,23 @@ export function repeatTap(phone, message, now = Date.now()) {
 
 export function _realDbWith(supabase) {
   return {
-    async getBusinessByPhoneNumberId(phoneNumberId) {
-      const { data, error } = await supabase.from('businesses')
-        .select('id').eq('wa_phone_number_id', phoneNumberId).maybeSingle();
-      if (error) throw error;
-      return data ?? null;
+    // Kept a minute (business-identity.js): they change only when Diva changes them.
+    getBusinessByPhoneNumberId(phoneNumberId) {
+      // The same read and key as the contact gate's (relay/intercept.js): one read for both.
+      return cachedBusinessRead(supabase, `biz-by-pnid:${phoneNumberId}`, async () => {
+        const { data, error } = await supabase.from('businesses')
+          .select('id, name').eq('wa_phone_number_id', phoneNumberId).maybeSingle();
+        if (error) throw error;
+        return data ?? null;
+      });
     },
-    async isClientModeEnabled(businessId) {
-      const { data, error } = await supabase.from('business_profiles')
-        .select('client_mode_enabled').eq('business_id', businessId).maybeSingle();
-      if (error) throw error;
-      return data?.client_mode_enabled === true;
+    isClientModeEnabled(businessId) {
+      return cachedBusinessRead(supabase, `client-mode:${businessId}`, async () => {
+        const { data, error } = await supabase.from('business_profiles')
+          .select('client_mode_enabled').eq('business_id', businessId).maybeSingle();
+        if (error) throw error;
+        return data?.client_mode_enabled === true;
+      });
     },
     async saveClientMessage(row) {
       const { error } = await supabase.from('client_messages').insert(row);
@@ -213,10 +221,16 @@ async function routeX2({ businessId, from, message, profileName, asClient = fals
   return true;
 }
 
+// Booster's lead (by-ref) once per handling of a message (turn-memo.js): every step below shares the one answer.
+async function boosterLead(from) {
+  const lookupLead = boosterLookupFn ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone;
+  return once(leadKey(normalizeIlPhone(from)), () => lookupLead(from));
+}
+
 // The portal is down: is this a paying express client? Booster's status after the payment, or Booster down too.
 async function paidOrUnknown(from) {
   try {
-    const lead = await (boosterLookupFn ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
+    const lead = await boosterLead(from);
     const { X2_PREPAID_STATUSES } = await import('./x2-entry.js');
     return Boolean(lead?.status) && /^x2_/.test(lead.status) && lead.status !== 'x2_purged' && !X2_PREPAID_STATUSES.has(lead.status);
   } catch {
@@ -227,8 +241,7 @@ async function paidOrUnknown(from) {
 // Booster has this phone as an express lead that has not paid yet. Unreadable → false (as before).
 async function prepaidLead(from) {
   try {
-    const lookupLead = boosterLookupFn ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone;
-    const lead = await lookupLead(from);
+    const lead = await boosterLead(from);
     return !!lead && (await import('./x2-entry.js')).X2_PREPAID_STATUSES.has(lead.status);
   } catch { return false; }
 }
@@ -239,7 +252,7 @@ async function prepaidLead(from) {
 async function expressPayingLead(from, now) {
   const entry = await import('./x2-entry.js');
   try {
-    const lead = await (boosterLookupFn ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
+    const lead = await boosterLead(from);
     return lead && entry.payingLead(lead) ? lead : null;
   } catch { /* Booster unreadable: the portal's state below */ }
   try {
@@ -255,25 +268,44 @@ async function expressPayingLead(from, now) {
   return null;
 }
 
+// Read fresh for every message (never kept between messages), once in its handling.
 async function divaInChat(from, businessId) {
   try {
     const isStoodDown = standdownFn ?? (await import('../coexistence.js')).standdownActive;
-    return await isStoodDown(from, { businessId });
+    return await once(`standdown:${businessId}:${from}`, () => isStoodDown(from, { businessId }));
   } catch { return false; } // standdownActive fails soft itself
 }
 
-export async function routeClientMessage({ phoneNumberId, from, message, profileName = null }, now = Date.now()) {
+// One handling per message (turn-memo.js): Booster's lead and the portal are read once and shared by every step; one
+// latency line when the gate answered the message itself (a message left to the client agent gets its line there).
+export async function routeClientMessage(args, now = Date.now()) {
+  const receivedAt = args.receivedAt ?? Date.now();
+  const ts = Number(args.message?.timestamp);
+  const timing = { type: args.message?.type ?? null, receivedAt, metaMs: Number.isFinite(ts) && ts > 0 ? receivedAt - ts * 1000 : null };
+  return inHandling(async () => {
+    const claimed = await routeInHandling(args, now);
+    const h = current();
+    if (claimed && !h.scheduled && h.sendMs > 0) {
+      const totalMs = Date.now() - receivedAt;
+      console.log(latencyLine({ path: 'gate', type: timing.type, metaMs: timing.metaMs, gateMs: totalMs - h.sendMs, sendMs: h.sendMs, totalMs }));
+    }
+    return claimed;
+  }, timing);
+}
+
+async function routeInHandling({ phoneNumberId, from, message, profileName = null }, now) {
   if (!phoneNumberId || !from) return false;
   const phone = normalizeIlPhone(from);
   if (!phone) return false; // portal directory holds Israeli numbers only
 
-  let store, biz, clientModeOn = false;
+  let store, biz, clientModeOn = false, modeP = null;
   try {
     store = await getDb();
     biz = await store.getBusinessByPhoneNumberId(phoneNumberId);
     if (!biz) return false;
-    // Missing column (SQL not applied yet) throws → leads, as before.
-    clientModeOn = await store.isClientModeEnabled(biz.id);
+    // Missing column (SQL not applied yet) throws → leads, as before. Read in parallel with the reads below.
+    modeP = Promise.resolve().then(() => store.isClientModeEnabled(biz.id));
+    modeP.catch(() => {});
   } catch (e) {
     console.error('[client-gate] business / switch lookup failed — leads pipeline:', e.message);
     if (!biz) return false;
@@ -282,12 +314,31 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   // new numbers stay with their own leads bots, whatever LIZI_X2 says).
   const x2 = process.env.LIZI_X2 === 'on' && Boolean(process.env.LIZI_X2_BUSINESS_ID)
     && biz.id === process.env.LIZI_X2_BUSINESS_ID;
-  if (!clientModeOn && !x2) return false;
   // A reaction (a heart on one of Lizi's messages) is never answered (tester 4b #31).
   if (x2 && message?.type === 'reaction') return true;
   // A double tap (buttons 24.12: two same answers): the same button, under the same message, again within a few
   // seconds is the same tap — answered once.
   if (x2 && repeatTap(phone, message, now)) return true;
+  // The reads almost every step below needs, at once and in parallel (each step then gets the same answer): the
+  // portal's contact, its express state, Booster's lead and whether Diva is in the chat. A tap may be answered before
+  // the portal is needed (an express button with a fixed answer, x2-taps.js below): no portal read is started for it.
+  const portalContact = () => once(`portal-contact:${phone}`, () => cachedLookup(phone, now));
+  if (x2) {
+    let fixedTap = false;
+    try { fixedTap = Boolean((await import('./x2-taps.js')).x2Tap(message)); } catch { /* as a plain message */ }
+    if (!fixedTap) {
+      prefetch(`portal-contact:${phone}`, () => cachedLookup(phone, now));
+      (await import('./x2-menus.js')).prefetchState(from);
+    }
+    prefetch(leadKey(phone), async () => (boosterLookupFn ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from));
+    divaInChat(from, biz.id);
+  }
+  try {
+    if (modeP) clientModeOn = await modeP;
+  } catch (e) {
+    console.error('[client-gate] business / switch lookup failed — leads pipeline:', e.message);
+  }
+  if (!clientModeOn && !x2) return false;
 
   // "הסר" by the stage (Diva 24.12): a paying client is never removed — Lizi explains and offers to write to Diva
   // (x2-optout.js, also its two buttons and the message after "כן, לכתוב לדיוה"); anyone else gets the lead's question
@@ -295,7 +346,7 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   if (x2) {
     try {
       const r = await (paidOptOutFn ?? (await import('./x2-optout.js')).handlePaidOptOut)({
-        businessId: biz.id, from, message, name: profileName, isContact: () => cachedLookup(phone, now),
+        businessId: biz.id, from, message, name: profileName, isContact: portalContact,
       }, now);
       if (r === 'lead') return routeX2({ businessId: biz.id, from, message, profileName });
       if (r) return true;
@@ -339,7 +390,7 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
 
   let contact;
   try {
-    contact = await cachedLookup(phone, now);
+    contact = await portalContact();
   } catch (e) {
     // Express (23.12, tester 4b #1): the old leads bot never answers an express sender — Lizi of the express does.
     console.error(`[client-gate] portal lookup failed — ${x2 ? 'express' : 'leads pipeline'}:`, e.message);
@@ -394,9 +445,7 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   if (!served) return x2 ? routeX2({ businessId: biz.id, from, message, profileName, asClient: true }) : false;
 
   try {
-    const lookupLead = boosterLookupFn
-      ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone;
-    const lead = await lookupLead(from);
+    const lead = await boosterLead(from);
     if (lead && ACTIVE_EXPRESS_STATUSES.has(lead.status)) return false;
     // A portal contact whose subscription ended in a refund or a closed cancel (Diva 24.12 16:18): Lizi of the express
     // offers the new start ("להתחיל מחדש" · "לדבר עם דיוה"), never the client agent of a paying client.
@@ -425,11 +474,7 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
 
   // From here the sender is a client: the message never reaches the leads
   // tables, whatever happens next.
-  let stoodDown = false;
-  try {
-    const isStoodDown = standdownFn ?? (await import('../coexistence.js')).standdownActive;
-    stoodDown = await isStoodDown(from, { businessId: biz.id });
-  } catch { /* standdownActive fails soft itself */ }
+  const stoodDown = await divaInChat(from, biz.id);
 
   try {
     await store.saveClientMessage(messageRow({
@@ -568,8 +613,12 @@ export async function routeClientMessage({ phoneNumberId, from, message, profile
   return true;
 }
 
-// Stage 3: the client agent answers after a ~30s quiet window (handler.js).
+// Stage 3: the client agent answers after a short quiet window by the message (handler.js: 2 s for a message with a
+// fixed answer, 6 s for anything else).
 export async function handleClientMessage(args) {
-  const { scheduleClientReply } = await import('./handler.js');
-  scheduleClientReply(args);
+  const { scheduleClientReply, quietKind } = await import('./handler.js');
+  const h = current();
+  if (h) h.scheduled = true;
+  const quiet = await quietKind(args);
+  scheduleClientReply({ ...args, quiet, timing: h?.timing ? { ...h.timing, gateMs: Date.now() - h.timing.receivedAt } : null });
 }
