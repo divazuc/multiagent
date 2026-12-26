@@ -124,3 +124,28 @@ test('cancelled, a request for the site (not about the subscription): the agent,
   assert.equal(await h.answerTurn({ businessId: BIZ, from: FROM, contact }), 'תשובת הסוכן');
   assert.equal(w.agent.length, 1);
 });
+
+// Real environment 27.12 (task a1b71767): "שליחת חומרים", a photo, a file, then a text — the text got "העברתי לדיוה" and
+// was kept as a question, not a material, so it never reached the fix task. "קיבלתי ושמרתי" now keeps the prompt open.
+const keptOut = (msAgo) => ({ direction: 'out', message_type: texts.MATERIALS_TYPE, sent_text: texts.X2_MATERIALS_KEPT, text: texts.X2_MATERIALS_KEPT, created_at: at(msAgo) });
+test('the photo\'s "קיבלתי ושמרתי" keeps the materials prompt open', async () => {
+  const prompt = { direction: 'out', message_type: texts.MATERIALS_TYPE, sent_text: texts.X2_MATERIALS_SKETCHING, text: texts.X2_MATERIALS_SKETCHING, created_at: at(5_000) };
+  const w = world({ rows: [prompt, inImage()] });
+  assert.equal(await h.answerTurn({ businessId: BIZ, from: FROM, contact }), texts.X2_MATERIALS_KEPT);
+  assert.equal(w.saved.at(-1).message_type, texts.MATERIALS_TYPE);
+});
+test('a text after "קיבלתי ושמרתי" is kept in Booster\'s materials too, once', async () => {
+  const w = world({ rows: [inImage(9_000), keptOut(6_000), inText('שעות הפתיחה: א\'-ה\' 9:00-18:00')] });
+  assert.equal(await h.answerTurn({ businessId: BIZ, from: FROM, contact }), texts.X2_MATERIALS_KEPT);
+  assert.equal(w.toBooster.length, 1);
+  assert.equal(w.toBooster[0].kind, 'text');
+  assert.equal(w.questions.length, 0);
+  assert.equal(w.agent.length, 0);
+});
+for (const text of ['מתי הסקיצות יהיו מוכנות?', 'אפשר לדבר עם דיוה', 'זה ייכנס לסקיצה?']) {
+  test(`after "קיבלתי ושמרתי", "${text}" is not kept as a material`, async () => {
+    const w = world({ rows: [inImage(9_000), keptOut(6_000), inText(text)] });
+    assert.notEqual(await h.answerTurn({ businessId: BIZ, from: FROM, contact }), texts.X2_MATERIALS_KEPT);
+    assert.equal(w.toBooster.length, 0);
+  });
+}

@@ -536,9 +536,12 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
   // Materials (Diva 24.12.2026 15:01): what the client sends after "שליחת חומרים" while the sketches are in the works —
   // or a photo / a file with nothing else while they are — is kept at once in the client's materials in Booster, and
   // joins the site after the sketch is chosen. A client the portal does not know: the same after any materials prompt.
+  // "קיבלתי ושמרתי" keeps the prompt open (real environment 27.12: a text after a photo went to Diva, not to the
+  // materials); a question, "מה המצב", or asking for Diva in plain text is never kept as a material.
   let materials = false;
   if (x2Biz && x2Texts) {
-    const asked = lastOut?.message_type === x2Texts.MATERIALS_TYPE;
+    const asksBack = !!message && !burst.some((r) => r.media?.length) && (/\?\s*$/.test(message) || STATUS_Q.test(message) || asksForDiva(message));
+    const asked = lastOut?.message_type === x2Texts.MATERIALS_TYPE && !asksBack;
     if (asked || (mediaOnly && !(openQ ??= await openQuestion(businessId, from, null)))) {
       status ??= await expressStatus(from);
       materials = asked ? (status?.stage === 3 || !clients.length) : status?.stage === 3;
@@ -576,6 +579,7 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
     // answered above
   } else if (materials) {
     reply = await keepMaterials({ burst, cache, from, who, sendTelegram, sketch, sketching: status?.stage === 3 });
+    if (reply === x2Texts.X2_MATERIALS_KEPT) outType = x2Texts.MATERIALS_TYPE;
     fixed = true;
   } else if (x2Biz && asksForDiva(message)) {
     reply = x2Texts.X2_HANDOFF_DIVA;
