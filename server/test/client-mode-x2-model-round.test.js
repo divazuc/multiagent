@@ -142,7 +142,7 @@ test('a text after "קיבלתי ושמרתי" is kept in Booster\'s materials t
   assert.equal(w.questions.length, 0);
   assert.equal(w.agent.length, 0);
 });
-for (const text of ['מתי הסקיצות יהיו מוכנות?', 'אפשר לדבר עם דיוה', 'זה ייכנס לסקיצה?']) {
+for (const text of ['מתי הסקיצות יהיו מוכנות?', 'אפשר לדבר עם דיוה', 'זה ייכנס לסקיצה?', 'אני רוצה לבטל את המנוי', 'אני רוצה החזר']) {
   test(`after "קיבלתי ושמרתי", "${text}" is not kept as a material`, async () => {
     const w = world({ rows: [inImage(9_000), keptOut(6_000), inText(text)] });
     assert.notEqual(await h.answerTurn({ businessId: BIZ, from: FROM, contact }), texts.X2_MATERIALS_KEPT);

@@ -537,10 +537,12 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
   // or a photo / a file with nothing else while they are — is kept at once in the client's materials in Booster, and
   // joins the site after the sketch is chosen. A client the portal does not know: the same after any materials prompt.
   // "קיבלתי ושמרתי" keeps the prompt open (real environment 27.12: a text after a photo went to Diva, not to the
-  // materials); a question, "מה המצב", or asking for Diva in plain text is never kept as a material.
+  // materials); a question, "מה המצב", asking for Diva, a cancel, a refund, a price or a charge in plain text is never
+  // kept as a material — it goes on to its own flow.
   let materials = false;
   if (x2Biz && x2Texts) {
-    const asksBack = !!message && !burst.some((r) => r.media?.length) && (/\?\s*$/.test(message) || STATUS_Q.test(message) || asksForDiva(message));
+    const asksBack = !!message && !burst.some((r) => r.media?.length)
+      && (/\?\s*$/.test(message) || STATUS_Q.test(message) || MATERIALS_NOT.test(message) || NEXT_CHARGE_ASK.test(message) || asksForDiva(message));
     const asked = lastOut?.message_type === x2Texts.MATERIALS_TYPE && !asksBack;
     if (asked || (mediaOnly && !(openQ ??= await openQuestion(businessId, from, null)))) {
       status ??= await expressStatus(from);
