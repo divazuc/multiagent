@@ -195,6 +195,16 @@ async function io() {
       const { error } = await supabase.from('client_messages').insert(row);
       if (error) throw error;
     },
+    // The chat's last update list (x2-collect.js): "בקשת עדכון" again goes on with an open one.
+    async lastList(businessId, sessionId) {
+      const { supabase } = await import('../supabase.js');
+      const { LIST_TYPE } = await import('./x2-collect.js');
+      const { data, error } = await supabase.from('client_messages').select('*')
+        .eq('business_id', businessId).eq('session_id', sessionId).eq('direction', 'out').eq('message_type', LIST_TYPE)
+        .order('created_at', { ascending: false }).limit(1);
+      if (error) throw error;
+      return data?.[0] ?? null;
+    },
   };
 }
 
@@ -209,15 +219,15 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
   if (!state) return null;
   const out = await io();
   const who = `${contact?.clients?.[0]?.contact_name ?? contact?.name ?? 'לקוח'} (…${String(from).slice(-4)})`;
-  const record = (sent, t, type = 'text') => out.saveOut({
+  const record = (sent, t, type = 'text', media = null) => out.saveOut({
     business_id: businessId, session_id: from, direction: 'out', wa_message_id: sent?.messages?.[0]?.id ?? null,
-    message_type: type, text: t, sent_text: t, client_refs: contact?.clients ?? null, handled: 'client_mode',
+    message_type: type, text: t, sent_text: t, client_refs: contact?.clients ?? null, handled: 'client_mode', ...(media ? { media } : {}),
   }).catch((e) => console.error('[x2-menus] saving the answer failed:', e.message));
-  const send = async (t, buttons, type) => {
+  const send = async (t, buttons, type, media) => {
     const sent = await (buttons
       ? out.sendButtons({ to: from, text: t, buttons, businessId })
       : out.sendText({ to: from, text: t, businessId }));
-    await record(sent, t, type);
+    await record(sent, t, type, media);
   };
   const unsure = async (what) => {
     await send(X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS);
@@ -249,9 +259,17 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
     case 'x2m:mat:logo': case 'x2m:mat:photos': case 'x2m:mat:texts': case 'x2m:mat:other':
       await send(X2_MATERIALS_PROMPT[tap.split(':')[2]], null, MATERIALS_TYPE);
       return { handled: true, done: 'materials' };
-    case 'x2m:request':
+    case 'x2m:request': {
+      // A paying client the portal knows by phone only: the list of updates opens, or an open one goes on (x2-collect.js).
+      const collect = await import('./x2-collect.js');
+      if (collect.collects(contact) && typeof out.lastList === 'function') {
+        const c = await collect.startCollect({ store: out, businessId, from }, now);
+        await send(c.text, c.buttons, collect.LIST_TYPE, c.media);
+        return { handled: true, done: 'request' };
+      }
       await send(X2_UPDATE_ASK); // [חדש 20]
       return { handled: true, done: 'request' };
+    }
     case 'x2m:question':
       await send(X2_ASK);
       return { handled: true, done: 'ask' };

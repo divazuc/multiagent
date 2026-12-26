@@ -752,6 +752,14 @@ export const X2_MATERIALS_KEPT = 'קיבלתי ושמרתי את החומרים.
 export const X2_REQUEST_PROMPT = ['מה לשנות באתר?', VOICE_LINE].join('\n');
 // [חדש 20] "בקשת עדכון" (flowchart stage 15, approved 23.12 22:12). X2_REQUEST_PROMPT stays for "יש הערות" / "יש הערה".
 export const X2_UPDATE_ASK = 'מה לשנות באתר? כתבו לי כאן, עד 5 שינויים בבקשה.';
+// Collecting the request's updates after "בקשת עדכון" (Diva 26.12.2026 16:26, "מאשרת" — word for word; x2-collect.js).
+export const X2_COLLECT_GO = { id: 'x2l:go', title: 'להתחיל לעבוד על זה' };
+export const X2_COLLECT_MORE = { id: 'x2l:more', title: 'עדכון נוסף' };
+export const X2_COLLECT_GOT = 'קיבלתי! יש עדכון נוסף, או להתחיל לעבוד על זה?';
+export const X2_COLLECT_GOT_BUTTONS = [X2_COLLECT_MORE, X2_COLLECT_GO];
+export const X2_COLLECT_NEXT = 'מה עוד תרצו לעדכן?';
+export const X2_COLLECT_FIVE = 'קיבלתי! הגענו ל-5 שינויים בבקשה הזאת. להתחיל לעבוד עליהם?';
+export const X2_COLLECT_FIVE_BUTTONS = [X2_COLLECT_GO];
 
 // "חיוב וביטול", from the same state.
 export function nextChargeText({ next_charge_at, next_charge_ils }) {

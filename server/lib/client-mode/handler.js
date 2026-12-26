@@ -137,6 +137,15 @@ export function _realDbWith(supabase) {
       const { error } = await supabase.from('client_messages').update({ media }).eq('id', id);
       if (error) throw error;
     },
+    // The chat's last update list (x2-collect.js): Lizi's last answer row of that type, any age.
+    async lastList(businessId, sessionId) {
+      const { LIST_TYPE } = await import('./x2-collect.js');
+      const { data, error } = await supabase.from('client_messages').select('*')
+        .eq('business_id', businessId).eq('session_id', sessionId).eq('direction', 'out').eq('message_type', LIST_TYPE)
+        .order('created_at', { ascending: false }).limit(1);
+      if (error) throw error;
+      return data?.[0] ?? null;
+    },
     async saveOut(row) {
       let { error } = await supabase.from('client_messages').insert(row);
       if (error && row.request_id !== undefined) {
@@ -172,6 +181,8 @@ export async function quietKind({ businessId, from, message }) {
     const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
     const q = lq.openQuestionOf(businessId, from);
     if (q?.kind === 'buttons' && lq.answeredByText(q, t, (await import('./guards.js')).isPlainYes)) return 'fast';
+    // An update request being collected (x2-collect.js): every message is answered at once, no model.
+    if ((await import('./x2-collect.js')).openList(await (await getDb()).lastList?.(businessId, from))) return 'fast';
     return 'normal';
   } catch { return 'normal'; }
 }
@@ -494,7 +505,24 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
   if (x2Biz && message) openQ = await openQuestion(businessId, from, message);
   const mediaOnly = burst.every((r) => MEDIA_ONLY.has(r.message_type) && !r.text && !r.media?.[0]?.caption);
   const greeting = x2Biz && GREETING_ONLY.test(message);
-  if (greeting && !openQ && (status = await expressStatus(from))) {
+  // An update request being collected after "בקשת עדכון" (x2-collect.js, task d2449325): each message is an update and
+  // gets Diva's approved line at once; anything that is not an update goes on below, and the list stays.
+  let collected = null;
+  let fixed = false;
+  let outType = 'text';
+  const collect = x2Biz && message ? deps.collect ?? await import('./x2-collect.js') : null;
+  if (collect?.collects(contact)) {
+    collected = await collect.collectTurn({
+      store, businessId, from, who, burst, lastOut, lastQ: await questionOf(businessId, from, 'lastQuestionOf'), asksForDiva, sendTelegram,
+    }, now).catch((e) => { console.error('[client-mode] update list failed — on as before:', e.message); return null; });
+    if (collected) {
+      reply = collected.reply;
+      buttons = collected.buttons;
+      outType = collect.LIST_TYPE;
+      fixed = true;
+    }
+  }
+  if (greeting && !openQ && !collected && (status = await expressStatus(from))) {
     // A bare greeting, no open question (x2-81 "שלום?"): a live client gets the greeting and the main menu, one not
     // live yet the current stage — as for an old button. The menu module sends and records it itself.
     const menus = deps.menus ?? await import('./x2-menus.js');
@@ -515,9 +543,7 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
       materials = asked ? (status?.stage === 3 || !clients.length) : status?.stage === 3;
     }
   }
-  // Fixed, approved wording (as the menus): it goes out at once, also in the shadow week.
-  let fixed = false;
-  let outType = 'text';
+  // Fixed, approved wording (as the menus, and the update list above): it goes out at once, also in the shadow week.
   // A client the portal knows, whose subscription was cancelled (x2_cancelled, served to its period's end): the portal
   // has no site state for him, so the agent answered blind — "כשביטלתם, קיבלתם החזר מלא?" and nothing to Diva (real
   // model round 25.12). A message about coming back, the subscription, a price or a refund goes to Diva with its words.
@@ -534,7 +560,7 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
   // "אפשר לקבל החזר מלא עד …", after them "תקופת ההחזר המלא הסתיימה ב-…", the refund used: its line; no date → Diva.
   // Nothing is cancelled. An explicit wish to cancel ("אני רוצה לבטל…") stays the agent's cancel flow.
   // A paying client the portal knows by phone only (task 31c2d903) too, when the portal has its x_state (its dates).
-  if (x2Biz && (clients.length === 1 ? !boosterOnly : !!boosterOnly && !boosterOnly.portalKnows) && message && !mediaOnly && !materials && !openQ?.ids?.has('x2x:yes')
+  if (!collected && x2Biz && (clients.length === 1 ? !boosterOnly : !!boosterOnly && !boosterOnly.portalKnows) && message && !mediaOnly && !materials && !openQ?.ids?.has('x2x:yes')
       && (NEXT_CHARGE_ASK.test(message) || !CANCEL_WISH.test(message) && !REFUND_SUM.test(message) && (await import('./x2-cancel.js')).asksAboutRefund(message))
       && (clients.length === 1 || await (deps.menus ?? await import('./x2-menus.js')).expressState(from).then((st) => !!st && st.source !== 'booster', () => false))) {
     // The same row as the billing menu's tap: "מתי החיוב הבא" (x2m:bill:next) or "עד מתי החזר מלא" (x2m:bill:refund).
@@ -545,7 +571,9 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
     }, now).catch((e) => { console.error('[client-mode] billing answer failed — the agent answers:', e.message); return null; });
     if (r?.handled) return r.done;
   }
-  if (materials) {
+  if (collected) {
+    // answered above
+  } else if (materials) {
     reply = await keepMaterials({ burst, cache, from, who, sendTelegram, sketch, sketching: status?.stage === 3 });
     fixed = true;
   } else if (x2Biz && asksForDiva(message)) {
@@ -731,7 +759,7 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
     business_id: businessId, session_id: from, direction: 'out',
     wa_message_id: sent?.messages?.[0]?.id ?? null, message_type: outType,
     text: reply, draft: reply, sent_text: reply, client_refs: clients,
-    handled: 'client_mode', request_id: requestId,
+    handled: 'client_mode', request_id: requestId, ...(collected ? { media: collected.media } : {}),
   }).catch((e) => console.error('[client-mode] saving the reply failed:', e.message));
   await quiet();
   return reply;
