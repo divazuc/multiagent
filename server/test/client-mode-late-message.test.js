@@ -1,5 +1,5 @@
 // A message stored while Lizi built an answer (task 137caa25) is answered by the next turn — read as the client wrote
-// it: a question Lizi sent after it was not seen by the client, so a late "כן" never confirms it.
+// it: a late confirmation ("כן", "לבטל") never confirms anything — the question it had not read is asked again.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -8,35 +8,36 @@ process.env.SUPABASE_SERVICE_KEY = 'stub-service-key';
 
 const h = await import('../lib/client-mode/handler.js');
 const realSketch = await import('../lib/client-mode/x2-sketch.js');
+const lqReal = await import('../lib/client-mode/x2-last-question.js');
 
 const BIZ = 'biz-late';
 const FROM = '972528250088'; // Diva's own number — the only phone tests may use
 const contact = { name: 'דיוה', clients: [], booster: { status: 'x2_live', business: 'העסק' } };
 const CANCEL_Q = 'לבטל את המנוי ולקבל החזר מלא?';
 
-function world({ late }) {
+// rows: [text, sec, dir] in order of time; q: the chat's last question (its time in sec); late: the WhatsApp ids no
+// turn read yet (stored while the answer after them was built).
+function world({ rows: spec, q = null, late = [] }) {
   process.env.LIZI_X2 = 'on'; process.env.LIZI_X2_BUSINESS_ID = BIZ;
   const t0 = Date.now() - 60_000;
-  const at = (s) => new Date(t0 + s * 1000).toISOString();
-  // in1 "רוצה לבטל" → (in2 "כן" while the answer is built) → out1 the cancel question. Not late: "כן" after out1.
-  const yes = { id: 2, direction: 'in', handled: 'client_mode', message_type: 'text', wa_message_id: 'wamid.yes', text: 'כן', created_at: at(late ? 1 : 3) };
-  const rows = [
-    { id: 1, direction: 'in', handled: 'client_mode', message_type: 'text', wa_message_id: 'wamid.wish', text: 'רוצה לבטל', created_at: at(0) },
-    { id: 3, direction: 'out', handled: 'client_mode', message_type: 'text', text: CANCEL_Q, sent_text: CANCEL_Q, created_at: at(2) },
-    yes,
-  ].sort((a, b) => a.created_at.localeCompare(b.created_at));
-  const q = { kind: 'buttons', ids: new Set(['x2x:yes', 'x2x:no']), at: Date.parse(at(2)), answered: false, menu: false,
-    args: { businessId: BIZ, text: CANCEL_Q, buttons: [{ id: 'x2x:yes', title: 'כן, לבטל' }, { id: 'x2x:no', title: 'לא, להמשיך' }] } };
-  const w = { sent: [], telegram: [], phoneOnly: [] };
-  h._setDbForTest({ async recentRows() { return rows.slice(); }, async requestOfSent() { return null; }, async saveOut() {}, async saveMedia() {}, async hasAnswered() { return true; } });
+  const at = (sec) => new Date(t0 + sec * 1000).toISOString();
+  const rows = spec.map(([text, sec, dir = 'in'], i) => ({
+    id: i + 1, direction: dir, handled: 'client_mode', message_type: 'text', wa_message_id: dir === 'in' ? `wamid.${i + 1}` : `wamid.out${i + 1}`,
+    text, sent_text: dir === 'out' ? text : null, created_at: at(sec),
+  }));
+  const question = q && { kind: 'buttons', ids: new Set(['x2x:yes', 'x2x:no']), at: Date.parse(at(q)), answered: false, menu: false,
+    args: { businessId: BIZ, to: FROM, text: CANCEL_Q, buttons: [{ id: 'x2x:yes', title: 'כן, לבטל' }, { id: 'x2x:no', title: 'לא, להמשיך' }] } };
+  const w = { sent: [], buttons: [], telegram: [], phoneOnly: [], saved: [] };
+  h._setDbForTest({ async recentRows() { return rows.slice(); }, async requestOfSent() { return null; }, async saveOut(r) { w.saved.push(r); }, async saveMedia() {}, async hasAnswered() { return true; } });
   h._setDepsForTest({
     standdown: async () => false,
     shadow: { isShadow: async () => false },
     send: async (m) => { w.sent.push(m); return { messages: [{ id: 'w1' }] }; },
     sendButtons: async (m) => { w.sent.push(m); return { messages: [{ id: 'w1' }] }; },
+    wa: { sendWhatsAppButtons: async (a) => { w.buttons.push(a); return { messages: [{ id: 'wb' }] }; } },
     sendTelegram: async (t) => { w.telegram.push(String(t)); return true; },
     menus: { menusOn: () => true, expressState: async () => ({ status: 'x2_live', stage: 6, source: 'booster' }) },
-    lastQuestion: { openQuestionOf: () => q, lastQuestionOf: () => q, answeredByText: () => false },
+    lastQuestion: { ...lqReal, openQuestionOf: () => question, lastQuestionOf: () => question },
     phoneOnly: async (a) => { w.phoneOnly.push(a); return null; },
     sketch: realSketch,
     question: async () => ({ ok: true }),
@@ -44,36 +45,53 @@ function world({ late }) {
     tools: {}, playbook: { voice: {} },
   });
   h._unreadForTest().clear();
-  if (late) h._unreadForTest().set(`${BIZ}:${FROM}`, new Map([['wamid.yes', Date.now()]]));
+  if (late.length) h._unreadForTest().set(`${BIZ}:${FROM}`, new Map(late.map((n) => [`wamid.${n}`, Date.now()])));
   return w;
 }
+const cancelToDiva = (w) => w.telegram.some((t) => t.includes('אישר/ה ביטול'));
 
-test('splitTurn: the late message is the burst, the answer sent after it is not in its history', () => {
+test('splitTurn: the late message is in the burst once, not in the history; without the waiting ids the cut as before', () => {
   const rows = [
     { direction: 'in', handled: 'client_mode', wa_message_id: 'a', text: 'שאלה', created_at: new Date(Date.now() - 3000).toISOString() },
     { direction: 'in', handled: 'client_mode', wa_message_id: 'b', text: 'ועוד', created_at: new Date(Date.now() - 2000).toISOString() },
     { direction: 'out', handled: 'client_mode', sent_text: 'תשובה', created_at: new Date(Date.now() - 1000).toISOString() },
   ];
   const old = h.splitTurn(rows);
-  assert.deepEqual(old.burst, [], 'without the waiting ids: the cut at the last answer, as before');
+  assert.deepEqual(old.burst, []);
   assert.equal(old.lateAt, null);
   const r = h.splitTurn(rows, Date.now(), new Set(['b']));
   assert.deepEqual(r.burst.map((x) => x.text), ['ועוד']);
-  assert.deepEqual(r.history.map((m) => m.content), ['שאלה']);
-  assert.ok(!r.seen.some((x) => x.direction === 'out'), 'the answer after it is not what the client saw');
+  assert.deepEqual(r.history.map((m) => m.content), ['שאלה', 'תשובה']);
   assert.equal(r.lateAt, Date.parse(rows[1].created_at));
 });
 
-test('a late "כן" written before the cancel question was sent never confirms the cancel', async () => {
-  const w = world({ late: true });
+test('a late "כן" written before the cancel question was sent never confirms it: the question again, with its buttons', async () => {
+  const w = world({ rows: [['רוצה לבטל', 0], ['כן', 1], [CANCEL_Q, 2, 'out']], q: 2, late: [2] });
   await h.answerTurn({ businessId: BIZ, from: FROM, contact });
-  assert.ok(!w.telegram.some((t) => t.includes('אישר/ה ביטול')), 'no cancel confirmed to Diva');
-  assert.ok(w.phoneOnly.every((a) => !a.history.some((m) => m.content === CANCEL_Q)), 'the unseen question is not in the history');
+  assert.ok(!cancelToDiva(w), 'no cancel');
+  assert.equal(w.phoneOnly.length, 0, 'nothing recorded through the portal');
+  assert.equal(w.buttons.length, 1);
+  assert.equal(w.buttons[0].text, CANCEL_Q, 'the same question, word for word');
+  assert.equal(w.saved.at(-1)?.sent_text, CANCEL_Q);
   assert.equal(h._unreadForTest().size, 0, 'read once');
 });
 
-test('control: the same "כן" written after the cancel question is its confirmation (as before)', async () => {
-  const w = world({ late: false });
+test('a late second "כן" after a cancel already answered: no second cancel, nothing more sent', async () => {
+  const w = world({ rows: [[CANCEL_Q, 0, 'out'], ['כן', 1], ['כן', 1.5], ['העברתי לדיוה', 3, 'out']], q: 0, late: [3] });
   await h.answerTurn({ businessId: BIZ, from: FROM, contact });
-  assert.ok(w.telegram.some((t) => t.includes('אישר/ה ביטול')), 'the cancel reaches Diva');
+  assert.ok(!cancelToDiva(w), 'no second cancel');
+  assert.equal(w.sent.length + w.buttons.length, 0);
+});
+
+test('a late message that is not a confirmation is answered as usual, once', async () => {
+  const w = world({ rows: [['שאלה', 0], ['ומה עם הלוגו?', 1], ['תשובה', 2, 'out']], late: [2] });
+  await h.answerTurn({ businessId: BIZ, from: FROM, contact });
+  assert.equal(w.phoneOnly.length, 1);
+  assert.equal(w.phoneOnly[0].message, 'ומה עם הלוגו?');
+});
+
+test('control: "כן" written after the cancel question is its confirmation (as before)', async () => {
+  const w = world({ rows: [['רוצה לבטל', 0], [CANCEL_Q, 2, 'out'], ['כן', 3]], q: 2 });
+  await h.answerTurn({ businessId: BIZ, from: FROM, contact });
+  assert.ok(cancelToDiva(w), 'the cancel reaches Diva');
 });
