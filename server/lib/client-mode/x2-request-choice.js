@@ -60,6 +60,17 @@ async function io() {
       if (error) throw error;
       return data ?? null;
     },
+    // Lizi's own answer row of a confirmed update list that went over the month's requests (x2-collect.js), by the
+    // WhatsApp id of the message the button was on.
+    async quotaList(businessId, from, waMessageId) {
+      const { LIST_TYPE } = await import('./x2-collect.js');
+      const { data, error } = await supabase.from('client_messages').select('media')
+        .eq('business_id', businessId).eq('session_id', from).eq('direction', 'out').eq('message_type', LIST_TYPE)
+        .eq('wa_message_id', waMessageId).limit(1);
+      if (error) throw error;
+      const m = (Array.isArray(data?.[0]?.media) ? data[0].media : []).find((x) => x?.type === LIST_TYPE);
+      return m?.state === 'done' && m.route === 'quota' ? m : null;
+    },
     // The answer joins the chat's history, so the agent's next turn sees it.
     async saveOut(row) {
       const { error } = await supabase.from('client_messages').insert(row);
@@ -85,8 +96,17 @@ export async function handleRequestChoice({ businessId, from, contact, message }
     console.error('[x2-request-choice] outbox log read failed — the agent answers:', e.message);
     return null;
   }
-  if (row?.key !== 'x2_request_received') return null;
-  const requestId = requestOfEvent(row.event_id);
+  // Lizi's own quota answer on a confirmed update list (x2-collect.js, route 'quota'): the request was opened in the
+  // portal over the month's requests and Booster parks it — the choice goes to Booster's one waiting request (no id).
+  let requestId = null;
+  if (row?.key === 'x2_request_received') requestId = requestOfEvent(row.event_id);
+  else {
+    let mine = null;
+    try { mine = typeof out.quotaList === 'function' ? await out.quotaList(businessId, from, quoted) : null; } catch (e) {
+      console.error('[x2-request-choice] reading the update list failed — the agent answers:', e.message);
+    }
+    if (!mine) return null;
+  }
 
   const send = async (text, buttons) => {
     let sent = null;

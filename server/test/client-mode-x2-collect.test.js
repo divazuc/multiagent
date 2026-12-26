@@ -27,7 +27,7 @@ function world({ q = null } = {}) {
   let t = Date.now() - 300_000;
   let n = 0;
   const rows = [];
-  const w = { rows, sent: [], telegram: [], questions: [], agent: 0 };
+  const w = { rows, sent: [], telegram: [], questions: [], agent: 0, site: { status: 'x2_live', stage: 6, source: 'booster' } };
   const add = (r) => { rows.push({ id: ++n, handled: 'client_mode', created_at: new Date(t += 1000).toISOString(), ...r }); };
   const db = {
     async recentRows() { return rows.slice(-30); },
@@ -42,7 +42,7 @@ function world({ q = null } = {}) {
     send: async (m) => { w.sent.push(m); return { messages: [{ id: `wo${n}` }] }; },
     sendButtons: async (m) => { w.sent.push(m); return { messages: [{ id: `wo${n}` }] }; },
     sendTelegram: async (x) => { w.telegram.push(String(x)); return true; },
-    menus: { menusOn: () => true, expressState: async () => ({ status: 'x2_live', stage: 6, source: 'booster' }), handlePaidMenu: async () => null },
+    menus: { menusOn: () => true, expressState: async () => w.site, handlePaidMenu: async () => null },
     lastQuestion: { ...lqReal, openQuestionOf: () => q, lastQuestionOf: () => q },
     phoneOnly: async () => null,
     sketch: realSketch,
@@ -50,7 +50,17 @@ function world({ q = null } = {}) {
     agent: async () => { w.agent++; return { reply: 'סוכן' }; },
     tools: {}, playbook: { voice: {} },
   });
-  C._setDepsForTest({ question: async (a) => { w.questions.push(a); return { ok: true }; } });
+  // The stage (part 3): none known by default → Diva, as before. w.state / w.portalRes / w.boosterRes set per test.
+  w.state = null; w.portal = []; w.materials = []; w.notes = [];
+  w.portalRes = () => ({ ok: true, joined: false, id: 'req-1', units: 1, over_quota: false });
+  w.boosterRes = () => ({ ok: true });
+  C._setDepsForTest({
+    question: async (a) => { w.questions.push(a); return { ok: true }; },
+    state: async () => w.state,
+    tools: { x_request: async (a) => { w.portal.push(a); return w.portalRes(a); } },
+    materials: async (a) => { w.materials.push(a); return w.boosterRes(a); },
+    sketch: async (a) => { w.notes.push(a); return w.boosterRes(a); },
+  });
   h._unreadForTest().clear();
   w.db = db;
   // The client's message(s), then one turn.
@@ -206,7 +216,7 @@ test('after a restart (nothing in memory): the list from the database; a typed "
 
 test('the tap "להתחיל לעבוד על זה" confirms; Booster did not take it → a line to Diva with the list', async () => {
   const w = world();
-  C._setDepsForTest({ question: async () => ({ ok: false, error: 'down' }) });
+  C._setDepsForTest({ question: async () => ({ ok: false, error: 'down' }), state: async () => null });
   await w.open();
   await w.say('שינוי ראשון');
   const done = await w.say({ tap: 'להתחיל לעבוד על זה' });
@@ -224,6 +234,7 @@ test('a list 31 days old is not open; a portal contact is never collected (the a
 
 test('no list open: nothing changes (the turn goes on as before)', async () => {
   const w = world();
+  w.site = { status: 'x2_building', stage: 5, source: 'booster' }; // not live: a typed change is not collected (item 7)
   const out = await w.say('לשנות את הכותרת');
   assert.notEqual(out?.text, GOT);
   assert.equal(w.list(), null);
@@ -267,4 +278,156 @@ test('"בקשת עדכון": a new list opens with the update ask; an open one g
   assert.equal(sent.at(-1).text, T.X2_UPDATE_ASK);
   assert.equal(saved.at(-1).message_type, 'text');
   menus._setDepsForTest({});
+});
+
+// ── Part 3 (task daadcb01): the confirm opens the request by the stage ─────────────────────────────────────────────
+const live = { status: 'x2_live', stage: 6, quota: { requests_month: 10, used: 2, packs_left: 0 } };
+const GO = { tap: 'להתחיל לעבוד על זה' };
+
+test('live: the confirm opens ONE portal request with the list → OPENED_TEXT and its buttons; a double tap opens nothing more', async () => {
+  const w = world();
+  w.state = live;
+  await w.open();
+  await w.say('שינוי ראשון\nשינוי שני');
+  const done = await w.say(GO);
+  assert.equal(done.text, R.OPENED_TEXT);
+  assert.deepEqual(done.buttons, R.MORE_BUTTONS);
+  assert.deepEqual(w.portal, [{ changes: ['שינוי ראשון', 'שינוי שני'], mode: 'all' }]);
+  const row = w.rows.filter((r) => r.message_type === C.LIST_TYPE).at(-1);
+  assert.equal(row.media[0].route, 'portal');
+  assert.equal(row.media[0].request_id, 'req-1');
+  assert.equal(w.questions.length, 0, 'nothing to Diva');
+  const again = await w.say(GO);
+  assert.equal(again.text, R.OPENED_TEXT);
+  assert.equal(w.portal.length, 1, 'never a second request');
+  // two taps in one turn: one call
+  const w2 = world(); w2.state = live;
+  await w2.open(); await w2.say('שינוי');
+  await w2.say(GO, GO);
+  assert.equal(w2.portal.length, 1);
+});
+
+test('live: the same list again (joined) → the same OPENED_TEXT', async () => {
+  const w = world();
+  w.state = live;
+  w.portalRes = () => ({ ok: true, joined: true, id: 'req-0' });
+  await w.open(); await w.say('שינוי');
+  assert.equal((await w.say('כן')).text, R.OPENED_TEXT);
+  assert.equal(w.list().state, 'done');
+});
+
+test('live, over the month: the existing three choices (shortText / shortButtons) from what is left', async () => {
+  const w = world();
+  w.state = { ...live, quota: { requests_month: 10, used: 9, packs_left: 0 } };
+  w.portalRes = () => ({ ok: true, joined: false, id: 'req-9', units: 2, over_quota: true });
+  await w.open();
+  await w.say('1\n2\n3\n4\n5\n6');
+  const done = await w.say({ tap: 'כן, מאשרים' });
+  assert.equal(done.text, R.shortText(2, 1, 10));
+  assert.deepEqual(done.buttons, R.shortButtons(1));
+  assert.equal(w.rows.filter((r) => r.message_type === C.LIST_TYPE).at(-1).media[0].route, 'quota');
+});
+
+test('live, the portal fails or answers not_live → the list to Diva with one line why, SKETCH_FAILED; the list is kept', async () => {
+  for (const [res, why] of [[{ ok: false, error: 'network' }, 'לא נפתחה בפורטל (network)'], [{ ok: false, error: 'not_live', status: 409 }, 'האתר עוד לא באוויר לפי הפורטל']]) {
+    const w = world();
+    w.state = live;
+    w.portalRes = () => res;
+    await w.open(); await w.say('שינוי ראשון');
+    const done = await w.say(GO);
+    assert.equal(done.text, realSketch.SKETCH_FAILED);
+    assert.equal(w.questions.length, 1);
+    assert.ok(w.questions[0].text.includes(why), w.questions[0].text);
+    assert.ok(w.questions[0].text.includes('1. שינוי ראשון'));
+    const row = w.rows.filter((r) => r.message_type === C.LIST_TYPE).at(-1);
+    assert.deepEqual(row.media[0].changes, ['שינוי ראשון']);
+    assert.equal(row.media[0].route, 'diva');
+  }
+});
+
+test('sketches in work (stage 3): the whole list in the client\'s materials in Booster → X2_MATERIALS_KEPT', async () => {
+  const w = world();
+  w.state = { status: 'x2_sketching', stage: 3 };
+  await w.open(); await w.say('לוגו כחול', 'טלפון 03');
+  const done = await w.say(GO);
+  assert.equal(done.text, T.X2_MATERIALS_KEPT);
+  assert.equal(w.materials.length, 1);
+  assert.equal(w.materials[0].kind, 'text');
+  assert.equal(w.materials[0].text, '1. לוגו כחול\n2. טלפון 03');
+  assert.equal(w.portal.length, 0);
+  // Booster did not keep them → Diva, SKETCH_FAILED
+  const w2 = world();
+  w2.state = { status: 'x2_sketching', stage: 3 };
+  w2.boosterRes = () => ({ ok: false, error: 'down' });
+  await w2.open(); await w2.say('לוגו');
+  assert.equal((await w2.say(GO)).text, realSketch.SKETCH_FAILED);
+  assert.equal(w2.questions.length, 1);
+});
+
+test('sketches sent / building (stages 4–5): the notes of the sketch in Booster; no sketch chosen → the choice first', async () => {
+  const w = world();
+  w.state = { status: 'x2_revisions', stage: 4 };
+  await w.open(); await w.say('כותרת גדולה יותר', 'צבע אחר');
+  const done = await w.say(GO);
+  assert.equal(done.text, realSketch.SKETCH_NOTES_DONE);
+  assert.deepEqual(w.notes.map((n) => [n.action, n.text]), [['notes', 'כותרת גדולה יותר\nצבע אחר']]);
+  const w2 = world();
+  w2.state = { status: 'x2_sketches_sent', stage: 4 };
+  w2.boosterRes = () => ({ ok: false, error: 'no_sketch_chosen' });
+  await w2.open(); await w2.say('כותרת');
+  const pick = await w2.say(GO);
+  assert.equal(pick.text, realSketch.SKETCH_PICK);
+  assert.deepEqual(pick.buttons, realSketch.SKETCH_PICK_BUTTONS);
+  assert.ok(w2.telegram.some((t) => t.includes('לפני שבחר/ה סקיצה') && t.includes('1. כותרת')));
+  const w3 = world();
+  w3.state = { status: 'x2_building', stage: 5 };
+  w3.boosterRes = () => ({ ok: false, error: 'not_in_revisions' });
+  await w3.open(); await w3.say('כותרת');
+  assert.equal((await w3.say(GO)).text, realSketch.SKETCH_FAILED);
+  assert.equal(w3.questions.length, 1);
+});
+
+test('any other stage (before the sketches, unknown) → Diva in the client\'s words, SKETCH_FAILED', async () => {
+  const w = world();
+  w.state = { status: 'x2_checkout', stage: 2 };
+  await w.open(); await w.say('שינוי');
+  assert.equal((await w.say(GO)).text, realSketch.SKETCH_FAILED);
+  assert.match(w.questions[0].text, /בשלב 2 מתוך 6/);
+  assert.equal(w.portal.length + w.materials.length + w.notes.length, 0);
+});
+
+test('item 7: a change typed with no "בקשת עדכון" by a live client opens the list only when sure', async () => {
+  const w = world();
+  const out = await w.say('תשנו את הכותרת ל"ברוכים הבאים"');
+  assert.equal(out.text, GOT);
+  assert.deepEqual(w.list(), { state: 'got', changes: ['תשנו את הכותרת ל"ברוכים הבאים"'] });
+  // not sure → as before (no list)
+  for (const text of ['אפשר לשנות את הכותרת?', 'הכותרת לא נראית טוב', 'לבטל את המנוי', 'היי']) {
+    const x = world();
+    await x.say(text);
+    assert.equal(x.list(), null, text);
+  }
+  assert.equal(C.typedRequest({ burst: [{ message_type: 'text', text: 'להוסיף תמונה בדף הבית' }], openQ: { ids: new Set(['x2x:yes']) } }), null, 'a question open');
+  assert.deepEqual(C.typedRequest({ burst: [{ message_type: 'text', text: 'היי, אפשר להוסיף תמונה בדף הבית' }] }), ['היי, אפשר להוסיף תמונה בדף הבית']);
+  assert.equal(C.typedRequest({ burst: [{ message_type: 'text', text: 'להוסיף תמונה' }], lastOut: { message_type: 'text', sent_text: T.X2_ASK } }), null, 'the answer to "יש לי שאלה"');
+});
+
+test('a tap on Lizi\'s own quota answer goes to Booster\'s waiting request (no id); any other message of hers → as before', async () => {
+  const RC = await import('../lib/client-mode/x2-request-choice.js');
+  const choices = [];
+  const sent = [];
+  RC._setDepsForTest({ io: {
+    outboxRow: async () => null,
+    quotaList: async (b, f, wa) => (wa === 'wq1' ? { type: C.LIST_TYPE, state: 'done', route: 'quota' } : null),
+    sendChoice: async (a) => { choices.push(a); return { ok: true, changes: 5 }; },
+    sendButtons: async (m) => { sent.push(m); return { messages: [{ id: 'x' }] }; },
+    saveOut: async () => {}, notify: async () => {},
+  } });
+  const tap = (ctx) => ({ type: 'interactive', context: { id: ctx }, interactive: { type: 'button_reply', button_reply: { id: 'x2r:part', title: 'רק הראשון' } } });
+  const r = await RC.handleRequestChoice({ businessId: BIZ, from: FROM, contact, message: tap('wq1') });
+  assert.equal(r?.handled, true);
+  assert.deepEqual(choices, [{ phone: '0528250088', requestId: null, choice: 'part' }]);
+  assert.equal(sent[0].text, RC.partText(5));
+  assert.equal(await RC.handleRequestChoice({ businessId: BIZ, from: FROM, contact, message: tap('other') }), null);
+  RC._setDepsForTest({});
 });

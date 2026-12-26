@@ -513,7 +513,8 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
   const collect = x2Biz && message ? deps.collect ?? await import('./x2-collect.js') : null;
   if (collect?.collects(contact)) {
     collected = await collect.collectTurn({
-      store, businessId, from, who, burst, lastOut, lastQ: await questionOf(businessId, from, 'lastQuestionOf'), asksForDiva, sendTelegram,
+      store, businessId, from, who, burst, lastOut, lastQ: await questionOf(businessId, from, 'lastQuestionOf'), openQ, asksForDiva, sendTelegram,
+      isLive: async () => (status ??= await expressStatus(from))?.stage === 6,
     }, now).catch((e) => { console.error('[client-mode] update list failed — on as before:', e.message); return null; });
     if (collected) {
       reply = collected.reply;
