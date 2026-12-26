@@ -181,11 +181,14 @@ export async function startLizi({ shadow = process.env.REAL_SHADOW ? process.env
   // One customer turn: send, wait until Lizi's answer has gone out and things are quiet, return what happened.
   async function turn(message, { ms = 12000, quiet = 1200 } = {}) {
     const m = mark();
+    const t0 = Date.now();
     const ack = await inbound(message);
     await waitFor(() => rec.wa.length > m.wa || rec.telegram.length > m.tg, ms);
+    // The time to the first message out (the client's, else Diva's): the reply time, without the settle below.
+    const firstMs = rec.wa.length > m.wa || rec.telegram.length > m.tg ? Date.now() - t0 : null;
     let last = rec.wa.length + rec.telegram.length;
     for (;;) { await settle(quiet); const now = rec.wa.length + rec.telegram.length; if (now === last) break; last = now; }
-    return { ack, ...since(m) };
+    return { ack, firstMs, ...since(m) };
   }
 
   return {

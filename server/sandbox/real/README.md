@@ -278,3 +278,18 @@ A repeat tap carries the id of the message it sits under (`wamid.real-<n>`, the 
 month's quota came from the 10-minute copy of the portal's state (a client whose month filled in between was told "10 left"
 and then got Booster's true numbers as a second message) — the confirm reads the state fresh (the portal down: the cached copy, as before); a late repeat tap on "להתחיל"
 lost its buttons. `path.mjs` step 16 now opens the request through "בקשת עדכון" and fails unless the portal holds it.
+
+## Run again on the newest code, and the reply times on the real windows (task b4a6dc92, 27.12)
+
+```
+REAL_QUIET=on node sandbox/real/path.mjs --variant inside    # the client agent's real quiet windows (no quietMs) → out/path-inside-real-quiet.json + .md
+```
+`lizi.turn()` returns `firstMs`: from the inbound message to Lizi's first message out (the client's, else Diva's), without
+the settle after it. `path.mjs` writes it per step (the "תשובה" column); a step Booster starts (Diva's button) has none.
+
+27.12 (own DB `booster-test-b4a6` on 54820–54822, ports 3091–3095, Booster 59a668e, portal a651052 — the same as
+e7436606; Lizi 3788281): path inside 25/25, after 24/24, inside on the real windows 25/25; mismatch 54/54. The path is
+25 + 24 since def24b9 (step 16 became 16 / 16b / 16c). The matrix and buttons were not run again: none of the three
+codes changed since e7436606 (162/162, 1036 presses).
+`mismatch.mjs` reads `out/matrix/welcome.json`, which only a matrix run writes: in a fresh worktree run
+`matrix.mjs --rows none --out part-none` first (9 cells, ~2 min).

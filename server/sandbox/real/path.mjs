@@ -27,7 +27,9 @@ const unhandled = [];
 process.on('unhandledRejection', (e) => unhandled.push(String(e?.message ?? e)));
 
 const lizi = await startLizi();
-(await import('../../lib/client-mode/handler.js'))._setDepsForTest({ quietMs: 1500 });
+// REAL_QUIET=on: the client agent's real quiet windows (2 s / 6 s / 15 s / 30 s, 64bdb9c3) — for the reply times; default 1.5 s.
+const REAL_QUIET = process.env.REAL_QUIET === 'on';
+if (!REAL_QUIET) (await import('../../lib/client-mode/handler.js'))._setDepsForTest({ quietMs: 1500 });
 const sb = db();
 const q = (sql) => lizi.psql(`\\pset tuples_only on\n\\pset format unaligned\n${sql}`).trim();
 const tables = q(`select string_agg(quote_ident(relname), ',') from pg_stat_user_tables where schemaname='public' and n_live_tup=0 and relname not in ('businesses','business_profiles');`);
@@ -69,6 +71,7 @@ async function dbs() {
 
 // What Lizi sent since a mark, and the calls she made.
 const view = (r) => ({
+  firstMs: r.firstMs ?? null,
   wa: r.wa.filter((w) => w.method === 'POST').map((w) => ({ text: lizi.waText(w).slice(0, 400), buttons: lizi.waButtons(w).map((b) => `${b.id}|${b.title}`), template: w.body?.template?.name ?? null })),
   tg: r.tg.map((x) => String(x.body?.text ?? '').slice(0, 240)),
   calls: { portal: r.po.map((p) => `${p.method} ${p.path.split('?')[0]} ${p.status}`), booster: r.bo.map((b) => `${b.method} ${b.path.split('?')[0]} ${b.status}`) },
@@ -82,7 +85,7 @@ async function boosterStep(fn) {
   await lizi.settle(2500);
   return { booster: res, ...view(lizi.since(m)) };
 }
-const say = async (msg) => view(await lizi.turn(msg, { ms: 15000, quiet: 1500 }));
+const say = async (msg) => view(await lizi.turn(msg, { ms: REAL_QUIET ? 40000 : 15000, quiet: 1500 }));
 const tap = (id, title = '') => lizi.tap(id, title);
 const list = (id) => ({ type: 'interactive', interactive: { type: 'list_reply', list_reply: { id, title: '' } } });
 
@@ -205,11 +208,12 @@ for (const v of variant === 'both' ? ['inside', 'after'] : [variant]) {
 }
 await clearSeed().catch(() => null);
 fs.mkdirSync(OUT, { recursive: true });
-const summary = { at: new Date().toISOString(), commits: state.commits, steps: steps.length, fail: steps.filter((s) => s.problems.length).length, unhandled };
-fs.writeFileSync(path.join(OUT, `path-${variant}.json`), JSON.stringify({ summary, steps }, null, 2));
-const md = [`# מסלול שלם — ${summary.steps} צעדים · ❌ ${summary.fail}`, '', '| | מסלול | צעד | ליזי שלחה | בוסטר | פורטל | ליזי (x2_sessions) | בעיות |', '|---|---|---|---|---|---|---|---|',
-  ...steps.map((s) => `| ${s.problems.length ? '❌' : '✅'} | ${s.variant} | ${s.name} | ${s.wa.map((w) => w.text).join(' ‖ ').replace(/\n/g, ' ').replace(/\|/g, '/').slice(0, 160)} | ${s.after.booster?.status ?? '-'} | ${s.after.portal?.x_state_status ?? '-'} · קודים ${s.after.portal?.x_codes ?? 0} · בקשות ${s.after.portal?.requests ?? 0} | ${Object.keys(s.after.lizi ?? {}).filter((k) => /_at$/.test(k)).join(', ').slice(0, 120)} | ${s.problems.join(' · ').replace(/\|/g, '/')} |`)];
-fs.writeFileSync(path.join(OUT, `path-${variant}.md`), md.join('\n') + '\n');
-console.info(`\n${summary.steps - summary.fail}/${summary.steps} steps pass · unhandled: ${unhandled.length} → out/path-${variant}.json`);
+const tag = `${variant}${REAL_QUIET ? '-real-quiet' : ''}`;
+const summary = { at: new Date().toISOString(), commits: state.commits, realQuiet: REAL_QUIET, steps: steps.length, fail: steps.filter((s) => s.problems.length).length, unhandled };
+fs.writeFileSync(path.join(OUT, `path-${tag}.json`), JSON.stringify({ summary, steps }, null, 2));
+const md = [`# מסלול שלם — ${summary.steps} צעדים · ❌ ${summary.fail}`, '', '| | מסלול | צעד | תשובה (שנ\') | ליזי שלחה | בוסטר | פורטל | ליזי (x2_sessions) | בעיות |', '|---|---|---|---|---|---|---|---|---|',
+  ...steps.map((s) => `| ${s.problems.length ? '❌' : '✅'} | ${s.variant} | ${s.name} | ${s.firstMs != null ? (s.firstMs / 1000).toFixed(1) : '-'} | ${s.wa.map((w) => w.text).join(' ‖ ').replace(/\n/g, ' ').replace(/\|/g, '/').slice(0, 160)} | ${s.after.booster?.status ?? '-'} | ${s.after.portal?.x_state_status ?? '-'} · קודים ${s.after.portal?.x_codes ?? 0} · בקשות ${s.after.portal?.requests ?? 0} | ${Object.keys(s.after.lizi ?? {}).filter((k) => /_at$/.test(k)).join(', ').slice(0, 120)} | ${s.problems.join(' · ').replace(/\|/g, '/')} |`)];
+fs.writeFileSync(path.join(OUT, `path-${tag}.md`), md.join('\n') + '\n');
+console.info(`\n${summary.steps - summary.fail}/${summary.steps} steps pass · unhandled: ${unhandled.length} → out/path-${tag}.json`);
 await lizi.stop();
 process.exit(0);

@@ -58,12 +58,12 @@ async function load() {
     import('../lib/coexistence.js'), import('../lib/client-mode/eval.js'),
   ]);
   // Modules a branch that is not live yet may add (x2-taps / x2-paycheck: 36765f8c): wired when present.
-  const [taps, paycheck, followups, glitch, optout] = await Promise.all([
+  const [taps, paycheck, followups, glitch, optout, collect] = await Promise.all([
     import('../lib/client-mode/x2-taps.js').catch(() => null), import('../lib/client-mode/x2-paycheck.js').catch(() => null),
     import('../lib/client-mode/x2-followups.js').catch(() => null), import('../lib/client-mode/x2-glitch.js').catch(() => null),
-    import('../lib/client-mode/x2-optout.js').catch(() => null),
+    import('../lib/client-mode/x2-optout.js').catch(() => null), import('../lib/client-mode/x2-collect.js').catch(() => null),
   ]);
-  mods = { gate, x2, confirm, menus, sketch, choice, outbox, updates, handler, notify, shadow, playbook, coex, evalMod, taps, paycheck, followups, glitch, optout };
+  mods = { gate, x2, confirm, menus, sketch, choice, outbox, updates, handler, notify, shadow, playbook, coex, evalMod, taps, paycheck, followups, glitch, optout, collect };
   return mods;
 }
 
@@ -174,7 +174,20 @@ export async function createWorld({
     return { ok: true, questionId: `q-${crypto.randomUUID()}` };
   });
   const startAction = boosterCall('x2StartAction', () => ({ ok: true, data: {} }));
-  const sketchCall = boosterCall('sketchX2Lead', () => ({ ok: true }));
+  // Notes on the sketches before one was chosen: Booster refuses them (no_sketch_chosen). Chosen = a choice through Booster
+  // in this world, or the lead already past it (x2_revisions).
+  const sketchCall = boosterCall('sketchX2Lead', (args = {}) => {
+    if (args.action === 'choice') state.sketchChosen = true;
+    if (args.action === 'notes' && state.lead?.status === 'x2_sketches_sent' && !state.sketchChosen) return { ok: false, error: 'no_sketch_chosen' };
+    return { ok: true };
+  });
+  // The lead's materials in Booster (POST /api/bot/x2/materials): kept once by the message id, as Booster does.
+  const keptMaterials = new Set();
+  const materialsCall = boosterCall('materialsX2Lead', (args = {}) => {
+    const dup = keptMaterials.has(args.messageId);
+    keptMaterials.add(args.messageId);
+    return { ok: true, duplicate: dup };
+  });
   // Booster takes one choice per request; a second one is refused (already_chosen), as in its contract.
   const chosen = new Set();
   const sendChoice = boosterCall('sendX2RequestChoice', (args = {}) => {
@@ -248,7 +261,37 @@ export async function createWorld({
       async transcribe() { return state.transcript ?? null; },
     }),
   });
-  m.menus._setDepsForTest({ now: () => now, env, io: io('x2-menus'), fetchXState, lookupLead });
+  // A confirmed update list (x2-collect.js confirmList): live → one request in the portal (POST /bot/x/request; the same
+  // changes again join the open one, as the portal does), stage 3 → the lead's materials, 4–5 → the sketch notes.
+  const xRequests = [];
+  m.collect?._setDepsForTest({
+    question: questionLead, materials: materialsCall, sketch: sketchCall,
+    tools: {
+      async x_request(args = {}) {
+        portal.push({ fn: 'x_request', args });
+        if (fail.portal) return { ok: false, error: 'portal_down' };
+        if (state.xState?.status !== 'x2_live') return { ok: false, error: 'not_live' };
+        const same = xRequests.find((r) => JSON.stringify(r.changes) === JSON.stringify(args.changes));
+        if (same) return { ok: true, id: same.id, joined: true, over_quota: false, units: 1 };
+        const r = { id: `req-${xRequests.length + 1}`, changes: args.changes };
+        xRequests.push(r);
+        return { ok: true, id: r.id, joined: false, over_quota: false, units: 1 };
+      },
+    },
+  });
+  m.menus._setDepsForTest({
+    now: () => now, env, fetchXState, lookupLead,
+    // The chat's last update list, as the live io (x2-menus.js): without it "בקשת עדכון" opened no list here (task b4a6dc92).
+    io: io('x2-menus', {
+      async lastList(businessId, sessionId) {
+        const { LIST_TYPE } = await import('../lib/client-mode/x2-collect.js');
+        const { data } = await db.from('client_messages').select('*')
+          .eq('business_id', businessId).eq('session_id', sessionId).eq('direction', 'out').eq('message_type', LIST_TYPE)
+          .order('created_at', { ascending: false }).limit(1);
+        return data?.[0] ?? null;
+      },
+    }),
+  });
   m.taps?._setDepsForTest({
     now: () => now,
     io: io('x2-taps', {
@@ -384,7 +427,7 @@ export async function createWorld({
   }
 
   return {
-    say, msg, boosterEvent, settle, sent, notes, booster, portal, fail, state, db,
+    say, msg, boosterEvent, settle, sent, notes, booster, portal, fail, state, db, xRequests,
     // Lizi's own timers, when the branch has them (36765f8c: pay checks; 1a7e9a2a: pending confirms) — once, now
     async sweep() {
       await m.paycheck?.runPayChecks?.(now);
