@@ -63,6 +63,10 @@ let deps = {};
 export function _setDepsForTest(d) { deps = d ?? {}; stateCache.clear(); }
 
 const stateCache = new Map(); // phone → { at, portal } — the portal's state only
+// The portal's state moved for this phone: a message from Booster (a payment, the 5-update pack, a request's stage) or a
+// request Lizi opened. The next read goes to the portal (pack.mjs 27.12: "נשארו לכם 0" after the pack was paid and the
+// portal already had it, from the copy of the confirm before).
+export function forgetState(phone) { const p = normalizeIlPhone(phone); if (p) stateCache.delete(p); }
 
 // ── portal GET /bot/x/state?phone= → { lead_ref, state, updated_at } · 404 ──
 // The state Booster pushed for the personal area (PUT /bridge/x/state). null =

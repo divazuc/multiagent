@@ -54,6 +54,8 @@ Mocked, and why:
   (task 55476c78) — a local Morning on `127.0.0.1:3096` answers the document search in the real shape, and while it runs a
   swap point in the scratch clone only (put back at the end) lets `sweepX2Payments` read it on the local DB, through the
   real round (`/api/telegram/engine-check`) and the real `/api/bot/x2/pay-check`.
+  The 5-update pack: `pack.mjs` (task aa79bf29) — the same local Morning, a swap point in `x2-addon-pay.ts` (put back
+  at the end), and the pack row's payment page set to an `example.com` address for the run (put back to what it was).
 - **The bridge round** runs when a case asks (`seed.mjs` `syncPortal()`), not every 2 minutes by a cron. A "portal
   lags behind Booster" case is a change in Booster without a round.
 - **Booster's crons** (10-minute round, reminders) do not run by themselves.

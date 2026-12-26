@@ -329,6 +329,8 @@ export async function confirmList({ businessId, from, who, changes, sendTelegram
       res = await tools.x_request({ changes, mode: 'all' });
     } catch (e) { res = { ok: false, error: e.message }; }
     if (!res?.ok) return toDiva(res?.error === 'not_live' ? 'האתר עוד לא באוויר לפי הפורטל' : `והיא לא נפתחה בפורטל (${res?.error ?? 'לא ידוע'})`);
+    // The request counts from now: the next "מה המצב" reads the portal, not the copy of this confirm.
+    try { (deps.forgetState ?? (await import('./x2-menus.js')).forgetState)(from); } catch { /* expires by itself */ }
     const R = await import('./x2-requests.js');
     if (res.over_quota && !res.joined) {
       const left = R.quotaLeft(state.quota);
