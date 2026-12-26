@@ -2,17 +2,34 @@ import { supabase } from './supabase.js';
 import { recordSentMessageId } from './sent-ids.js';
 import { x2Outbound } from './client-mode/x2-texts.js';
 import { rememberQuestion } from './client-mode/x2-last-question.js';
+import { cachedBusinessRead } from './business-identity.js';
+import { addSendMs } from './client-mode/turn-memo.js';
+
+// The sending number and its token, kept a minute (business-identity.js, task 64bdb9c3): read before every send,
+// one after the other. A failed read is not kept (null → the env's number, as before).
+async function sendCreds(businessId) {
+  try {
+    return await cachedBusinessRead(supabase, `wa-creds:${businessId}`, async () => {
+      const { data, error } = await supabase.from('businesses')
+        .select('wa_phone_number_id, wa_access_token').eq('id', businessId).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    });
+  } catch { return null; }
+}
+
+// The time on Meta's side, for the one latency line per message (turn-memo.js).
+async function timedFetch(...args) {
+  const t = Date.now();
+  try { return await fetch(...args); } finally { addSendMs(Date.now() - t); }
+}
 
 const GRAPH_API = 'https://graph.facebook.com/v21.0';
 
 export async function sendWhatsAppMessage({ to, text, businessId }) {
   ({ text } = x2Outbound({ text })); // Lizi's rule for every message (x2-texts.js): no voice line
   try {
-    const { data: biz } = await supabase
-      .from('businesses')
-      .select('wa_phone_number_id, wa_access_token')
-      .eq('id', businessId)
-      .maybeSingle();
+    const biz = await sendCreds(businessId);
 
     const phoneNumberId = biz?.wa_phone_number_id ?? process.env.WHATSAPP_PHONE_NUMBER_ID;
     const token         = biz?.wa_access_token     ?? process.env.WHATSAPP_ACCESS_TOKEN;
@@ -22,7 +39,7 @@ export async function sendWhatsAppMessage({ to, text, businessId }) {
       return;
     }
 
-    const res = await fetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
+    const res = await timedFetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
       method: 'POST',
       headers: {
         Authorization:  `Bearer ${token}`,
@@ -55,11 +72,7 @@ export async function sendWhatsAppMessage({ to, text, businessId }) {
 // buttonPayloads: the payload each quick-reply button returns, by its index.
 export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', bodyParams = [], buttonPayloads = [], buttonParams = null, businessId }) {
   try {
-    const { data: biz } = await supabase
-      .from('businesses')
-      .select('wa_phone_number_id, wa_access_token')
-      .eq('id', businessId)
-      .maybeSingle();
+    const biz = await sendCreds(businessId);
 
     const phoneNumberId = biz?.wa_phone_number_id ?? process.env.WHATSAPP_PHONE_NUMBER_ID;
     const token         = biz?.wa_access_token     ?? process.env.WHATSAPP_ACCESS_TOKEN;
@@ -86,7 +99,7 @@ export async function sendWhatsAppTemplate({ to, templateName, langCode = 'he', 
     }));
     if (components.length) template.components = components;
 
-    const res = await fetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
+    const res = await timedFetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
       method: 'POST',
       headers: {
         Authorization:  `Bearer ${token}`,
@@ -121,11 +134,7 @@ export async function sendWhatsAppButtons({ to, text, buttons, businessId }) {
   ({ text, buttons } = x2Outbound({ text, buttons })); // no voice line, no "הכל עובד" / "הכל בסדר"
   if (!buttons?.length) return sendWhatsAppMessage({ to, text, businessId });
   try {
-    const { data: biz } = await supabase
-      .from('businesses')
-      .select('wa_phone_number_id, wa_access_token')
-      .eq('id', businessId)
-      .maybeSingle();
+    const biz = await sendCreds(businessId);
 
     const phoneNumberId = biz?.wa_phone_number_id ?? process.env.WHATSAPP_PHONE_NUMBER_ID;
     const token         = biz?.wa_access_token     ?? process.env.WHATSAPP_ACCESS_TOKEN;
@@ -135,7 +144,7 @@ export async function sendWhatsAppButtons({ to, text, buttons, businessId }) {
       return;
     }
 
-    const res = await fetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
+    const res = await timedFetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
       method: 'POST',
       headers: {
         Authorization:  `Bearer ${token}`,
@@ -187,11 +196,7 @@ export function listBody({ to, text, button, rows }) {
 export async function sendWhatsAppList({ to, text, button, rows, businessId }) {
   ({ text, buttons: rows } = x2Outbound({ text, buttons: rows }));
   try {
-    const { data: biz } = await supabase
-      .from('businesses')
-      .select('wa_phone_number_id, wa_access_token')
-      .eq('id', businessId)
-      .maybeSingle();
+    const biz = await sendCreds(businessId);
 
     const phoneNumberId = biz?.wa_phone_number_id ?? process.env.WHATSAPP_PHONE_NUMBER_ID;
     const token         = biz?.wa_access_token     ?? process.env.WHATSAPP_ACCESS_TOKEN;
@@ -201,7 +206,7 @@ export async function sendWhatsAppList({ to, text, button, rows, businessId }) {
       return;
     }
 
-    const res = await fetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
+    const res = await timedFetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
       method: 'POST',
       headers: {
         Authorization:  `Bearer ${token}`,
@@ -225,11 +230,7 @@ export async function sendWhatsAppList({ to, text, button, rows, businessId }) {
 // the button — Meta requires it in both. Allowed outside the 24-hour window.
 export async function sendWhatsAppAuthCode({ to, code, businessId, templateName = 'login_code', langCode = 'he' }) {
   try {
-    const { data: biz } = await supabase
-      .from('businesses')
-      .select('wa_phone_number_id, wa_access_token')
-      .eq('id', businessId)
-      .maybeSingle();
+    const biz = await sendCreds(businessId);
 
     const phoneNumberId = biz?.wa_phone_number_id ?? process.env.WHATSAPP_PHONE_NUMBER_ID;
     const token         = biz?.wa_access_token     ?? process.env.WHATSAPP_ACCESS_TOKEN;
@@ -239,7 +240,7 @@ export async function sendWhatsAppAuthCode({ to, code, businessId, templateName 
       return;
     }
 
-    const res = await fetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
+    const res = await timedFetch(`${GRAPH_API}/${phoneNumberId}/messages`, {
       method: 'POST',
       headers: {
         Authorization:  `Bearer ${token}`,

@@ -94,7 +94,7 @@ async function runBatch() {
   const part = flag('out') ?? `part-${rows[0]}`;
 
   const lizi = await startLizi();
-  // A client's free text waits 30 s of quiet before the client agent answers (handler.js QUIET_MS): 1.5 s here.
+  // A client's free text waits a quiet window before the client agent answers (handler.js: 6 s, 2 s for a fixed answer): 1.5 s here.
   (await import(pathToFileURL(path.join(LIZI_CODE, 'lib/client-mode/handler.js')).href))._setDepsForTest({ quietMs: 1500 });
   const q = (sql) => lizi.psql(`\\pset tuples_only on\n\\pset format unaligned\n${sql}`).trim();
   // Lizi's per-chat state = every table that was empty right after boot (the seeded config tables are kept).

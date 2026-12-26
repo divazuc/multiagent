@@ -1,14 +1,19 @@
 // Client-mode turn (spec 2026-11-05 §6.2, stage 3): what happens to a client's
 // message after the gate (gate.js) stored it in client_messages.
 //
-//   ~30s quiet window (spec assumption 6): every new message of the chat resets
-//   the timer, so a burst (text, photo, another line) gets ONE answer. Messages
-//   of the last 10 minutes since the bot last answered are one turn.
+//   A short quiet window by the message (task 64bdb9c3, 26.12; it was 30 s for every
+//   message): 2 s for a message with a fixed answer and no model (a greeting, "מה המצב",
+//   "נציג", the next charge / the refund date, "תפריט", a typed answer to the open
+//   question, a tap), 6 s for any other text, photo, file or voice note. Every new
+//   message of the chat resets the timer, so a burst gets ONE answer, at most 15 s after
+//   its first message — 30 s while the client sends materials, fixes or sketch notes
+//   (or any photo / file / voice note), where no part may be lost or answered apart.
+//   Messages of the last 10 minutes since the bot last answered are one turn.
 //   Then: the agent (agents/client.js) with the portal tools of this client,
 //   one WhatsApp reply, stored as an 'out' row with the request it was about
 //   (so a later quote of that reply attaches to the right request).
 //
-// Never throws to the caller. Timers live in memory: a restart inside the 30s
+// Never throws to the caller. Timers live in memory: a restart inside the window
 // drops that pending answer (the messages stay stored; Diva sees them).
 // Media (stage 4, media.js): the burst's photos, files and voice notes are
 // fetched and checked before the agent runs (a voice note is transcribed, so
@@ -19,15 +24,30 @@
 // examples in the playbook the agent gets.
 import { normalizeIlPhone } from '../booster-client.js';
 import { mediaLabel, prepareMedia, turnAttachments, pendingMedia } from './media.js';
+import { inHandling, outsideHandling, current, once, latencyLine } from './turn-memo.js';
 
-export const QUIET_MS = 30_000;
+// The quiet windows (ms), each can be set by its env var; the defaults need nothing set on Railway.
+export const QUIET_FAST_MS = 2_000;   // LIZI_QUIET_FAST_MS — a message with a fixed answer
+export const QUIET_MS = 6_000;        // LIZI_QUIET_MS — any other message
+export const QUIET_MAX_MS = 15_000;   // LIZI_QUIET_MAX_MS — the longest a burst waits from its first message
+export const QUIET_BATCH_MAX_MS = 30_000; // LIZI_QUIET_BATCH_MAX_MS — the same while materials / fixes / notes / media come in
+export function quietWindows(env = process.env) {
+  const n = (v, d) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
+  return {
+    fast: n(env.LIZI_QUIET_FAST_MS, QUIET_FAST_MS), normal: n(env.LIZI_QUIET_MS, QUIET_MS),
+    max: n(env.LIZI_QUIET_MAX_MS, QUIET_MAX_MS), batchMax: n(env.LIZI_QUIET_BATCH_MAX_MS, QUIET_BATCH_MAX_MS),
+  };
+}
+// The client's answer to these questions may come in several messages: never answered before the normal window.
+const BATCH_TYPES = new Set(['fix_question', 'sketch_notes_question', 'sketch_direction_question', 'x2_materials_ask']);
+const MEDIA_TYPES = new Set(['image', 'document', 'video', 'audio', 'sticker']);
 export const BURST_WINDOW_MS = 10 * 60 * 1000;
 export const HISTORY_ROWS = 30;
 // A client who asked for Diva (decisions 06.11 §3): Lizi stays quiet until Diva
 // answers (her own reply re-arms the usual standdown from then), at most a week.
 export const WANTS_DIVA_MINUTES = 7 * 24 * 60;
 
-const pending = new Map(); // `${businessId}:${from}` → { timer, running, again, contact, quotedWaId }
+const pending = new Map(); // `${businessId}:${from}` → { timer, running, again, contact, quotedWaId, firstAt, lastAt, fast, batch, timing }
 
 // ── seams ────────────────────────────────────────────────────────────────────
 let db = null;
@@ -117,35 +137,122 @@ async function getDb() {
 
 // ── the quiet window ─────────────────────────────────────────────────────────
 
+// Which window a message gets (called by the gate, gate.js handleClientMessage): 'fast' for a message with a fixed
+// answer and no model — on the express business only, as the fixed answers in answerTurn — 'normal' for anything else.
+export async function quietKind({ businessId, from, message }) {
+  try {
+    if (!(process.env.LIZI_X2 === 'on' && businessId === process.env.LIZI_X2_BUSINESS_ID)) return 'normal';
+    if (message?.type === 'interactive' || message?.type === 'button') return 'fast';
+    if (message?.type !== 'text') return 'normal';
+    const t = String(message?.text?.body ?? '');
+    if (!t.trim()) return 'normal';
+    if (GREETING_ONLY.test(t) || STATUS_Q.test(t) || NEXT_CHARGE_ASK.test(t)) return 'fast';
+    if ((await import('./x2-entry.js')).asksForDiva(t)) return 'fast';
+    if ((await import('./x2-menus.js')).wantsMenu(t)) return 'fast';
+    if (!CANCEL_WISH.test(t) && !REFUND_SUM.test(t) && (await import('./x2-cancel.js')).asksAboutRefund(t)) return 'fast';
+    const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
+    const q = lq.openQuestionOf(businessId, from);
+    if (q?.kind === 'buttons' && lq.answeredByText(q, t, (await import('./guards.js')).isPlainYes)) return 'fast';
+    return 'normal';
+  } catch { return 'normal'; }
+}
+
 // Called by the gate for every stored client message (not stood down).
-export function scheduleClientReply({ businessId, from, message, contact }, quietMs = deps.quietMs ?? QUIET_MS) {
+// quietMs (tests): one fixed window for every message, as before.
+const newBurst = (at) => ({ firstAt: at, lastAt: at, fast: true, batch: false, timing: null, lastTiming: null });
+export function scheduleClientReply({ businessId, from, message, contact, quiet = 'normal', timing = null }, quietMs = deps.quietMs ?? null) {
   const key = `${businessId}:${from}`;
-  const p = pending.get(key) ?? { timer: null, running: false, again: false };
+  const p = pending.get(key) ?? { timer: null, running: false, again: false, burst: null, next: null };
   p.contact = contact;
   if (message?.context?.id) p.quotedWaId = message.context.id;
+  const at = Date.now();
+  // A message while the answer is being built belongs to the next burst (one answer to it after this one).
+  const b = p.running ? (p.next ??= newBurst(at)) : (p.burst ??= newBurst(at));
+  b.lastAt = at;
+  b.fast = b.fast && quiet === 'fast';
+  if (MEDIA_TYPES.has(message?.type)) b.batch = true;
+  b.timing ??= timing; // the first message of the burst: the total runs from it
+  b.lastTiming = timing ?? b.lastTiming;
   clearTimeout(p.timer);
   pending.set(key, p);
   if (p.running) { p.again = true; return; }
-  p.timer = setTimeout(() => fire(key, businessId, from), quietMs);
+  arm(key, businessId, from, quietMs);
+}
+
+function dueIn(b, quietMs, now = Date.now()) {
+  if (quietMs != null) return Math.max(0, b.lastAt + quietMs - now);
+  const w = quietWindows();
+  const quiet = b.fast && !b.batch ? w.fast : w.normal;
+  const due = Math.min(b.lastAt + quiet, b.firstAt + (b.batch ? w.batchMax : w.max));
+  return Math.max(0, due - now);
+}
+
+function arm(key, businessId, from, quietMs) {
+  const p = pending.get(key);
+  // The turn is a handling of its own (turn-memo.js): never the one of the message that set the timer.
+  p.timer = outsideHandling(() => setTimeout(() => fire(key, businessId, from, quietMs), dueIn(p.burst, quietMs)));
   p.timer.unref?.();
 }
 
-async function fire(key, businessId, from) {
+// After the turn read the chat: an answer to a question whose answer may come in several messages (materials, fixes,
+// sketch notes, the direction) waits the normal window since the last message, up to the longer cap.
+function holdFor(b, quietMs) {
+  return (rows) => {
+    if (quietMs != null || !b || b.batch) return false;
+    const lastOut = rows.filter((r) => r.direction === 'out').at(-1);
+    if (!BATCH_TYPES.has(lastOut?.message_type)) return false;
+    b.batch = true;
+    return dueIn(b, quietMs) > 0;
+  };
+}
+
+async function fire(key, businessId, from, quietMs) {
   const p = pending.get(key);
-  if (!p) return;
+  if (!p?.burst) return;
   p.running = true;
   p.again = false;
-  const { contact, quotedWaId } = p;
+  const { contact, quotedWaId, burst: b } = p;
   p.quotedWaId = null;
-  try {
-    await answerTurn({ businessId, from, contact, quotedWaId });
-  } catch (e) {
-    console.error('[client-mode] turn failed:', e.message);
-  }
+  const firedAt = Date.now();
+  let held = false;
+  const type = b.lastTiming?.type ?? b.timing?.type ?? null;
+  await inHandling(async () => {
+    try {
+      held = (await answerTurn({ businessId, from, contact, quotedWaId, hold: holdFor(b, quietMs) })) === HOLD;
+    } catch (e) {
+      console.error('[client-mode] turn failed:', e.message);
+    }
+    // One latency line per answered burst (turn-memo.js): no phone, no name, no content.
+    if (!held && b.timing?.receivedAt) {
+      const h = current();
+      const done = Date.now();
+      const last = b.lastTiming ?? b.timing;
+      const gateMs = last.gateMs ?? null;
+      console.log(latencyLine({
+        path: 'turn', type, metaMs: last.metaMs, gateMs, waitMs: firedAt - (last.receivedAt + (gateMs ?? 0)),
+        prepMs: done - firedAt - h.sendMs, sendMs: h.sendMs, totalMs: done - b.timing.receivedAt,
+      }));
+    }
+  }, { type });
   p.running = false;
-  if (p.again) scheduleClientReply({ businessId, from, contact: p.contact });
+  if (held) {
+    // Not answered yet: the same burst waits on, with what came meanwhile.
+    p.quotedWaId ??= quotedWaId;
+    if (p.next) {
+      Object.assign(b, { lastAt: p.next.lastAt, fast: b.fast && p.next.fast, batch: true, lastTiming: p.next.lastTiming ?? b.lastTiming });
+      p.next = null;
+    }
+    p.again = false;
+    arm(key, businessId, from, quietMs);
+    return;
+  }
+  p.burst = p.next;
+  p.next = null;
+  if (p.burst) arm(key, businessId, from, quietMs);
   else pending.delete(key);
 }
+
+export const HOLD = Symbol('hold');
 
 // ── one turn ─────────────────────────────────────────────────────────────────
 
@@ -176,8 +283,11 @@ async function expressKnown(from) {
 // A question about where things stand — short, about the sketches / the site / readiness / time.
 const STATUS_Q = /^(?:היי,?\s*|שלום,?\s*)?(?:מתי|מה עם|מה קורה עם|מה המצב|כמה זמן)[^\n]{0,40}(?:סקיצ|אתר|מוכנ|מוכן|יגיע|מצב)|^(?:היי,?\s*)?מה המצב\??$/;
 
-// The express state from Booster and its stage (1–6); unknown → null.
-async function expressStatus(from) {
+// The express state from Booster and its stage (1–6); unknown → null. Once per turn (turn-memo.js).
+function expressStatus(from) {
+  return once(`express-status:${from}`, () => readExpressStatus(from));
+}
+async function readExpressStatus(from) {
   try {
     const menus = deps.menus ?? await import('./x2-menus.js');
     const state = await menus.expressState(from);
@@ -252,14 +362,20 @@ export async function afterHandoff({ businessId, from, message }, { sendTelegram
   return true;
 }
 
-export async function answerTurn({ businessId, from, contact, quotedWaId = null }, now = Date.now()) {
+export async function answerTurn({ businessId, from, contact, quotedWaId = null, hold = null }, now = Date.now()) {
   const store = await getDb();
+  // In parallel with the chat (turn-memo.js, once in this turn): whether Diva is in the chat, and on the express
+  // business the client's express state (the portal and Booster), which most fixed answers below need.
+  const isStoodDown = deps.standdown ?? (await import('../coexistence.js')).standdownActive;
+  const stoodDownP = Promise.resolve().then(() => isStoodDown(from, { businessId }));
+  stoodDownP.catch(() => {});
+  if (current() && process.env.LIZI_X2 === 'on' && businessId === process.env.LIZI_X2_BUSINESS_ID) expressStatus(from);
   const rows = await store.recentRows(businessId, from);
+  if (hold?.(rows)) return HOLD;
   const { burst, history } = splitTurn(rows, now);
   if (!burst.length) return null;
 
-  const isStoodDown = deps.standdown ?? (await import('../coexistence.js')).standdownActive;
-  if (await isStoodDown(from, { businessId })) return null; // Diva took over meanwhile
+  if (await stoodDownP) return null; // Diva took over meanwhile
 
   // Before the agent reads the burst: check and transcribe its media (saved on the rows).
   const saveMedia = store.saveMedia?.bind(store);

@@ -18,6 +18,7 @@
 // comes from Booster's data, so it goes out at once, also in the shadow week.
 import { signBotRequest, PORTAL_TIMEOUT_MS } from './gate.js';
 import { normalizeIlPhone } from '../booster-client.js';
+import { once, prefetch, leadKey, xStateKey } from './turn-memo.js';
 import {
   menuText, MENU_BUTTON, MENU_PREPAID, MENU_PAID, MENU_MATERIALS, MENU_BILLING, MENU_BUTTONS,
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_ASK, X2_MATERIALS_PROMPT, X2_UPDATE_ASK,
@@ -61,7 +62,7 @@ export function isUnclear(text) {
 let deps = {};
 export function _setDepsForTest(d) { deps = d ?? {}; stateCache.clear(); }
 
-const stateCache = new Map(); // phone → { at, state }
+const stateCache = new Map(); // phone → { at, portal } — the portal's state only
 
 // ── portal GET /bot/x/state?phone= → { lead_ref, state, updated_at } · 404 ──
 // The state Booster pushed for the personal area (PUT /bridge/x/state). null =
@@ -82,9 +83,15 @@ export async function fetchXState(phone, { fetchFn = fetch, env = process.env } 
   return state && typeof state === 'object' && typeof state.status === 'string' ? state : null;
 }
 
+// Booster's lead once per handling of a message (turn-memo.js), shared with the gate's own read.
+async function leadOnce(from) {
+  const lookupLead = deps.lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone;
+  return once(leadKey(normalizeIlPhone(from)), () => lookupLead(from));
+}
+
 async function boosterState(from) {
   try {
-    const lead = await (deps.lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
+    const lead = await leadOnce(from);
     const { payingLead } = await import('./x2-entry.js');
     if (!payingLead(lead)) return null;
     return { status: lead.status, paid_at: lead.paidAt ?? null, business_name: lead.business ?? null, source: 'booster' };
@@ -104,22 +111,39 @@ async function newerFromBooster(from, state) {
   return state;
 }
 
+// The portal's state is kept 10 minutes (as before); Booster's status is never kept between messages (task 64bdb9c3):
+// it is read for every message, once in its handling and in parallel with the portal (turn-memo.js), so after a
+// payment or an approval the next message is answered by the new status.
 export async function expressState(from, now = Date.now()) {
   const phone = normalizeIlPhone(from);
   if (!phone) return null;
+  const withBooster = Boolean(deps.lookupLead || !deps.fetchXState);
+  if (withBooster) prefetch(leadKey(phone), async () => (deps.lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from));
   const hit = stateCache.get(phone);
-  if (hit && now - hit.at < STATE_CACHE_MS) return hit.state;
-  let state = await (deps.fetchXState ?? fetchXState)(phone);
+  let portal;
+  if (hit && now - hit.at < STATE_CACHE_MS) portal = hit.portal;
+  else {
+    portal = await once(xStateKey(phone), () => (deps.fetchXState ?? fetchXState)(phone));
+    stateCache.set(phone, { at: now, portal });
+    if (stateCache.size > 5000) stateCache.delete(stateCache.keys().next().value);
+  }
   // The portal has no state for this phone while Booster has it as a paying client (a payment marked by hand, 24.12
   // 14:58): the state is Booster's status, marked source 'booster' — every menu works, and a fact only the portal's
   // state holds (the next charge, the refund date) goes to Diva as an unknown.
-  if (!state) state = await boosterState(from);
+  if (!portal) return boosterState(from);
   // The portal lags behind Booster (no bridge round yet, mismatch 24.12 lag-sketches-live: stage 4 told, Booster at 6):
   // Booster's later stage wins; the portal's other facts stay.
-  else if (deps.lookupLead || !deps.fetchXState) state = await newerFromBooster(from, state);
-  stateCache.set(phone, { at: now, state });
-  if (stateCache.size > 5000) stateCache.delete(stateCache.keys().next().value);
-  return state;
+  return withBooster ? newerFromBooster(from, portal) : portal;
+}
+
+// The portal's express state for this phone, started early by the gate (turn-memo.js): the same read expressState
+// makes, in parallel with the gate's other reads. Only the portal call itself; nothing is kept beyond the handling.
+export function prefetchState(from) {
+  const phone = normalizeIlPhone(from);
+  if (!phone || !menusOn()) return;
+  const hit = stateCache.get(phone);
+  if (hit && (deps.now?.() ?? Date.now()) - hit.at < STATE_CACHE_MS) return; // expressState answers from its own cache
+  prefetch(xStateKey(phone), () => (deps.fetchXState ?? fetchXState)(phone));
 }
 
 // ── before payment (called from x2-entry.js) ────────────────────────────────
@@ -135,7 +159,8 @@ export async function handlePrepaidMenu({ businessId, from, text, tap, who, name
   if (tap === 'x2m:status') {
     let lead = null;
     try {
-      lead = await (lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone)(from);
+      const read = lookupLead ?? (await import('../booster-client.js')).lookupBoosterLeadByPhone;
+      lead = await once(leadKey(normalizeIlPhone(from)), () => read(from));
     } catch (e) { console.error('[x2-menus] lead lookup failed:', e.message); }
     if (!lead || !stageOf(lead.status) || stageOf(lead.status) > 2) {
       await out.sendButtons({ to: from, text: X2_UNKNOWN_MSG, buttons: X2_UNKNOWN_BUTTONS, businessId });

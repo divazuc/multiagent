@@ -184,10 +184,11 @@ app.get('/wa-inbound', (req, res) => {
 // Studio's direct {message, session_id} format stays synchronous — the UI
 // reads the reply from the HTTP response.
 // Never throws: any failure means "not claimed", and the leads path runs.
-async function clientGate(value) {
+async function clientGate(value, receivedAt = Date.now()) {
   try {
     const { routeClientMessage } = await import('./lib/client-mode/gate.js');
     return await routeClientMessage({
+      receivedAt, // the webhook's arrival, for the gate's one latency line per message
       phoneNumberId: value?.metadata?.phone_number_id,
       from: value?.messages?.[0]?.from,
       message: value?.messages?.[0],
@@ -200,6 +201,7 @@ async function clientGate(value) {
 }
 
 app.post('/wa-inbound', async (req, res) => {
+  const receivedAt = Date.now();
   if (req.body?.object === 'whatsapp_business_account') {
     if (!verifyMetaSignature(req)) {
       return res.status(403).json({ status: 'error', message: 'invalid signature' });
@@ -252,7 +254,7 @@ app.post('/wa-inbound', async (req, res) => {
           { phoneNumberId: value?.metadata?.phone_number_id })) return;
         // Client gate (lib/client-mode/gate.js): a known client's photo or
         // voice note belongs to client mode, not to the generic fallback.
-        if (await clientGate(value)) return;
+        if (await clientGate(value, receivedAt)) return;
         sendUnsupportedFallback(value).catch(() => {});
       })().catch(e => console.error('[wa-inbound] unsupported handling failed:', e.message));
       return;
@@ -284,7 +286,7 @@ app.post('/wa-inbound', async (req, res) => {
 
     // Client gate — off unless business_profiles.client_mode_enabled; fails
     // soft to the leads pipeline (lib/client-mode/gate.js).
-    if (await clientGate(value)) return;
+    if (await clientGate(value, receivedAt)) return;
 
     runAgentPipeline(req.body).catch(e => console.error('[wa-inbound] async pipeline failed:', e));
     return;

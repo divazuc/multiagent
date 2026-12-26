@@ -109,7 +109,7 @@ if (foreignLeads.length || others.clients.length || others.contacts.length) {
   // The gate keeps "not a contact" one minute (the new number above). Moving the clock instead made the real portal
   // refuse the signed lookup (401, a timestamp from the future) — the cache is cleared, as a minute would.
   await lizi.clearGateCache();
-  // A client's free text waits for 30 s of quiet before the client agent answers (handler.js QUIET_MS).
+  // A client's free text waits a quiet window (handler.js: 6 s, 2 s for a fixed answer) before the client agent answers.
   const t = await lizi.turn(lizi.text('היי'), { ms: 50000 });
   const paths = [...t.po.map((p) => `portal ${p.path.split('?')[0]} ${p.status}`), ...t.bo.map((b) => `booster ${b.path.split('?')[0]} ${b.status}`)];
   check('paid client "היי": Lizi read the real portal (lookup found the client)', t.po.some((p) => p.path === '/bot/lookup' && p.status === 200), paths.join(', '));
