@@ -100,7 +100,7 @@ const WHY_ONLY = /^\s*(?:רגע[\s,]*)?(?:אבל\s+)?למה(?:\s+(?:בדיוק|�
 async function openQuestion(businessId, from, message) {
   try {
     const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
-    const q = lq.openQuestionOf(businessId, from);
+    const q = await questionOf(businessId, from, 'openQuestionOf');
     if (!q || q.kind !== 'buttons') return null;
     if (message && lq.answeredByText(q, message, (await import('./guards.js')).isPlainYes)) { q.answered = true; return null; }
     return q;
@@ -287,16 +287,31 @@ const rowText = (r) => {
 
 // The rows of this turn: the client's messages after the bot's last answer, and the ones still waiting for a turn
 // (`waiting`: their WhatsApp ids, stored before that answer while it was being built), inside the burst window.
-// Everything else up to the last answer is history.
+// Everything before them is history. A late message is read as the client wrote it: `seen` is the chat as it was then
+// (the answers after it are not in it, nor in the history), and `lateAt` its time — a question sent after it was not
+// seen, so the message never answers it (never a "כן" to a question the client had not read).
 export function splitTurn(rows, now = Date.now(), waiting = null) {
   let lastOut = -1;
   rows.forEach((r, i) => { if (r.direction === 'out') lastOut = i; });
-  const late = (r, i) => i <= lastOut && r.wa_message_id && waiting?.has(r.wa_message_id);
-  const after = rows.filter((r, i) => (i > lastOut || late(r, i)) && r.direction === 'in' && r.handled === 'client_mode');
-  const burst = after.filter((r) => now - new Date(r.created_at).getTime() <= BURST_WINDOW_MS);
-  const history = rows.slice(0, lastOut + 1).filter((r, i) => !(late(r, i) && burst.includes(r)))
-    .map((r) => ({ role: r.direction === 'out' ? 'assistant' : 'user', content: rowText(r) }));
-  return { burst, history };
+  const isLate = (r, i) => i <= lastOut && !!r.wa_message_id && !!waiting?.has(r.wa_message_id);
+  const inWindow = (r) => now - new Date(r.created_at).getTime() <= BURST_WINDOW_MS;
+  const first = rows.findIndex((r, i) => isLate(r, i) && r.direction === 'in' && r.handled === 'client_mode' && inWindow(r));
+  const cut = first >= 0 ? first : lastOut + 1;
+  const burst = rows.filter((r, i) => (i > lastOut || (first >= 0 && i >= first && isLate(r, i)))
+    && r.direction === 'in' && r.handled === 'client_mode' && inWindow(r));
+  const seen = first >= 0 ? [...rows.slice(0, first), ...burst] : rows;
+  const history = rows.slice(0, cut).map((r) => ({ role: r.direction === 'out' ? 'assistant' : 'user', content: rowText(r) }));
+  return { burst, history, seen, lateAt: first >= 0 ? new Date(rows[first].created_at).getTime() : null };
+}
+
+// The chat's last question with buttons (x2-last-question.js), as the client of this turn saw it: one sent after the
+// late message of the turn (splitTurn lateAt) is none.
+const lateTurns = new Map(); // `${businessId}:${from}` → lateAt, while that turn runs
+async function questionOf(businessId, from, which) {
+  const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
+  const q = lq[which]?.(businessId, from);
+  const lateAt = lateTurns.get(`${businessId}:${from}`);
+  return q && lateAt != null && q.at > lateAt ? null : q;
 }
 
 async function expressKnown(from) {
@@ -399,10 +414,20 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
   const rows = await store.recentRows(businessId, from);
   if (hold?.(rows)) return HOLD;
   const key = `${businessId}:${from}`;
-  const { burst, history } = splitTurn(rows, now, unreadOf(key, now));
+  const { burst, history, seen, lateAt } = splitTurn(rows, now, unreadOf(key, now));
   // Every message this turn read is taken: answered here, never again (its id leaves the waiting list).
   markRead(key, rows.filter((r) => r.direction === 'in' && r.wa_message_id).map((r) => r.wa_message_id));
   if (!burst.length) return null;
+  if (lateAt == null) return turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP, isStoodDown, rows, burst, history }, now);
+  lateTurns.set(key, lateAt);
+  try {
+    return await turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP, isStoodDown, rows: seen, burst, history }, now);
+  } finally {
+    lateTurns.delete(key);
+  }
+}
+
+async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP, isStoodDown, rows, burst, history }, now) {
 
   if (await stoodDownP) return null; // Diva took over meanwhile
 
@@ -594,7 +619,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
       // בקשות פתוחות" from the agent. A bare "continue" is the site's status here too — not under the cancel question,
       // whose "להמשיך עם האתר" keeps the site (the agent's approved line).
       || x2Biz && clients.length === 1 && CONTINUE_ONLY.test(message)
-        && !(deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from)?.ids?.has('x2x:no'))
+        && !(await questionOf(businessId, from, 'lastQuestionOf'))?.ids?.has('x2x:no'))
     && (status ??= await expressStatus(from))) {
     // "שאלון", "לשלם", "להמשיך" from a client who already paid (a91d5c37): the site's status, never the questionnaire.
     reply = x2Texts.paidStatusText(status.state, { business: contact?.booster?.business ?? clients[0]?.client_name ?? null, now });
@@ -609,7 +634,7 @@ export async function answerTurn({ businessId, from, contact, quotedWaId = null,
     const { normalizePlaybook } = await import('./playbook.js');
     // "כן, לבטל" under the cancel / refund question (path 24.12): no portal client to record the cancel on — nothing is
     // recorded and no refund is promised (fail closed); Diva gets the cancel itself, not a bare "כן, לבטל".
-    const lastQ = (deps.lastQuestion ?? await import('./x2-last-question.js')).lastQuestionOf?.(businessId, from);
+    const lastQ = (await questionOf(businessId, from, 'lastQuestionOf'));
     const C = await import('./x2-cancel.js');
     const cancelYes = lastQ?.ids?.has('x2x:yes') && C.confirmsRefund(message);
     // The portal knows the client by phone (x_state, task 31c2d903): the cancel after "כן" and the add-on's price and
