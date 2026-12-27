@@ -160,12 +160,16 @@ async function fullPath(v) {
   await step('13. דיוה מסמנת "האתר מוכן" → "האתר מוכן"', () => boosterStep(() => action('site_ready', { url: 'https://pwtest-site.example.com' })), { paid: true, expect: has(/מוכן/, 'לא נשלח "האתר מוכן"') });
   await round(); await resetMemory();
   await step('14. "כן, להעלות"', () => say(tap('x2w:up', 'כן, להעלות')), { paid: true });
-  // "באוויר": Booster's own flow (the domain step) leaves x2_live; here the status, then a round.
-  await setLead({ status: 'x2_live', ...(v === 'after' ? { paid_at: days(40) } : {}) });
+  // "באוויר": Booster's own flow (the domain step) leaves x2_live and its lead_events row (lib/express/leads.ts; x2-lizi-events.ts
+  // reads it); here the status and that row, then a round. Without the row (until 27.12) the portal's last stage after a
+  // cancel stayed "בניית האתר" (x2-portal-state.ts lastStageOf), and "היי" after the cancel was told stage 5.
+  // After 30 days: both of Booster's dates move back BEFORE the round (first_payment_at wins over paid_at in lead-view.ts),
+  // so Booster computes the refund date itself and pushes the state the portal really gets. Until 27.12 the portal's x_state
+  // was written here by hand ($.paid_at, a field Booster never pushes) — it hid that Lizi read only paid_at (fixed in 185d982).
+  const firstPaid = v === 'after' ? (await sb.select('leads', `select=first_payment_at&id=eq.${leadId}`))[0]?.first_payment_at : null;
+  await setLead({ status: 'x2_live', ...(v === 'after' ? { paid_at: days(40), ...(firstPaid ? { first_payment_at: days(40) } : {}) } : {}) });
+  await retry(() => sb.insert('lead_events', { lead_id: leadId, from_status: 'x2_building', to_status: 'x2_live', meta: { pwtest: 'path.mjs live' } }));
   await round();
-  // After 30 days: the portal's own dates too (its x_state keeps the refund date it computed at the payment; the round
-  // does not move it) — otherwise the portal still says "inside the 30 days" and Lizi rightly follows it.
-  if (v === 'after') d1(`UPDATE x_state SET state = json_set(state, '$.paid_at', '${days(40)}', '$.refund_until', '${days(10)}')`);
   await resetMemory();
   // Diva 23.12 22:06–22:10 (decisions.md): an old button with no open question → the main menu when the site is live
   // (the site's stage only before it); "היי" with no open question follows the same rule (1512fd53, decisions.md).

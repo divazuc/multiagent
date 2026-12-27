@@ -12,6 +12,7 @@
 //
 //   node sandbox/real/cancel.mjs [--cases button-inside,button-after,morning-inside,morning-after,hand]
 //   → out/cancel-<case>.json + .md, written after each case
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { HERE, URLS, readState } from './config.mjs';
@@ -27,7 +28,7 @@ const PAY_URL = /express\/pay|\/pay\b|pay-token|morning|greeninvoice|לתשלו�
 const state = readState();
 if (!state?.pids?.booster) { console.info('real environment is not up — node sandbox/real/up.mjs'); process.exit(1); }
 const { startLizi } = await import('./lizi.mjs');
-const { clearSeed, seedLead, syncPortal, db } = await import('./seed.mjs');
+const { clearSeed, seedLead, syncPortal, db, TAG } = await import('./seed.mjs');
 const { d1 } = await import('./d1.mjs');
 const unhandled = [];
 process.on('unhandledRejection', (e) => unhandled.push(String(e?.message ?? e)));
@@ -197,6 +198,7 @@ async function runCase(c) {
   await step('5b. הפורטל יודע על הביטול', async () => ({ wa: [], tg: [], calls: { portal: [], booster: [] }, errors: [] }), { noAnswerOk: true,
     expect: (s) => [...(s.after.portal?.x_status === (refund ? 'x2_refund' : 'x2_cancelled') ? [] : [`בפורטל עדיין ${s.after.portal?.x_status}`]),
       ...(r6?.ok === false ? [`סבב הגשר של בוסטר נכשל: ${r6.error}`] : [])] });
+  await step('5c. לקוח אחר, פעיל: הפורטל ממשיך להתעדכן אחרי הביטול', otherClient, { noAnswerOk: true, expect: (s) => s.other?.problems ?? ['harness: no result'] });
   await step('6. סבב גשר שני', () => boosterStep(round, 6000), { noAnswerOk: true, expect: both(none, (s) => (s.after.cancelEvents.filter((e) => /→x2_(refund|cancelled)/.test(e)).length === 1 ? [] : [`מעברי ביטול בבוסטר: ${s.after.cancelEvents.join(', ')}`])) });
   await resetMemory();
   await step('7. דיוה מסמנת "ההחזר בוצע"', () => boosterStep(() => action('cancel_refund_done')), refund
@@ -209,6 +211,45 @@ async function runCase(c) {
   await round(); await resetMemory();
   await step('11. אחרי הביטול, "היי"', () => say(lizi.text('היי')), { expect: (s) => (s.wa.some((w) => /נעים מאוד/.test(w.text)) ? ['קיבל שוב את הודעת הפתיחה'] : []) });
   return finish(c, pre);
+}
+
+// Booster 20104bc (27.12): one lead in a notice status (a refund or a cancel) stopped every client's portal state — the round
+// read lead_events.created_at (the column is `at`) and returned before any PUT. While this case's lead is in its notice
+// status: another express client, live (on Diva's own phone — the portal keys x_state by the lead), joins the bridge round,
+// then moves (x2_building → x2_live) and a second round must push the move. Then he is removed from Booster and from the
+// local portal (its x_state row and Booster's sent mark), so Lizi's phone lookup reads this case's lead again.
+async function otherClient() {
+  const sb = db();
+  const xs = (ref) => d1(`SELECT json_extract(state,'$.status') AS status, updated_at FROM x_state WHERE lead_ref='${ref}'`)[0] ?? null;
+  const problems = [];
+  const a = (await retry(() => sb.select('leads', `select=status&id=eq.${leadId}`)))[0]?.status;
+  if (!['x2_refund', 'x2_cancelled'].includes(a)) problems.push(`הליד של המקרה ב-${a}, ולא בסטטוס הודעה — הבדיקה לא בודקת את הליקוי`);
+  const other = await retry(() => sb.insert('leads', {
+    client_ref: `x2:${TAG}:other-${crypto.randomUUID()}`, track: 'express2', source: 'express2_whatsapp', status: 'x2_building',
+    name: 'PWTEST lizi-real other', phone: '0528250088', email: 'other-pwtest@example.com', package_id: 'x2_landing',
+    questionnaire: { businessName: 'PWTEST other' }, required_missing: [],
+    paid_at: ago(5), first_payment_at: ago(5), payment_settled: true, created_at: ago(60),
+  }));
+  try {
+    const r1 = await retry(() => syncPortal({ leadIds: [leadId, other.id] }));
+    const s1 = xs(other.id);
+    if (r1.body?.area?.ok === false) problems.push(`סבב הגשר נכשל: ${r1.body.area.error}`);
+    if (s1?.status !== 'x2_building') problems.push(`הלקוח האחר בפורטל: ${s1?.status ?? 'אין מצב'} (צריך x2_building)`);
+    await retry(() => sb.update('leads', `id=eq.${other.id}`, { status: 'x2_live' }));
+    await new Promise((r) => setTimeout(r, 1100)); // updated_at is in seconds
+    const r2 = await retry(() => syncPortal({ leadIds: [leadId, other.id] }));
+    const s2 = xs(other.id);
+    if (r2.body?.area?.ok === false) problems.push(`סבב הגשר השני נכשל: ${r2.body.area.error}`);
+    if (s2?.status !== 'x2_live') problems.push(`אחרי המעבר, הלקוח האחר בפורטל: ${s2?.status ?? 'אין מצב'} (צריך x2_live)`);
+    else if (!(Number(s2.updated_at) > Number(s1?.updated_at ?? 0))) problems.push('המצב של הלקוח האחר לא התעדכן');
+    const sa = xs(leadId);
+    if (sa?.status !== a) problems.push(`הליד של המקרה בפורטל: ${sa?.status ?? 'אין מצב'} (בבוסטר ${a})`);
+    return { wa: [], tg: [], calls: { portal: [], booster: [] }, errors: [], other: { problems, leadStatus: a, first: s1, second: s2, area: [r1.body?.area ?? null, r2.body?.area ?? null] } };
+  } finally {
+    await retry(() => sb.remove('portal_bridge_sent', `key=eq.x2state:${other.id}`)).catch(() => null);
+    await retry(() => sb.remove('leads', `id=eq.${other.id}`)).catch(() => null);
+    d1(`DELETE FROM x_state WHERE lead_ref='${other.id}'`);
+  }
 }
 
 function finish(c, pre) {

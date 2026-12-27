@@ -33,8 +33,13 @@ const EMPTY = q(`select string_agg(quote_ident(relname), ',') from pg_stat_user_
 let leadId = null, projectId = null, cardId = null;
 const retry = (fn) => fn().catch((e) => (/fetch failed/.test(e.message) ? new Promise((r) => setTimeout(r, 1000)).then(fn) : Promise.reject(e)));
 
+// The site's address in "אתרים בתחזוקה" (maint_sites): since Booster's 094475c "השינוי באוויר" is held without it.
+const SITE = 'https://pwtest-site.example.com/';
+const addSite = () => retry(() => sb.insert('maint_sites', { client_id: cardId, project_id: projectId, url: SITE, name: `${BIZ} · אתר`, kind: 'other', monitor: false }));
+
 // The same live client as collect.mjs (paid, the card and project "שולם" opens, the portal knowing the phone only).
-async function scene() {
+// site: false → the project has no address in maint_sites (the case nosite).
+async function scene({ site = true } = {}) {
   await clearSeed();
   if (EMPTY) lizi.psql(`truncate ${EMPTY} cascade;`);
   const r = await seedLead({ status: 'x2_live', paid: 'auto', business: BIZ, shape: 'live', sync: false });
@@ -43,6 +48,7 @@ async function scene() {
   cardId = (await retry(() => sb.select('projects', `select=client_id&id=eq.${projectId}`)))[0]?.client_id;
   if (!projectId || !cardId) throw new Error('scene: no card / project (REAL_LEAD_SHAPE=live?)');
   await retry(() => sb.update('projects', `id=eq.${projectId}`, { agent_enabled: true, agent_setup: { express2: { lead_id: leadId, requests_month: 10 } } }));
+  if (site) await addSite();
   await retry(() => syncPortal({ clientIds: [cardId], leadIds: [leadId] }));
   await resetMemory();
 }
@@ -55,6 +61,13 @@ const tasks = async () => (await retry(() => sb.select('tasks', `select=id,name,
 const liziEvents = async () => (await retry(() => sb.select('x2_lizi_messages', `select=event_id,status&lead_id=eq.${leadId}&order=created_at`)))
   .map((m) => `${String(m.event_id).split(':')[2]}:${m.status}`).filter((e) => /request|change/.test(e));
 const reqTask = async () => (await requests()).find((r) => !r.split_of)?.task_id ?? null;
+// Booster's one line to Diva per request (094475c): for a PWTEST lead it is a system_logs row, not a Telegram message.
+const divaLines = async (flag) => {
+  const ids = new Set((await requests()).map((r) => r.id));
+  return (await retry(() => sb.select('system_logs', 'select=message,context&source=eq.express2-request-updates&order=created_at')))
+    .filter((l) => ids.has(l.context?.request_id) && l.context?.flag === flag);
+};
+const linesToDiva = (flag, n) => async () => { const l = await divaLines(flag); return l.length === n ? [] : [`${l.length} שורות ${flag} לדיוה בבוסטר, ולא ${n}`]; };
 
 // ── one step (as collect.mjs) ────────────────────────────────────────────────────────────────────────────────────────
 const steps = [];
@@ -236,10 +249,33 @@ const CASES = {
     await open(1, 1, 9);
     await started();
     await agent('done', 'http://localhost:3001/');
-    await boosterRound('המשימה הסתיימה בלי תצוגה ציבורית', [nothingToClient, noEvent('x2_change_ready')]);
-    await boosterRound('עוד סבב (עדיין לא באוויר)', [nothingToClient]);
+    // Booster's 094475c: nothing to the client; 30 minutes after the run ended, one line to Diva per request.
+    await boosterRound('המשימה הסתיימה בלי תצוגה ציבורית → כלום (עוד לא 30 דקות)', [nothingToClient, noEvent('x2_change_ready'), linesToDiva('no_preview_at', 0)]);
+    // The run ended 31 minutes ago: written on Booster's row as a run that long ago leaves it (the clock is not moved).
+    const taskId = await reqTask();
+    await retry(() => sb.update('agent_runs', `task_id=eq.${taskId}`, { ended_at: new Date(Date.now() - 31 * 60e3).toISOString() }));
+    await boosterRound('30 דקות אחרי סוף המשימה, בלי תצוגה → שורה אחת לדיוה, כלום ללקוח', [nothingToClient, noEvent('x2_change_ready'), linesToDiva('no_preview_at', 1)]);
+    await boosterRound('עוד סבב (עדיין לא באוויר) → אין שורה שנייה', [nothingToClient, linesToDiva('no_preview_at', 1)]);
     await release();
-    await boosterRound('דיוה העלתה ללייב → "השינוי באוויר"', [oneWith([B.liveOk, B.liveNote]), event('x2_change_live')]);
+    await boosterRound('דיוה העלתה ללייב → "השינוי באוויר" עם כתובת האתר', [oneWith([B.liveOk, B.liveNote], SITE.replace(/\/$/, '')), event('x2_change_live'), linesToDiva('no_preview_at', 1)]);
+    await boosterRound('סבב שני → כלום', [nothingToClient]);
+  },
+  // Live, and the project has no site address in maint_sites (094475c): "השינוי באוויר" is held (never the portal as the
+  // site), one line to Diva; it goes out in the first round after the address is added.
+  async nosite() {
+    await scene({ site: false });
+    await open(1, 1, 9);
+    await started();
+    await agent('done', PREVIEW);
+    await boosterRound('המשימה הסתיימה עם תצוגה → "השינוי מוכן"', [oneWith([B.publish, B.changeNotes], PREVIEW), event('x2_change_ready')]);
+    await release();
+    const noLive = [nothingToClient, noEvent('x2_change_live'), (s) => (s.wa.some((w) => w.text.includes('portal.divdev.co')) ? ['כתובת הפורטל נשלחה כ"האתר שלכם"'] : [])];
+    await boosterRound('דיוה העלתה ללייב, אין כתובת אתר → כלום ללקוח, שורה אחת לדיוה', [...noLive, linesToDiva('no_site_at', 1)]);
+    await boosterRound('עוד סבב בלי כתובת → אין שורה שנייה', [...noLive, linesToDiva('no_site_at', 1)]);
+    await addSite();
+    await boosterRound('הכתובת נוספה → "השינוי באוויר" פעם אחת, עם הכתובת', [oneWith([B.liveOk, B.liveNote], SITE.replace(/\/$/, '')), event('x2_change_live'), linesToDiva('no_site_at', 1),
+      (s) => (s.wa.some((w) => w.text.includes('portal.divdev.co')) ? ['כתובת הפורטל בהודעה'] : [])]);
+    await boosterRound('סבב שני → כלום', [nothingToClient]);
   },
 };
 

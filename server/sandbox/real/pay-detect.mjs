@@ -150,7 +150,9 @@ async function dbs() {
 }
 const view = (r) => ({
   firstMs: r.firstMs ?? null,
-  wa: r.wa.filter((w) => w.method === 'POST').map((w) => ({ text: lizi.waText(w).slice(0, 400), buttons: lizi.waButtons(w).map((b) => `${b.id}|${b.title}`) })),
+  wa: r.wa.filter((w) => w.method === 'POST').map((w) => ({ text: lizi.waText(w).slice(0, 400), buttons: lizi.waButtons(w).map((b) => `${b.id}|${b.title}`),
+    // a template's quick replies (their payloads, in order): the buttons of x2_paid_confirm outside the 24 hours
+    templateButtons: (w.body?.template?.components ?? []).filter((c) => c.type === 'button' && c.sub_type === 'quick_reply').map((c) => c.parameters?.[0]?.payload) })),
   tg: r.tg.map((x) => String(x.body?.text ?? '').slice(0, 240)),
   calls: { portal: r.po.map((p) => `${p.method} ${p.path.split('?')[0]} ${p.status}`), booster: r.bo.map((b) => `${b.method} ${b.path.split('?')[0]} ${b.status}`) },
   errors: lizi.errors(r.logs).map((l) => l.slice(0, 200)),
@@ -254,8 +256,17 @@ const CASES = {
     await freshLead({ withChat: false });
     const doc = morningDoc();
     morning.docs = [doc];
-    await step('1. הסבב מוצא את המסמך, בלי שיחה ב-24 השעות → התבנית', () => boosterStep(() => engineRound()), and(paidOnce(doc.id), (s) => (s.wa.some((w) => /^\[template x2_paid_confirm/.test(w.text)) ? [] : ['לא יצאה התבנית x2_paid_confirm'])));
+    await step('1. הסבב מוצא את המסמך, בלי שיחה ב-24 השעות → התבנית', () => boosterStep(() => engineRound()), and(paidOnce(doc.id), (s) => (s.wa.some((w) => /^\[template x2_paid_confirm/.test(w.text)) ? [] : ['לא יצאה התבנית x2_paid_confirm']),
+      (s) => (s.wa.some((w) => JSON.stringify(w.templateButtons) === '["x2p:go","x2p:more"]') ? [] : [`כפתורי התבנית: ${JSON.stringify(s.wa.map((w) => w.templateButtons))} (צריך "מאושר, נצא לדרך" ו"רוצים להוסיף משהו")`]),
+      (s) => (s.after.tasks.some((t) => /WAITING_CLIENT/.test(t)) ? [] : [`משימת הסקיצות לא מחכה לאישור: ${s.after.tasks.join(', ')}`])));
     await step('2. הסבב שוב → כלום', () => boosterStep(() => engineRound(), { waitMs: 8000 }), and(paidOnce(doc.id), (s) => (s.wa.length ? [`נשלחה הודעה שנייה: ${s.wa[0].text.slice(0, 60)}`] : [])));
+    await round(); await resetMemory();
+    // A quick reply of a template arrives as type "button" with its payload (not an interactive button_reply).
+    const tplTap = { type: 'button', button: { payload: 'x2p:go', text: 'מאושר, נצא לדרך' }, context: { id: `wamid.real-${lizi.rec.wa.length}` } };
+    await step('3. "מאושר, נצא לדרך" מהתבנית → משימת הסקיצות בתור', () => say(tplTap), and(paidOnce(doc.id),
+      (s) => (s.wa.some((w) => /48/.test(w.text)) ? [] : ['אין "תוך 48 שעות"']),
+      (s) => (s.after.booster?.x2_confirmed_at ? [] : ['האישור לא נרשם בבוסטר (x2_confirmed_at)']),
+      (s) => (s.after.tasks.length === 1 && /queued/.test(s.after.tasks[0]) ? [] : [`משימת הסקיצות: ${s.after.tasks.join(', ') || 'אין'}`])));
   },
   // B. "השלמתי את התשלום" before the document exists, then it appears.
   async 'claim-first'() {
