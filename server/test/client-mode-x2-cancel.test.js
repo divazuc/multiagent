@@ -242,6 +242,22 @@ test('menu "לבטל את המנוי": inside 30 days the refund question at onc
   menus._setDepsForTest(null);
 });
 
+// The state as Booster pushes it to the portal (x2-portal-state.ts x2PortalState): the first payment is `joined_at`,
+// never `paid_at` (task 46f0a9d8). After the 30 days, "לבטל את המנוי" got "העברתי לדיוה" on the real environment.
+test('menu "לבטל את המנוי" after 30 days, on the state Booster pushes (joined_at): the [cancel] question, and the yes records the date', async () => {
+  const pushed = { status: 'x2_live', stage: 6, joined_at: '2026-10-02T08:00:00.000Z', refund_until: '2026-11-01T08:00:00.000Z', billing_day: 2, next_charge_at: '2026-12-02', next_charge_ils: 199 };
+  const w = menuWorld(pushed, { LIZI_X2_CANCEL: 'on' });
+  assert.deepEqual(await w.go(), { handled: true, done: 'cancel_ask' });
+  assert.deepEqual(w.sent[0].buttons, C.CANCEL_BUTTONS);
+  assert.match(w.sent[0].text, /סוף התקופה ששולמה/);
+  menus._setDepsForTest(null);
+  const inside = menuWorld({ ...pushed, joined_at: '2026-10-26T08:00:00.000Z', refund_until: '2026-11-25T08:00:00.000Z' }, { LIZI_X2_CANCEL: 'on' });
+  assert.deepEqual(await inside.go(), { handled: true, done: 'refund_ask' });
+  menus._setDepsForTest(null);
+  assert.equal(C.paidAtOf(pushed), pushed.joined_at);
+  assert.equal(C.paidAtOf({ paid_at: AFTER.paid_at, joined_at: pushed.joined_at }), AFTER.paid_at);
+});
+
 // ── the portal record (Booster pulls it) ─────────────────────────────────────
 
 test('inside 30 days, the yes is recorded once in the portal as a refund cancel, with the dates', async () => {

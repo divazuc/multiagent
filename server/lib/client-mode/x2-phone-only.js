@@ -44,7 +44,7 @@ export async function phoneOnlyTurn({ from, who, message, history, sendTelegram,
   const C = await import('./x2-cancel.js');
   if (C.cancelOn(deps.env ?? process.env)) {
     const refund = {
-      until: C.refundUntil(state), paid_at: state.paid_at ?? null, business: state.business_name ?? null,
+      until: C.refundUntil(state), paid_at: C.paidAtOf(state), business: state.business_name ?? null,
       used: state.refund_used === true, cancelled: state.status === 'x2_cancelled',
     };
     const done = await agent.cancelTurn({ message, history, askDiva, call, who, refund, now, strict: true });

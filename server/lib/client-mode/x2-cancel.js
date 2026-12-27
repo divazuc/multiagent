@@ -24,6 +24,11 @@ import { isPlainYes } from './guards.js';
 export const cancelOn = (env = process.env) => env.LIZI_X2_CANCEL === 'on';
 export const REFUND_DAYS = 30;
 
+// The first payment in the express state. Booster pushes it to the portal as `joined_at` (x2-portal-state.ts
+// x2PortalState); `paid_at` is only on Booster's own status (x2-menus.js) — without this, the [cancel] question after the
+// 30 days never went out on live (task 46f0a9d8).
+export const paidAtOf = (state) => state?.paid_at ?? state?.joined_at ?? null;
+
 // The last moment of the full refund (ISO), or null when the state cannot tell.
 export function refundUntil(state) {
   if (state?.refund_used === true) return null;
@@ -31,8 +36,9 @@ export function refundUntil(state) {
   // window from paid_at; the cancel and the refund questions go to Diva.
   if (state?.source === 'booster') return null;
   if (state?.refund_until && !Number.isNaN(Date.parse(state.refund_until))) return new Date(state.refund_until).toISOString();
-  if (state?.paid_at && !Number.isNaN(Date.parse(state.paid_at))) {
-    return new Date(Date.parse(state.paid_at) + REFUND_DAYS * 24 * 3600 * 1000).toISOString();
+  const paidAt = paidAtOf(state);
+  if (paidAt && !Number.isNaN(Date.parse(paidAt))) {
+    return new Date(Date.parse(paidAt) + REFUND_DAYS * 24 * 3600 * 1000).toISOString();
   }
   return null;
 }
