@@ -115,6 +115,19 @@ test('a double tap: the same button under the same message inside 10 seconds is 
   assert.equal(w.menuCalls.length, 3);
 });
 
+// The real environment (task ff035bbb): a double "כן, לפרסם" under "השינוי מוכן" got "העברתי לדיוה" twice. Only the
+// choices under Booster's request update (x2r:) have their own second-tap answer ("כבר קיבלתי את הבחירה").
+test('a double tap on the change buttons (x2c:) is answered once; the request choices (x2r:) are never swallowed', () => {
+  const t0 = Date.parse('2026-12-27T12:00:00Z');
+  const under = (id) => ({ type: 'interactive', context: { id: 'wamid.ready-1' }, interactive: { type: 'button_reply', button_reply: { id, title: id } } });
+  for (const id of ['x2c:publish', 'x2c:notes', 'x2c:ok', 'x2c:note']) {
+    assert.equal(gate.repeatTap(FROM, under(id), t0), false, id);
+    assert.equal(gate.repeatTap(FROM, under(id), t0 + 1_000), true, `${id} again`);
+  }
+  assert.equal(gate.repeatTap(FROM, under('x2r:wait'), t0 + 2_000), false);
+  assert.equal(gate.repeatTap(FROM, under('x2r:wait'), t0 + 3_000), false);
+});
+
 // ── the menus: Booster's state when the portal has none ─────────────────────
 function menuWorld({ portalState = null, lead = null } = {}) {
   const sent = [];

@@ -24,7 +24,7 @@ import {
   X2_UNKNOWN_MSG, X2_UNKNOWN_BUTTONS, X2_WRITE_PROMPT, X2_WAIT_OK, X2_ASK, X2_MATERIALS_PROMPT, X2_UPDATE_ASK,
   stageOf, prepaidStatusText, paidStatusText, sketchesLateNotice, nextChargeText, refundText, claimsPaid, X2_MATERIALS_SKETCHING, MATERIALS_TYPE,
 } from './x2-texts.js';
-import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_USED_TEXT, paidThrough, cancelText, CANCEL_BUTTONS } from './x2-cancel.js';
+import { cancelOn, refundUntil, inRefundWindow, REFUND_TEXT, REFUND_BUTTONS, REFUND_USED_TEXT, paidThrough, paidAtOf, cancelText, CANCEL_BUTTONS } from './x2-cancel.js';
 
 import { SKETCH_FAILED } from './x2-sketch.js';
 
@@ -63,6 +63,10 @@ let deps = {};
 export function _setDepsForTest(d) { deps = d ?? {}; stateCache.clear(); }
 
 const stateCache = new Map(); // phone → { at, portal } — the portal's state only
+// The portal's state moved for this phone: a message from Booster (a payment, the 5-update pack, a request's stage) or a
+// request Lizi opened. The next read goes to the portal (pack.mjs 27.12: "נשארו לכם 0" after the pack was paid and the
+// portal already had it, from the copy of the confirm before).
+export function forgetState(phone) { const p = normalizeIlPhone(phone); if (p) stateCache.delete(p); }
 
 // ── portal GET /bot/x/state?phone= → { lead_ref, state, updated_at } · 404 ──
 // The state Booster pushed for the personal area (PUT /bridge/x/state). null =
@@ -311,7 +315,7 @@ export async function handlePaidMenu({ businessId, from, contact, message, text 
       }
       // Not entitled (Diva 23.12 22:08): her [cancel] question, "כן, לבטל" · "להמשיך עם האתר".
       if (cancelOn(deps.env ?? process.env) && (state.refund_used === true || inRefundWindow(refundUntil(state), now) === false)) {
-        const through = paidThrough(state.paid_at, now);
+        const through = paidThrough(paidAtOf(state), now);
         if (through) {
           await send(cancelText(through), CANCEL_BUTTONS);
           return { handled: true, done: 'cancel_ask' };

@@ -757,6 +757,9 @@ export const X2_COLLECT_GO = { id: 'x2l:go', title: 'להתחיל לעבוד ע�
 export const X2_COLLECT_MORE = { id: 'x2l:more', title: 'עדכון נוסף' };
 export const X2_COLLECT_GOT = 'קיבלתי! יש עדכון נוסף, או להתחיל לעבוד על זה?';
 export const X2_COLLECT_GOT_BUTTONS = [X2_COLLECT_MORE, X2_COLLECT_GO];
+// The one reminder of an open list nobody tapped (Diva 26.12.2026 23:42, "לאשר את הנוסח" — word for word; x2-followups.js),
+// with X2_COLLECT_GOT_BUTTONS.
+export const X2_COLLECT_REMIND = 'העדכונים שכתבתם שמורים אצלי. להתחיל לעבוד עליהם?';
 export const X2_COLLECT_NEXT = 'מה עוד תרצו לעדכן?';
 export const X2_COLLECT_FIVE = 'קיבלתי! הגענו ל-5 שינויים בבקשה הזאת. להתחיל לעבוד עליהם?';
 export const X2_COLLECT_FIVE_BUTTONS = [X2_COLLECT_GO];

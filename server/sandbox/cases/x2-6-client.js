@@ -21,13 +21,14 @@ export default [
     ],
   },
   {
-    id: 'x2-68', row: 'live', name: '"השינוי מוכן" ואז "כן, לפרסם": נרשם בבוסטר ו"תודה! העברתי לדיוה"; לחיצה שנייה: בלי שורה',
+    id: 'x2-68', row: 'live', name: '"השינוי מוכן" ואז "כן, לפרסם": נרשם בבוסטר ו"תודה! העברתי לדיוה"; לחיצה שנייה: שקט ובלי שורה',
     world: client(), steps: [
       enter(),
       { stage: 'revisions', tick: HOUR, booster: EV.change_ready, expect: { buttons: ['x2c:publish', 'x2c:notes'] } },
       // Booster's /api/bot/x2/change (c93f5a17 row 6) takes the answer: no line to Diva.
       { tap: ['x2c:publish', 'כן, לפרסם'], expect: { text: 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.', booster: 'sendX2Change', diva: false } },
-      { tap: ['x2c:publish', 'כן, לפרסם'], context: 'prev', expect: { answered: true, diva: false } },
+      // A double tap is answered once (ac51781): the second one is silent, and no line to Diva.
+      { tap: ['x2c:publish', 'כן, לפרסם'], context: 'prev', expect: { silent: true, diva: false } },
     ],
   },
   {

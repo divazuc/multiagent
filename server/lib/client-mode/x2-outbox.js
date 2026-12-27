@@ -492,6 +492,8 @@ export async function deliverX2Message({ eventId, payload, lead }, now = deps.no
   const phone = normalizeIlPhone(lead?.phone ?? payload?.phone);
   const to = phone ? waPhone(phone) : null;
   if (!to) return done({ status: 'skipped', reason: 'bad_phone' });
+  // Booster's event means the state moved: Lizi's next answer reads the portal again, not the 10-minute copy.
+  try { (deps.forgetState ?? (await import('./x2-menus.js')).forgetState)(phone); } catch { /* the copy expires by itself */ }
   const lacking = missingParams(key, params);
   if (lacking.length) return done({ status: 'skipped', reason: 'missing_params', missing: lacking });
   if (def.valid && !def.valid(params)) return done({ status: 'skipped', reason: 'bad_params' });

@@ -50,7 +50,12 @@ Mocked, and why:
 - **The model**: answered with "overloaded" (529), so every path that needs it shows its fail-safe. No real key is
   used. A case that needs a real model answer cannot be checked here.
 - **Morning**: Booster has no key, so the payment check does not reach it. A payment is seeded as Booster's own
-  result (`paid_at` + `payment_settled`, or only the status for a hand mark). The Morning check itself is not tested here.
+  result (`paid_at` + `payment_settled`, or only the status for a hand mark). The Morning check itself: `pay-detect.mjs`
+  (task 55476c78) — a local Morning on `127.0.0.1:3096` answers the document search in the real shape, and while it runs a
+  swap point in the scratch clone only (put back at the end) lets `sweepX2Payments` read it on the local DB, through the
+  real round (`/api/telegram/engine-check`) and the real `/api/bot/x2/pay-check`.
+  The 5-update pack: `pack.mjs` (task aa79bf29) — the same local Morning, a swap point in `x2-addon-pay.ts` (put back
+  at the end), and the pack row's payment page set to an `example.com` address for the run (put back to what it was).
 - **The bridge round** runs when a case asks (`seed.mjs` `syncPortal()`), not every 2 minutes by a cron. A "portal
   lags behind Booster" case is a change in Booster without a round.
 - **Booster's crons** (10-minute round, reminders) do not run by themselves.
@@ -278,3 +283,40 @@ A repeat tap carries the id of the message it sits under (`wamid.real-<n>`, the 
 month's quota came from the 10-minute copy of the portal's state (a client whose month filled in between was told "10 left"
 and then got Booster's true numbers as a second message) — the confirm reads the state fresh (the portal down: the cached copy, as before); a late repeat tap on "להתחיל"
 lost its buttons. `path.mjs` step 16 now opens the request through "בקשת עדכון" and fails unless the portal holds it.
+
+## Run again on the newest code, and the reply times on the real windows (task b4a6dc92, 27.12)
+
+```
+REAL_QUIET=on node sandbox/real/path.mjs --variant inside    # the client agent's real quiet windows (no quietMs) → out/path-inside-real-quiet.json + .md
+```
+`lizi.turn()` returns `firstMs`: from the inbound message to Lizi's first message out (the client's, else Diva's), without
+the settle after it. `path.mjs` writes it per step (the "תשובה" column); a step Booster starts (Diva's button) has none.
+
+27.12 (own DB `booster-test-b4a6` on 54820–54822, ports 3091–3095, Booster 59a668e, portal a651052 — the same as
+e7436606; Lizi 3788281): path inside 25/25, after 24/24, inside on the real windows 25/25; mismatch 54/54. The path is
+25 + 24 since def24b9 (step 16 became 16 / 16b / 16c). The matrix and buttons were not run again: none of the three
+codes changed since e7436606 (162/162, 1036 presses).
+`mismatch.mjs` reads `out/matrix/welcome.json`, which only a matrix run writes: in a fresh worktree run
+`matrix.mjs --rows none --out part-none` first (9 cells, ~2 min).
+
+## Run again against Booster's five fixes (task c5e8a1f7, 27.12)
+
+Own DB `booster-test-b4a6` (54820–54822), ports 3091–3095, Booster fba7693 (with c7a4e1d9, d8f3b260, e2a7c519, f4b1d86c,
+a9c3e74f), portal a651052, Lizi d1ba4c8. No Lizi code changed. Every case passed: pay-detect auto 3×7/7 and auto-quiet
+3×3/3, materials approve-no-fix 5/5, change nopreview + nosite 22/22, pack menu 14/14, cancel button-inside +
+morning-after 26/26, path both 49/49 (after again 24/24), matrix 162/162.
+
+The scripts were changed to Booster's new behaviour, not to hide anything:
+- `pay-detect.mjs` auto-quiet: checks the template's two quick replies and taps "מאושר, נצא לדרך" from it (a template
+  tap arrives as `type: 'button'` with its payload) — the sketch task must go to the queue.
+- `change.mjs`: the scene adds the project's site address in `maint_sites` (Booster 094475c holds "השינוי באוויר"
+  without it — one, five and six would now wait); `nopreview` expects nothing to the client and, 30 minutes after the run
+  ended (`agent_runs.ended_at` written back, the clock is not moved), ONE line to Diva (a PWTEST lead: a `system_logs` row
+  of `express2-request-updates`, flag `no_preview_at`); new `nosite`: live with no address → nothing, one `no_site_at`
+  line, and "השינוי באוויר" with the address once it is added.
+- `cancel.mjs` step 5c: while the case's lead is in its cancel status, another live express lead (Diva's phone, the
+  portal keys x_state by lead) gets its state and then its move pushed by the bridge round; then it is removed from
+  Booster and the local portal so Lizi's phone lookup reads the case's lead again.
+- `path.mjs`: no hand write of the portal's x_state any more — both of Booster's dates (paid_at, first_payment_at) move
+  back before the round, and the move to live writes the `lead_events` row Booster's own flow writes. Without that row
+  the portal's last stage after a cancel stayed "בניית האתר" and "היי" after the cancel was told stage 5 (the first run).

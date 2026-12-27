@@ -46,7 +46,8 @@ export const collects = (contact) => !!contact?.booster && !(contact?.clients?.l
 // The list of a row (LIST_TYPE), or null.
 export function listOf(row) {
   const m = Array.isArray(row?.media) ? row.media.find((x) => x?.type === LIST_TYPE) : null;
-  return m && typeof m.state === 'string' ? { state: m.state, changes: Array.isArray(m.changes) ? m.changes.map(String) : [] } : null;
+  if (!m || typeof m.state !== 'string') return null;
+  return { state: m.state, changes: Array.isArray(m.changes) ? m.changes.map(String) : [], ...(m.reminded_at && { reminded_at: m.reminded_at }) };
 }
 // Open: not confirmed, and touched in the last 30 days.
 export function openList(row, now = Date.now()) {
@@ -54,9 +55,59 @@ export function openList(row, now = Date.now()) {
   if (!l || l.state === 'done') return null;
   return now - Date.parse(row.created_at ?? 0) <= LIST_KEEP_MS ? l : null;
 }
-// The hook for a future reminder to a client who did not tap (not built: it waits for an approved wording). It would
-// read the chat's last LIST_TYPE row and send once when openList(row) is in ASKING for more than a set time.
+// The question after an update is open and not tapped: the one reminder of the list (x2-followups.js, task b137a6c2).
 export const waitsForTap = (row, now = Date.now()) => ASKING.has(openList(row, now)?.state);
+
+// When that reminder may go out (Diva 26.12.2026): 20 hours after the client's last update, only 09:00–20:00 Israel time
+// and not on Saturday; outside those hours earlier, inside them, and at least 2 hours after the update; always inside
+// the 24 hours of the client's last message with 30 minutes to spare. → { from, to } (to exclusive), or null: none.
+// The sweep runs every 10 minutes, so a reminder moved earlier gets the last half hour of its daytime (3 rounds).
+export const REMIND_AFTER_MS = 20 * 3600 * 1000;
+export const REMIND_MIN_MS = 2 * 3600 * 1000;
+export const REMIND_SPARE_MS = 30 * 60 * 1000;
+export const REMIND_HOURS = [9, 20];
+const HOUR_MS = 3600 * 1000;
+const local = (ms) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Jerusalem', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', weekday: 'short', hourCycle: 'h23',
+  }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour, min: +p.minute, s: +p.second, sat: p.weekday === 'Sat' };
+};
+// The instant of hour h (Israel) on the date y-m-d (DST changes at 02:00, far from 09:00 / 20:00).
+const atHour = (y, m, d, h) => {
+  const g = Date.UTC(y, m - 1, d, h);
+  const L = local(g);
+  return g - (Date.UTC(L.y, L.m - 1, L.d, L.h, L.min, L.s) - g);
+};
+const dayBlock = (y, m, d) => {
+  const L = local(Date.UTC(y, m - 1, d, 12));
+  return L.sat ? null : { start: atHour(y, m, d, REMIND_HOURS[0]), end: atHour(y, m, d, REMIND_HOURS[1]) };
+};
+export const isRemindHour = (ms) => { const L = local(ms); return !L.sat && L.h >= REMIND_HOURS[0] && L.h < REMIND_HOURS[1]; };
+// The last daytime stretch at or before t: { start, end } with end ≤ t (or t itself inside it).
+function lastBlock(t) {
+  const L = local(t);
+  for (let i = 0; i < 4; i++) {
+    const b = dayBlock(L.y, L.m, L.d - i);
+    if (!b || t < b.start) continue;
+    return { start: b.start, end: Math.min(b.end, t) };
+  }
+  return null;
+}
+export function remindWindow(lastUpdateMs, lastInMs) {
+  if (!Number.isFinite(lastUpdateMs) || !Number.isFinite(lastInMs)) return null;
+  const deadline = lastInMs + 24 * HOUR_MS - REMIND_SPARE_MS;
+  const earliest = lastUpdateMs + REMIND_MIN_MS;
+  const target = lastUpdateMs + REMIND_AFTER_MS;
+  if (target < deadline && isRemindHour(target)) {
+    const L = local(target);
+    return { from: target, to: Math.min(dayBlock(L.y, L.m, L.d).end, deadline) };
+  }
+  const b = lastBlock(Math.min(target, deadline));
+  if (!b) return null;
+  const from = Math.max(earliest, b.start, b.end - REMIND_SPARE_MS);
+  return from < b.end ? { from, to: b.end } : null;
+}
 
 // extra: on a confirmed list, where it went (route: portal · joined · quota · materials · notes · pick · diva) and the
 // portal's request id (and on 'quota' the requests left that its three choices were for — x2-told.js compares them).
@@ -115,9 +166,12 @@ async function lastListRow(store, businessId, from) {
 // "בקשת עדכון" (x2-menus.js): what goes out and the row's list. An open list goes on (its changes stay); none → a new one.
 export async function startCollect({ store, businessId, from }, now = Date.now()) {
   const open = openList(await lastListRow(store, businessId, from).catch(() => null), now);
-  if (open?.changes.length) return { text: X2_COLLECT_NEXT, buttons: null, media: listMedia('more', open.changes) };
+  if (open?.changes.length) return { text: X2_COLLECT_NEXT, buttons: null, media: listMedia('more', open.changes, keepOf(open)) };
   return { text: X2_UPDATE_ASK, buttons: null, media: listMedia('ask', []) };
 }
+
+// The list's one reminder stays on it: a new update after it opens no second reminder (task b137a6c2).
+const keepOf = (list) => (list?.reminded_at ? { reminded: true, reminded_at: list.reminded_at } : null);
 
 // The open question of a state, as it went out (the same text and buttons).
 function askAgain(state, changes) {
@@ -268,15 +322,15 @@ export async function collectTurn({ store, businessId, from, who, burst, lastOut
   }
   if (added) {
     const a = afterUpdate(changes);
-    return { reply: a.reply, buttons: a.buttons, media: listMedia(a.state, changes) };
+    return { reply: a.reply, buttons: a.buttons, media: listMedia(a.state, changes, keepOf(list)) };
   }
   if (moved) {
     const a = askAgain(state, changes);
-    return { ...a, media: listMedia(state, changes) };
+    return { ...a, media: listMedia(state, changes, keepOf(list)) };
   }
   // Nothing to add ("היי", "אוקי", a tap with nothing in the list yet): the open question again, its buttons too.
   if (taps && !mine && !changes.length) return null;
-  return { ...askAgain(state, changes), media: listMedia(state, changes) };
+  return { ...askAgain(state, changes), media: listMedia(state, changes, keepOf(list)) };
 }
 
 // The confirm of the list ("להתחיל לעבוד על זה", task daadcb01, part 3 of d2449325), by the stage of the site — only
@@ -329,6 +383,8 @@ export async function confirmList({ businessId, from, who, changes, sendTelegram
       res = await tools.x_request({ changes, mode: 'all' });
     } catch (e) { res = { ok: false, error: e.message }; }
     if (!res?.ok) return toDiva(res?.error === 'not_live' ? 'האתר עוד לא באוויר לפי הפורטל' : `והיא לא נפתחה בפורטל (${res?.error ?? 'לא ידוע'})`);
+    // The request counts from now: the next "מה המצב" reads the portal, not the copy of this confirm.
+    try { (deps.forgetState ?? (await import('./x2-menus.js')).forgetState)(from); } catch { /* expires by itself */ }
     const R = await import('./x2-requests.js');
     if (res.over_quota && !res.joined) {
       const left = R.quotaLeft(state.quota);

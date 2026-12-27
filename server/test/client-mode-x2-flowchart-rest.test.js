@@ -191,13 +191,13 @@ test('[חדש 43] "כן, להמשיך בתהליך" or outside the window: only 
 test('after "הסר": no reminder; the question still with Diva reaches only Diva', async () => {
   const out = followups({ confirm: [{ business_id: BIZ, phone: PHONE, confirm_wait_at: iso(T0 - DAY - MIN), opted_out_at: iso(T0 - HOUR) }],
     questions: [{ business_id: BIZ, phone: PHONE, diva_question_at: iso(T0 - DAY - MIN), opted_out_at: iso(T0 - HOUR) }] });
-  assert.deepEqual(await out.run(), { reminded: 0, still: 0, started: 0, sketches: 0 });
+  assert.deepEqual(await out.run(), { reminded: 0, still: 0, started: 0, sketches: 0, collect: 0 });
   assert.deepEqual([out.notes.length, out.sent.length], [1, 0]);
 });
 
 test('off without LIZI_X2', async () => {
   fu._setDepsForTest({ env: { LIZI_X2_BUSINESS_ID: BIZ }, db: {}, io: {} });
-  assert.deepEqual(await fu.runX2Followups(T0), { reminded: 0, still: 0, started: 0, sketches: 0 });
+  assert.deepEqual(await fu.runX2Followups(T0), { reminded: 0, still: 0, started: 0, sketches: 0, collect: 0 });
 });
 
 // ── x2-glitch ──

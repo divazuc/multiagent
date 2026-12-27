@@ -321,6 +321,40 @@ const CASES = {
     await boosterRound('סבב בוסטר על בקשה מהאזור האישי', [(s2) => (s2.wa.length === 1 ? [] : [`${s2.wa.length} הודעות ללקוח, ולא אחת`]), boosterHas(1), told(0)]);
     await boosterRound('סבב בוסטר שני', [nothingToClient]);
   },
+  // The one reminder of a list nobody tapped (task b137a6c2): Lizi's own 10-minute round (x2-followups.js), run by hand
+  // at the time remindWindow gives — before it nothing; two rounds at once: one message, one mark in the database
+  // (the conditional update on the list row in Lizi's real PostgREST); a round after it nothing; then "להתחיל לעבוד על
+  // זה" under the reminder opens the request once, as after the first wording.
+  async remind() {
+    await scene();
+    await menuRequest();
+    await say('עדכון אחד', U[0], [exact(GOT), listIs('got', [U[0]])]);
+    const F = await code('client-mode/x2-followups.js');
+    const C = await code('client-mode/x2-collect.js');
+    const ms = (sql) => Number(q(sql));
+    const at = ms(`select (extract(epoch from created_at) * 1000)::bigint from client_messages where message_type = 'x2_update_list' order by created_at desc limit 1;`);
+    const lastIn = ms(`select (extract(epoch from created_at) * 1000)::bigint from client_messages where direction = 'in' order by created_at desc limit 1;`);
+    const w = C.remindWindow(at, lastIn);
+    if (!w) throw new Error(`remind: no window for an update at ${new Date(at).toISOString()} (run it on another hour)`);
+    const round = (name, ...nows) => record(name, 'round', async () => {
+      const m = lizi.mark();
+      await Promise.all(nows.map((n) => F.runX2Followups(n)));
+      await lizi.settle(1000);
+      return lizi.since(m);
+    }, []);
+    const marked = () => ms(`select count(*) from client_messages where media @> '[{"type":"x2_update_list","reminded":true}]';`);
+    const r0 = await round('סבב לפני הזמן', w.from - 60000);
+    r0.problems.push(...nothingToClient(r0));
+    const r1 = await round('שני סבבים במקביל בזמן התזכורת', w.from, w.from);
+    r1.problems.push(...exact([T.X2_COLLECT_REMIND, T.X2_COLLECT_GOT_BUTTONS])(r1), ...divaNot(r1), ...listIs('got', [U[0]])(r1));
+    if (marked() !== 2) r1.problems.push(`${marked()} שורות מסומנות, ולא 2 (הרשימה והתזכורת)`);
+    if (!r1.after.list?.reminded_at) r1.problems.push('אין reminded_at על הרשימה');
+    const r2 = await round('סבב אחרי התזכורת', w.from + 10 * 60000);
+    r2.problems.push(...nothingToClient(r2));
+    for (const r of [r0, r1, r2]) if (r.problems.length) console.info(`FAIL [remind] ${r.name} · ${r.problems.join(' · ')}`);
+    await tap('"להתחיל לעבוד על זה" מתחת לתזכורת', 'x2l:go', 'להתחיל לעבוד על זה', [exact(OPENED), xPostCount(1), portalHas(1, [U[0]], { source: 'whatsapp', units: 1, over: false }), listIs('done')]);
+    await tap('לחיצה שנייה', 'x2l:go', 'להתחיל לעבוד על זה', [exact(OPENED), xPostCount(0), portalHas(1)]);
+  },
 };
 
 const names = only ?? Object.keys(CASES);
