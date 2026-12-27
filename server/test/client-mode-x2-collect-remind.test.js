@@ -106,7 +106,7 @@ function world({ updateAt = il('2027-01-06T14:00:00'), state = 'got', changes = 
       },
       async lastOut() { return rows.filter((r) => r.direction === 'out').at(-1) ?? null; },
       async lastInbound() { return rows.filter((r) => r.direction === 'in').at(-1)?.created_at ?? null; },
-      async getSession(b, phone) { assert.equal(phone, '0528250088'); return session; },
+      async getSession(b, phone) { assert.equal(phone, '0528250088'); if (w.sessionError) throw new Error('down'); return session; },
       // Atomic, as the conditional update in the database: only a row with no mark yet.
       async claimListReminder(row, at) {
         const r = rows.find((x) => x.id === row.id);
@@ -237,6 +237,15 @@ test('round: another question after the list (a message of Lizi, the client\'s r
   // The list's own buttons as the last question: it goes.
   const d = world({ question: { ids: new Set(['x2l:more', 'x2l:go']), at: il('2027-01-06T14:00:01') } });
   assert.equal(await d.run(il('2027-01-07T10:00:00')), 1);
+});
+
+test('round: the session cannot be read → no reminder this round (fails closed), and it goes on the next one', async () => {
+  const w = world();
+  w.sessionError = true;
+  assert.equal(await w.run(il('2027-01-07T10:00:00')), 0);
+  assert.equal(w.claims, 0, 'nothing marked');
+  w.sessionError = false;
+  assert.equal(await w.run(il('2027-01-07T10:10:00')), 1);
 });
 
 test('round: off unless LIZI_X2_REMINDERS=on (the existing switch)', async () => {
