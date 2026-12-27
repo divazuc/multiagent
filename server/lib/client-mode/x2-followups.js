@@ -280,7 +280,8 @@ async function collectReminders({ db, out, businessId, now }) {
     if (last && String(last.id) !== String(row.id)) continue; // another answer or question went out after the list
     const q = out.lastQuestion?.(businessId, row.session_id, now);
     if (q && q.at > at && ![...(q.ids ?? [])].every((id) => /^x2l:/.test(String(id)))) continue;
-    const session = await db.getSession(businessId, phone).catch(() => null);
+    let session;
+    try { session = await db.getSession(businessId, phone); } catch (e) { console.error('[x2-followups] session read failed — no list reminder this round:', e.message); continue; }
     if (session && quietRow(session)) continue; // "נציג", "הסר", a cancel, a question waiting for Diva
     if (await out.standdown(row.session_id, { businessId }).catch(() => true)) continue; // Diva is in the chat
     const iso = new Date(now).toISOString();
