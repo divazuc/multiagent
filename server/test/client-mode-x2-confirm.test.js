@@ -109,7 +109,7 @@ test('the summary is cut to 500 characters', async () => {
 });
 
 // ── x2-confirm.js: while the lead waits ─────────────────────────────────────
-function waiting({ wait = true, standdown = false, start = () => ({ ok: true, data: { count: 1 } }), transcript = 'רוצה גם עמוד אודות', pendingCol = true, pending = null, menus = undefined } = {}) {
+function waiting({ wait = true, standdown = false, start = () => ({ ok: true, data: { count: 1 } }), transcript = 'רוצה גם עמוד אודות', pendingCol = true, pending = null, menus = undefined, lastQ = null } = {}) {
   const session = { business_id: BIZ, phone: PHONE, name: 'דיוה', confirm_wait_at: wait ? new Date(T0 - HOUR).toISOString() : null };
   if (pendingCol) session.confirm_pending = pending;
   const calls = [];
@@ -121,6 +121,7 @@ function waiting({ wait = true, standdown = false, start = () => ({ ok: true, da
     sleep: async (ms) => { sleeps.push(ms); },
     env: { LIZI_X2_BUSINESS_ID: BIZ, ...(menus ? { LIZI_X2_MENUS: 'on' } : {}) },
     menus,
+    lastQuestion: { lastQuestionOf: () => lastQ },
     db: {
       async listPending() { return session.confirm_pending ? [session] : []; },
       async getSession() { return session; },
@@ -598,4 +599,30 @@ test('menus on: a typed or recorded cancel gets the menu\'s "לבטל את המ�
   assert.equal(await c.say(txt('תבטלו את התמונה השנייה')), true);
   assert.equal(c.calls[0].action, 'add'); // the site's content: still an addition, never the menu
   assert.equal(rows.length, 3);
+});
+
+test('the refund / cancel question is open: its typed or recorded answer is the normal flow\'s — never an addition or the question again (task 15d8f57f)', async () => {
+  const rows = [];
+  const menus = { menusOn: () => true, async handlePaidMenu(a) { rows.push(a); return { handled: true }; } };
+  const lastQ = { ids: new Set(['x2x:yes', 'x2x:no']) };
+  for (const body of ['כן', 'כן, לבטל', 'כן, לבטל ולקבל החזר', 'להמשיך עם האתר', 'רגע, עוד לא']) {
+    const w = waiting({ menus, lastQ });
+    assert.equal(await w.say(txt(body)), false, body);
+    assert.equal(w.calls.length + w.sent.length, 0, body);
+  }
+  const v = waiting({ menus, lastQ, transcript: 'כן, תבטלו' });
+  assert.equal(await v.say({ type: 'audio', audio: { id: 'm1' } }), false);
+  assert.equal(v.calls.length, 0);
+  assert.equal(rows.length, 0);
+  // Another question open (the menu's): an addition as always.
+  const o = waiting({ menus, lastQ: { ids: new Set(['x2m:menu']) } });
+  assert.equal(await o.say(txt('רוצה גם עמוד צור קשר')), true);
+  assert.equal(o.calls[0].action, 'add');
+});
+
+test('Diva is in the chat: a typed cancel sends nothing from here (task 15d8f57f)', async () => {
+  const rows = [];
+  const w = waiting({ standdown: true, menus: { menusOn: () => true, async handlePaidMenu(a) { rows.push(a); return { handled: true }; } } });
+  assert.equal(await w.say(txt('אני רוצה לבטל את המנוי')), false);
+  assert.equal(rows.length + w.sent.length + w.calls.length, 0);
 });

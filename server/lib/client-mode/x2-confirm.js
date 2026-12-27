@@ -211,6 +211,15 @@ const wantsDivaNow = (t) => asksForDiva(t);
 // A question, not an addition: a question mark, or a question word first.
 const asksAQuestion = (t) => /\?\s*$/.test(t) || /^\s*(?:מתי|איך|למה|כמה|האם|איפה|מה קורה|מה עם)(?=\s|$)/.test(t);
 
+// The last question to this chat was the refund / cancel question (x2-last-question.js, as handler.js reads it).
+async function cancelAsked(businessId, from) {
+  try {
+    const lq = deps.lastQuestion ?? await import('./x2-last-question.js');
+    const q = lq.lastQuestionOf(businessId, from);
+    return !!(q?.ids?.has?.('x2x:yes') || q?.ids?.has?.('x2x:no'));
+  } catch { return false; }
+}
+
 // → true when the menu's cancel row answered; false → the normal flow (never throws).
 const CANCEL_ROW = { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'x2m:bill:cancel', title: 'לבטל את המנוי' } } };
 async function cancelAsMenu({ businessId, from, text }) {
@@ -249,18 +258,23 @@ async function handleLocked({ businessId, from, phone, message, name = null }, n
   // A wish to cancel the subscription or to get the money back, and "תפריט" (task 15d8f57f), are not additions to the
   // summary: the normal flow of a paying client answers them — the approved cancel question by the 30 days, or the
   // menu with "חיוב וביטול". The wait stays until the client says yes to the cancel (endWaitOnCancel below).
-  // With client mode off (as on live) a typed cancel got "העברתי לדיוה": the cancel goes as the menu's "לבטל את המנוי"
-  // (x2-menus.js, the same question and buttons, the same record for its yes); a state the menu cannot answer → on.
+  const out = await io();
+  try {
+    if (await out.standdown(from, { businessId })) return false; // Diva is in this chat
+  } catch { /* fails soft: go on */ }
+
+  // The cancel / refund question is open (task 15d8f57f): its answer — "כן", "כן, לבטל", "להמשיך עם האתר", typed or
+  // recorded — is the normal flow's (agents/client.js cancelTurn), never an addition or the question again.
+  if (await cancelAsked(businessId, from)) return false;
+  // A wish to cancel / the money back is not an addition: with client mode off (as on live) a typed cancel got "העברתי
+  // לדיוה", so it goes as the menu's "לבטל את המנוי" (x2-menus.js: the same question and buttons, the same record for its
+  // yes); a state the menu cannot answer → the normal flow. "תפריט" → the menu, with "חיוב וביטול". The wait stays until
+  // the yes (endWaitOnCancel below).
   if (message?.type === 'text') {
     const body = String(textOf(message)).trim();
     if ((await import('./x2-cancel.js')).wantsToCancel(body)) return cancelAsMenu({ businessId, from, text: body });
     if ((await import('./x2-menus.js')).wantsMenu(body)) return false;
   }
-
-  const out = await io();
-  try {
-    if (await out.standdown(from, { businessId })) return false; // Diva is in this chat
-  } catch { /* fails soft: go on */ }
 
   const iso = new Date(now).toISOString();
   // confirm_pending only where the column exists (its file may not be run yet).
