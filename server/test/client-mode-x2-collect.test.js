@@ -562,3 +562,58 @@ test('expressState { fresh }: past the cached copy — the month as the portal h
   assert.equal((await menus.expressState(PH, Date.now(), { fresh: true })).quota.used, 3);
   menus._setDepsForTest({});
 });
+
+// ── The one reminder of a list nobody tapped (task b137a6c2, x2-followups.js): after it, the list answers as before ──
+const REMIND = 'העדכונים שכתבתם שמורים אצלי. להתחיל לעבוד עליהם?';
+// The reminder row, as the sweep writes it: the list's state and changes, and its mark.
+const remindRow = (w) => {
+  const l = w.list();
+  w.rows.push({ id: 9000 + w.rows.length, direction: 'out', message_type: C.LIST_TYPE, text: REMIND, sent_text: REMIND, handled: 'client_mode',
+    media: C.listMedia(l.state, l.changes, { reminded: true, reminded_at: new Date().toISOString() }), created_at: new Date().toISOString() });
+};
+// The same client turn after the first wording and after the reminder → the same answer, the same list.
+async function sameAfterReminder(msg, setup = (w) => { w.state = live; }) {
+  // One world at a time (the handler's seams are global).
+  const a = world(); setup(a); await a.open(); await a.say('שינוי ראשון');
+  const ra = await a.say(msg);
+  const b = world(); setup(b); await b.open(); await b.say('שינוי ראשון'); remindRow(b);
+  const rb = await b.say(msg);
+  return { a, b, ra, rb };
+}
+
+test('reminder: the approved text word for word, the buttons of X2_COLLECT_GOT_BUTTONS', () => {
+  assert.equal(T.X2_COLLECT_REMIND, REMIND);
+});
+
+test('after the reminder: "להתחיל לעבוד על זה" opens the request once, as after the first wording', async () => {
+  const { a, b, ra, rb } = await sameAfterReminder(GO);
+  assert.equal(rb.text, R.OPENED_TEXT);
+  assert.deepEqual([rb.text, rb.buttons], [ra.text, ra.buttons]);
+  assert.deepEqual(b.portal, a.portal);
+  assert.deepEqual(b.portal, [{ changes: ['שינוי ראשון'], mode: 'all' }]);
+  await b.say(GO);
+  assert.equal(b.portal.length, 1, 'a double tap opens nothing more');
+});
+
+test('after the reminder: "כן" confirms, "עדכון נוסף" asks what else, a typed update is added — as after the first wording', async () => {
+  for (const msg of ['כן', { tap: 'עדכון נוסף' }, 'להוסיף את שעות הפתיחה']) {
+    const { a, b, ra, rb } = await sameAfterReminder(msg);
+    assert.deepEqual([rb.text, rb.buttons], [ra.text, ra.buttons], JSON.stringify(msg));
+    assert.deepEqual({ state: b.list().state, changes: b.list().changes }, a.list(), JSON.stringify(msg));
+    assert.deepEqual(b.portal, a.portal);
+  }
+});
+
+test('after the reminder: a new update keeps the mark on the list (no second reminder for it); a new list has none', async () => {
+  const w = world(); w.state = live;
+  await w.open(); await w.say('שינוי ראשון'); remindRow(w);
+  const at = w.list().reminded_at;
+  await w.say('שינוי שני');
+  assert.deepEqual(w.list(), { state: 'got', changes: ['שינוי ראשון', 'שינוי שני'], reminded_at: at });
+  await w.say({ tap: 'עדכון נוסף' });
+  assert.equal(w.list().reminded_at, at);
+  await w.say(GO);
+  await w.open();
+  await w.say('רשימה חדשה');
+  assert.equal(w.list().reminded_at, undefined, 'a new list may get its own reminder');
+});

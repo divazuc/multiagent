@@ -14,6 +14,11 @@
 //            Both: inside the 24-hour window the text; outside it the approved template (x2_start_reminder /
 //            x2_sketches_reminder, LIZI_X2_TEMPLATES — Diva's wordings of 24.12), until then a ready message to Diva. Not after a question to Diva that waits ([חדש 41]: no reminders), nor while "לדבר עם דיוה" is open.
 //   [חדש 27] the retries of x2-glitch.js, every minute.
+//   An update list (x2-collect.js) whose question ("קיבלתי! יש עדכון נוסף…", the 5, the long list) waits with no tap →
+//            once per list (reminded_at on the list, marked on its row before the send): "העדכונים שכתבתם שמורים
+//            אצלי. להתחיל לעבוד עליהם?" with X2_COLLECT_GOT_BUTTONS, at the time remindWindow gives (20 hours after the
+//            last update, 09:00–20:00 not on Saturday, inside the client's 24-hour window — no template, ever). Not while
+//            Diva is in the chat, after "נציג" / "הסר" / a cancel, or when another question went out after the list.
 //
 // Diva in the chat → nothing to the client this round; after a lead's "הסר" (opted_out_at, or optout_ask_at while the
 // question waits — Diva 24.12) never, nor to a client who cancelled (cancelled_at, "ההחזר בוצע"). A paying client's
@@ -25,6 +30,9 @@ import { waPhone, inWindow } from './updates.js';
 import { JEWISH_HOLIDAYS } from '../holidays.js';
 import { x2ConfirmRemind, X2_BUTTONS as B, X2_DIVA_STILL, X2_DIVA_STILL_BUTTONS, REMIND_OPENING, whereStopped, sketchLink } from './x2-texts.js';
 import { templateApproved } from './x2-outbox.js';
+import { LIST_TYPE, listOf, waitsForTap, remindWindow, listMedia } from './x2-collect.js';
+import { X2_COLLECT_REMIND, X2_COLLECT_GOT_BUTTONS } from './x2-texts.js';
+import { normalizeIlPhone } from '../booster-client.js';
 
 export const CONFIRM_REMIND_MS = 24 * 3600 * 1000;
 export const START_REMIND_MS = 23 * 3600 * 1000;    // "למחרת": the next day, still inside the 24 hours of the opening
@@ -97,6 +105,37 @@ export function _realDbWith(supabase) {
       if (error) throw error;
       return (data ?? []).length > 0;
     },
+    // The update lists of the last day (x2-collect.js), newest first.
+    async listsWaiting(businessId, since) {
+      const { data, error } = await supabase.from('client_messages').select('id, session_id, message_type, media, created_at')
+        .eq('business_id', businessId).eq('direction', 'out').eq('message_type', LIST_TYPE).gte('created_at', since)
+        .order('created_at', { ascending: false }).limit(500);
+      if (error) throw error;
+      return data ?? [];
+    },
+    async lastOut(businessId, sessionId) {
+      const { data, error } = await supabase.from('client_messages').select('id, message_type, created_at').eq('business_id', businessId)
+        .eq('session_id', sessionId).eq('direction', 'out').order('created_at', { ascending: false }).limit(1);
+      if (error) throw error;
+      return data?.[0] ?? null;
+    },
+    async getSession(businessId, phone) {
+      const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
+    // The list's reminder, once: only a row with no reminded_at yet (a second round in parallel updates nothing).
+    async claimListReminder(row, at) {
+      const media = (row.media ?? []).map((m) => (m?.type === LIST_TYPE ? { ...m, reminded: true, reminded_at: at } : m));
+      const { data, error } = await supabase.from('client_messages').update({ media }).eq('id', row.id)
+        .not('media', 'cs', JSON.stringify([{ type: LIST_TYPE, reminded: true }])).select('id');
+      if (error) throw error;
+      return (data ?? []).length > 0;
+    },
+    async saveOut(row) {
+      const { error } = await supabase.from('client_messages').insert(row);
+      if (error) throw error;
+    },
     async lastInbound(businessId, phone, sessionAt) {
       const { data } = await supabase.from('client_messages').select('created_at').eq('business_id', businessId)
         .eq('session_id', waPhone(phone)).eq('direction', 'in').order('created_at', { ascending: false }).limit(1);
@@ -124,6 +163,7 @@ async function io() {
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
     standdown: standdownActive,
     lookupLead: lookupBoosterLeadByPhone,
+    lastQuestion: (await import('./x2-last-question.js')).lastQuestionOf,
   };
 }
 
@@ -219,6 +259,47 @@ async function sketchReminders({ db, out, businessId, env, now }) {
   return sent;
 }
 
+// The update list nobody tapped (x2-collect.js): one reminder per list, inside the client's 24-hour window only.
+// The chat's newest list of the last day; it must still be Lizi's last message and the client's last word before it.
+async function collectReminders({ db, out, businessId, now }) {
+  let sent = 0;
+  const seen = new Set();
+  for (const row of await db.listsWaiting(businessId, new Date(now - DAY).toISOString())) {
+    if (seen.has(row.session_id)) continue;
+    seen.add(row.session_id);
+    const list = listOf(row);
+    if (!waitsForTap(row, now) || list.reminded_at) continue;
+    const at = Date.parse(row.created_at);
+    const phone = normalizeIlPhone(row.session_id);
+    if (!phone) continue;
+    const lastIn = await db.lastInbound(businessId, phone, null);
+    const w = remindWindow(at, Date.parse(lastIn ?? ''));
+    if (!w || now < w.from || now >= w.to) continue;
+    if (Date.parse(lastIn) > at) continue; // the client wrote after the list: its answer is not the list's
+    const last = await db.lastOut(businessId, row.session_id);
+    if (last && String(last.id) !== String(row.id)) continue; // another answer or question went out after the list
+    const q = out.lastQuestion?.(businessId, row.session_id, now);
+    if (q && q.at > at && ![...(q.ids ?? [])].every((id) => /^x2l:/.test(String(id)))) continue;
+    const session = await db.getSession(businessId, phone).catch(() => null);
+    if (session && quietRow(session)) continue; // "נציג", "הסר", a cancel, a question waiting for Diva
+    if (await out.standdown(row.session_id, { businessId }).catch(() => true)) continue; // Diva is in the chat
+    const iso = new Date(now).toISOString();
+    if (!(await db.claimListReminder(row, iso))) continue;
+    let res = null;
+    try {
+      res = await out.sendButtons({ to: row.session_id, text: X2_COLLECT_REMIND, buttons: X2_COLLECT_GOT_BUTTONS, businessId });
+    } catch (e) { console.error('[x2-followups] the list reminder failed (not again):', e.message); continue; }
+    sent += 1;
+    // The reminder is the list's question now: "להתחיל לעבוד על זה", "עדכון נוסף", "כן" or an update answer it as before.
+    await db.saveOut({
+      business_id: businessId, session_id: row.session_id, direction: 'out', wa_message_id: res?.messages?.[0]?.id ?? null,
+      message_type: LIST_TYPE, text: X2_COLLECT_REMIND, sent_text: X2_COLLECT_REMIND, handled: 'client_mode',
+      media: listMedia(list.state, list.changes, { reminded: true, reminded_at: iso }),
+    }).catch((e) => console.error('[x2-followups] saving the list reminder failed:', e.message));
+  }
+  return sent;
+}
+
 // x2-outbox.js, after Booster's "ההחזר בוצע": the client cancelled — kept on the list, no more reminders (Diva 24.12).
 export async function markCancelled({ businessId, phone, at }) {
   const db = await getDb();
@@ -254,7 +335,7 @@ async function divaStill({ db, out, businessId, now }) {
 export async function runX2Followups(now = deps.now?.() ?? Date.now()) {
   const env = deps.env ?? process.env;
   const businessId = env.LIZI_X2_BUSINESS_ID;
-  const res = { reminded: 0, still: 0, started: 0, sketches: 0 };
+  const res = { reminded: 0, still: 0, started: 0, sketches: 0, collect: 0 };
   if (env.LIZI_X2 !== 'on' || env.LIZI_X2_REMINDERS !== 'on' || !businessId) return res;
   const db = await getDb();
   const out = await io();
@@ -262,6 +343,7 @@ export async function runX2Followups(now = deps.now?.() ?? Date.now()) {
   try { res.still = await divaStill({ db, out, businessId, now }); } catch (e) { console.error('[x2-followups] [43] failed:', e.message); }
   try { res.started = await startReminders({ db, out, businessId, env, now }); } catch (e) { console.error('[x2-followups] [39] start failed:', e.message); }
   try { res.sketches = await sketchReminders({ db, out, businessId, env, now }); } catch (e) { console.error('[x2-followups] [39] sketches failed:', e.message); }
+  try { res.collect = await collectReminders({ db, out, businessId, now }); } catch (e) { console.error('[x2-followups] list reminders failed:', e.message); }
   return res;
 }
 
