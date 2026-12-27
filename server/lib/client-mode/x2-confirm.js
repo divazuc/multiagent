@@ -211,6 +211,20 @@ const wantsDivaNow = (t) => asksForDiva(t);
 // A question, not an addition: a question mark, or a question word first.
 const asksAQuestion = (t) => /\?\s*$/.test(t) || /^\s*(?:מתי|איך|למה|כמה|האם|איפה|מה קורה|מה עם)(?=\s|$)/.test(t);
 
+// → true when the menu's cancel row answered; false → the normal flow (never throws).
+const CANCEL_ROW = { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'x2m:bill:cancel', title: 'לבטל את המנוי' } } };
+async function cancelAsMenu({ businessId, from, text }) {
+  try {
+    const menus = deps.menus ?? await import('./x2-menus.js');
+    if (!menus.menusOn(deps.env ?? process.env)) return false;
+    const r = await menus.handlePaidMenu({ businessId, from, contact: null, message: CANCEL_ROW, text });
+    return !!r?.handled;
+  } catch (e) {
+    console.error('[x2-confirm] the cancel question failed — normal flow:', e.message);
+    return false;
+  }
+}
+
 async function handleLocked({ businessId, from, phone, message, name = null }, now) {
   let db, session;
   try {
@@ -231,6 +245,16 @@ async function handleLocked({ businessId, from, phone, message, name = null }, n
         .catch((e) => console.error('[x2-confirm] "הסר": the reminder not closed:', e.message));
     }
     return false;
+  }
+  // A wish to cancel the subscription or to get the money back, and "תפריט" (task 15d8f57f), are not additions to the
+  // summary: the normal flow of a paying client answers them — the approved cancel question by the 30 days, or the
+  // menu with "חיוב וביטול". The wait stays until the client says yes to the cancel (endWaitOnCancel below).
+  // With client mode off (as on live) a typed cancel got "העברתי לדיוה": the cancel goes as the menu's "לבטל את המנוי"
+  // (x2-menus.js, the same question and buttons, the same record for its yes); a state the menu cannot answer → on.
+  if (message?.type === 'text') {
+    const body = String(textOf(message)).trim();
+    if ((await import('./x2-cancel.js')).wantsToCancel(body)) return cancelAsMenu({ businessId, from, text: body });
+    if ((await import('./x2-menus.js')).wantsMenu(body)) return false;
   }
 
   const out = await io();
@@ -287,6 +311,8 @@ async function handleLocked({ businessId, from, phone, message, name = null }, n
       try { transcript = await out.transcribe(message.audio.id, businessId); } catch (e) {
         console.error('[x2-confirm] transcription failed:', e.message);
       }
+      // A voice note asking to cancel: as the typed one, the normal flow answers it.
+      if (transcript && (await import('./x2-cancel.js')).wantsToCancel(transcript)) return cancelAsMenu({ businessId, from, text: transcript });
       if (transcript) item = { action: 'add', text: transcript, kind: 'voice', messageId, at: iso };
     }
   }
@@ -304,7 +330,8 @@ async function handleLocked({ businessId, from, phone, message, name = null }, n
   const res = await flush(out, phone, [...before, item], true);
 
   if (res.end) {
-    await endWait();
+    // "already started": the sketches did start — a later "מאושר, נצא לדרך" gets "already started" (x2-taps.js).
+    await endWait(item.action === 'confirm' && res.end === 'already_started' ? { confirmed_at: iso } : {});
     const lost = before.slice(res.saved.length);
     if (lost.length) await out.notify(`${who}: בוסטר כבר לא מחכה לאישור בליד (${res.end}), ולכן לא נשמר: ${lost.map(describe).join(' · ')}`);
     if (item.action === 'confirm' && res.end === 'already_started') {
@@ -339,6 +366,28 @@ async function handleLocked({ businessId, from, phone, message, name = null }, n
     await out.notify(`${who}: ליזי לא הצליחה לשמור בבוסטר — ${reasonOf(res.error)}, ואין ניסיון חוזר. ללקוח נאמר שליזי מוודאת שזה נרשם ותעדכן בקרוב. לרשום בליד בבוסטר: ${res.left.map(describe).join(' · ')}`);
   }
   return true;
+}
+
+// After the client's yes to the cancel (handler.js, the approved refund-yes or cancel-done reply went out; task
+// 15d8f57f): the wait is over — no [חדש 12] reminder (x2-followups.js reads confirm_wait_at), nothing kept for Booster
+// is sent later, and a late "מאושר, נצא לדרך" starts nothing (confirmed_at stays empty: x2-taps.js promises nothing).
+// → true when a wait was closed. Never throws.
+export function endWaitOnCancel({ businessId, phone }, now = deps.now?.() ?? Date.now()) {
+  return withLock(`${businessId}:${phone}`, async () => {
+    try {
+      const db = await getDb();
+      const session = await db.getSession(businessId, phone);
+      if (!session?.confirm_wait_at) return false;
+      const patch = { confirm_wait_at: null, confirmed_at: null };
+      if ('confirm_pending' in session) patch.confirm_pending = null;
+      if (!session.confirm_reminded_at) patch.confirm_reminded_at = new Date(now).toISOString();
+      await db.update(businessId, phone, patch);
+      return true;
+    } catch (e) {
+      console.error('[x2-confirm] wait not closed after the cancel:', e.message);
+      return false;
+    }
+  });
 }
 
 // ── The retry, every 2 minutes ──────────────────────────────────────────────
@@ -391,7 +440,8 @@ async function retryOne({ db, out, businessId, phone, to, session, queue, quiet,
   const res = await flush(out, phone, queue, false);
   if (res.end) {
     const direction = res.endItem?.action === 'direction';
-    await db.update(businessId, phone, direction ? { confirm_pending: null } : { confirm_wait_at: null, confirm_pending: null });
+    const started = res.endItem?.action === 'confirm' && res.end === 'already_started' ? { confirmed_at: new Date(now).toISOString() } : {};
+    await db.update(businessId, phone, direction ? { confirm_pending: null } : { confirm_wait_at: null, confirm_pending: null, ...started });
     const why = direction ? `בוסטר לא קיבל את הכיוון לסקיצה הנוספת (${res.end})` : `בוסטר כבר לא מחכה לאישור בליד (${res.end})`;
     await out.notify(`${who}: ${why}, ולכן לא נשמר: ${queue.slice(res.saved.length).map(describe).join(' · ')}`);
     return 0;

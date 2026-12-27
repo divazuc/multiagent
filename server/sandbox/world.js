@@ -312,6 +312,11 @@ export async function createWorld({
       async skipUnsure(businessId, phone, at) {
         await db.from('x2_sessions').update({ last_unsure_at: at }).eq('business_id', businessId).eq('phone', phone);
       },
+      // "מאושר, נצא לדרך" after the wait: "already started" only with confirmed_at (task 15d8f57f).
+      async session(businessId, phone) {
+        const { data } = await db.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
+        return data ?? null;
+      },
     }),
   });
   m.paycheck?._setDepsForTest({

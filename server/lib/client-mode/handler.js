@@ -768,6 +768,15 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
     text: reply, draft: reply, sent_text: reply, client_refs: clients,
     handled: 'client_mode', request_id: requestId, ...(collected ? { media: collected.media } : {}),
   }).catch((e) => console.error('[client-mode] saving the reply failed:', e.message));
+  // The client said yes to the cancel (the approved refund-yes / cancel-done went out): a summary still waiting for the
+  // confirm closes now — no reminder, and a late "מאושר, נצא לדרך" starts nothing (x2-confirm.js, task 15d8f57f).
+  if (x2Biz) {
+    const C = await import('./x2-cancel.js');
+    if (reply === C.REFUND_YES_TEXT || reply.startsWith(C.CANCEL_DONE_SCRIPT.split('{')[0])) {
+      await (deps.endWaitOnCancel ?? (await import('./x2-confirm.js')).endWaitOnCancel)({ businessId, phone: normalizeIlPhone(from) })
+        .catch((e) => console.error('[client-mode] confirm wait not closed after the cancel:', e.message));
+    }
+  }
   await quiet();
   return reply;
 }
