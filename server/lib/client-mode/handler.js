@@ -740,6 +740,16 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
     buttons = res?.buttons ?? null;
   }
   if (!reply) return null;
+  // The client said yes to the cancel (cancelTurn's approved refund-yes / cancel-done — the cancel is recorded, or Diva
+  // has it): a summary still waiting for the confirm closes now, even when Diva took the chat meanwhile — no reminder,
+  // and a late "מאושר, נצא לדרך" starts nothing (x2-confirm.js, task 15d8f57f).
+  if (x2Biz) {
+    const C = await import('./x2-cancel.js');
+    if (reply === C.REFUND_YES_TEXT || reply.startsWith(C.CANCEL_DONE_SCRIPT.split('{')[0])) {
+      await (deps.endWaitOnCancel ?? (await import('./x2-confirm.js')).endWaitOnCancel)({ businessId, phone: normalizeIlPhone(from) })
+        .catch((e) => console.error('[client-mode] confirm wait not closed after the cancel:', e.message));
+    }
+  }
 
   // Diva may have answered from the app while the agent was thinking.
   if (await isStoodDown(from, { businessId })) return null;

@@ -108,6 +108,23 @@ export const askedRefund = (lastText) => /החזר מלא/.test(lastText ?? '') 
 const END = '(?=$|[^\\u0590-\\u05FF])';
 const KEEP = new RegExp(`להמשיך|להישאר|לא לבטל|^\\s*(לא|רגע|עוד לא)${END}|טעות|התחרטתי`);
 export const keepsSite = (message) => KEEP.test(String(message ?? '').trim());
+// A wish to cancel the subscription or to get the money back, in the client's own words (task 15d8f57f: while the
+// summary waits for the confirm, "אני רוצה לבטל את המנוי" was recorded as an addition). A cancel word alone is not
+// enough — the site's content has cancels too ("תבטלו את התמונה השנייה", "בלי ביטול תורים באתר", "מדיניות הביטולים"):
+// the money back; or a cancel word with the subscription / the order / everything; or a cancel word with nothing
+// after it but "לי", "את זה", "בבקשה" (a bare "אני רוצה לבטל" — in doubt, the cancel question, never a silent addition).
+const H = '\\u0590-\\u05FF';
+const CANCEL_WORD = new RegExp(`(?:^|[^${H}])[וש]?(?:לבטל|תבטלו|תבטלי|תבטל|בטלו|בטלי|מבטל|מבטלת|מבטלים|אבטל|נבטל|ביטול)(?=$|[^${H}])`);
+const CANCEL_WHAT = /מנוי|הזמנה|ההזמנה|העסקה|החבילה|ההתקשרות|ההרשמה|הוראת הקבע|את הכל|את הכול|הכל$|הכול$|את האתר[\s.!?]*$/;
+const CANCEL_BARE = new RegExp(`(?:לבטל|תבטלו|תבטלי|תבטל|בטלו|בטלי|ביטול)(?:\\s+(?:לי|לנו|את זה|זה|הכל|הכול|בבקשה|אותו|אותה|עכשיו|מיד))*[\\s.!?,🙏]*$`);
+const MONEY_BACK = /החזר כספי|החזר מלא|לקבל החזר|רוצה החזר|רוצים החזר|את הכסף|הכסף בחזרה|כסף בחזרה|תחזירו לי|תחזירי לי|להחזיר לי|להחזיר לנו|זיכוי/;
+export function wantsToCancel(message) {
+  const t = String(message ?? '').trim();
+  if (!t) return false;
+  if (MONEY_BACK.test(t)) return true;
+  return CANCEL_WORD.test(t) && (CANCEL_WHAT.test(t) || CANCEL_BARE.test(t));
+}
+
 export function confirmsRefund(message) {
   const t = String(message ?? '').trim();
   if (!t || keepsSite(t)) return false;

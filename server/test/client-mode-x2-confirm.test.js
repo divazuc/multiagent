@@ -109,7 +109,7 @@ test('the summary is cut to 500 characters', async () => {
 });
 
 // ── x2-confirm.js: while the lead waits ─────────────────────────────────────
-function waiting({ wait = true, standdown = false, start = () => ({ ok: true, data: { count: 1 } }), transcript = 'רוצה גם עמוד אודות', pendingCol = true, pending = null } = {}) {
+function waiting({ wait = true, standdown = false, start = () => ({ ok: true, data: { count: 1 } }), transcript = 'רוצה גם עמוד אודות', pendingCol = true, pending = null, menus = undefined, lastQ = null } = {}) {
   const session = { business_id: BIZ, phone: PHONE, name: 'דיוה', confirm_wait_at: wait ? new Date(T0 - HOUR).toISOString() : null };
   if (pendingCol) session.confirm_pending = pending;
   const calls = [];
@@ -119,7 +119,9 @@ function waiting({ wait = true, standdown = false, start = () => ({ ok: true, da
   cf._setDepsForTest({
     now: () => T0,
     sleep: async (ms) => { sleeps.push(ms); },
-    env: { LIZI_X2_BUSINESS_ID: BIZ },
+    env: { LIZI_X2_BUSINESS_ID: BIZ, ...(menus ? { LIZI_X2_MENUS: 'on' } : {}) },
+    menus,
+    lastQuestion: { lastQuestionOf: () => lastQ },
     db: {
       async listPending() { return session.confirm_pending ? [session] : []; },
       async getSession() { return session; },
@@ -479,4 +481,148 @@ test('"הסר" while the summary waits: not an addition, and the [חדש 12] rem
     assert.equal(w.session.confirm_reminded_at, new Date(T0).toISOString());
     assert.equal(w.session.opted_out_at, undefined); // x2-entry.js sets it, and then marks the lead in Booster
   }
+});
+
+// ── task 15d8f57f: a cancel while the summary waits ─────────────────────────
+const CANCELS = ['אני רוצה לבטל את המנוי', 'התחרטתי, תבטלו לי ותחזירו לי את הכסף', 'אני רוצה לבטל', 'אפשר לקבל החזר כספי?', 'ביטול המנוי בבקשה', 'תבטלו לי את ההזמנה'];
+const CONTENT = ['תבטלו את התמונה השנייה', 'בלי ביטול תורים באתר', 'להוסיף את מדיניות הביטולים שלנו', 'לבטל את הכפתור של הוואטסאפ בתחתית', 'להחזיר את הלוגו הישן'];
+
+test('a wish to cancel / the money back, and "תפריט": not an addition — the normal flow answers (task 15d8f57f)', async () => {
+  for (const body of [...CANCELS, 'תפריט', 'התפריט']) {
+    const w = waiting();
+    assert.equal(await w.say(txt(body)), false, body);
+    assert.equal(w.calls.length + w.sent.length + w.notes.length, 0, body);
+    assert.ok(w.session.confirm_wait_at, `${body}: the wait stays until the yes`);
+  }
+});
+
+test('the site\'s own cancels stay additions (task 15d8f57f)', async () => {
+  for (const body of CONTENT) {
+    const w = waiting();
+    assert.equal(await w.say(txt(body)), true, body);
+    assert.deepEqual(w.calls, [{ phone: PHONE, action: 'add', text: body, kind: 'text', messageId: 'wamid.in1' }], body);
+    assert.equal(w.sent[0].text, texts.X2_CONFIRM_ADDED, body);
+  }
+});
+
+test('a voice note whose transcript asks to cancel: not an addition (task 15d8f57f)', async () => {
+  const w = waiting({ transcript: 'היי, אני רוצה לבטל את המנוי ולקבל את הכסף בחזרה' });
+  assert.equal(await w.say({ type: 'audio', audio: { id: 'm1' } }), false);
+  assert.equal(w.calls.length + w.sent.length, 0);
+  const v = waiting({ transcript: 'תבטלו את התמונה השנייה בבקשה' });
+  assert.equal(await v.say({ type: 'audio', audio: { id: 'm1' } }), true);
+  assert.equal(v.calls[0].action, 'add');
+});
+
+test('after the yes to the cancel: the wait, its queue and the reminder close; the confirm then starts nothing (task 15d8f57f)', async () => {
+  const w = waiting({ pending: [{ action: 'add', text: 'עוד דבר', kind: 'text', messageId: 'm0', at: 'T' }] });
+  assert.equal(await cf.endWaitOnCancel({ businessId: BIZ, phone: PHONE }), true);
+  assert.equal(w.session.confirm_wait_at, null);
+  assert.equal(w.session.confirm_pending, null);
+  assert.equal(w.session.confirmed_at, null);
+  assert.equal(w.session.confirm_reminded_at, new Date(T0).toISOString());
+  assert.equal(await w.say(tap('x2p:go', 'מאושר, נצא לדרך')), false); // not waiting: Booster is never asked to start
+  assert.equal(w.calls.length + w.sent.length, 0);
+  assert.equal(await cf.endWaitOnCancel({ businessId: BIZ, phone: PHONE }), false); // twice: nothing more
+});
+
+test('no wait: the cancel closes nothing (task 15d8f57f)', async () => {
+  const w = waiting({ wait: false });
+  assert.equal(await cf.endWaitOnCancel({ businessId: BIZ, phone: PHONE }), false);
+  assert.equal(w.session.confirm_reminded_at, undefined);
+});
+
+test('"להמשיך עם האתר": nothing closes it, and the confirm works as always (task 15d8f57f)', async () => {
+  const w = waiting({ start: () => ({ ok: true, data: { confirmed_at: '2026-12-16T08:00:00Z' } }) });
+  assert.equal(await w.say(txt('אני רוצה לבטל את המנוי')), false);
+  assert.ok(w.session.confirm_wait_at);
+  assert.equal(await w.say(tap('x2p:go', 'מאושר, נצא לדרך')), true);
+  assert.equal(w.calls[0].action, 'confirm');
+  assert.equal(w.session.confirmed_at, '2026-12-16T08:00:00Z');
+});
+
+test('Booster says already started: confirmed_at is set, so a later tap gets "already started" (task 15d8f57f)', async () => {
+  const w = waiting({ start: () => ({ ok: false, error: 'already_started' }) });
+  assert.equal(await w.say(tap('x2p:go', 'מאושר, נצא לדרך')), true);
+  assert.equal(w.sent[0].text, texts.X2_CONFIRM_ALREADY);
+  assert.equal(w.session.confirmed_at, new Date(T0).toISOString());
+});
+
+// x2-taps.js: "מאושר, נצא לדרך" after the wait closed.
+const tp = await import('../lib/client-mode/x2-taps.js');
+function lateTap(session, fail = false) {
+  const sent = [];
+  const notes = [];
+  tp._setDepsForTest({
+    io: {
+      async standdown() { return false; },
+      async session() { if (fail) throw new Error('down'); return session; },
+      async sendText(a) { sent.push(a); return {}; },
+      async saveOut() {},
+      async notify(t) { notes.push(t); },
+    },
+  });
+  return { sent, notes, run: () => tp.handleX2Tap({ businessId: BIZ, from: TO, phone: PHONE, tap: 'x2p:go', name: 'דיוה' }) };
+}
+
+test('a late "מאושר, נצא לדרך": "already started" only after a real confirm; after a cancel nothing is promised (task 15d8f57f)', async () => {
+  const ok = lateTap({ confirmed_at: '2026-12-16T08:00:00Z' });
+  await ok.run();
+  assert.equal(ok.sent[0].text, texts.X2_CONFIRM_ALREADY);
+  assert.equal(ok.notes.length, 0);
+  for (const [s, fail] of [[{ confirmed_at: null, confirm_reminded_at: 'T' }, false], [null, false], [null, true]]) {
+    const c = lateTap(s, fail);
+    await c.run();
+    assert.equal(c.sent.length, 1);
+    assert.doesNotMatch(c.sent[0].text, /סקיצות/);
+    assert.equal(c.sent[0].text, 'תודה! העברתי לדיוה, והיא תעדכן אתכם בקרוב.');
+    assert.match(c.notes[0], /הסקיצות לא התחילו/);
+  }
+  tp._setDepsForTest({});
+});
+
+test('menus on: a typed or recorded cancel gets the menu\'s "לבטל את המנוי" (its question); a state it cannot answer → the normal flow (task 15d8f57f)', async () => {
+  const rows = [];
+  const menus = (answer) => ({ menusOn: (env) => env.LIZI_X2_MENUS === 'on', async handlePaidMenu(a) { rows.push(a); return answer; } });
+  const w = waiting({ menus: menus({ handled: true, done: 'refund_ask' }) });
+  assert.equal(await w.say(txt('אני רוצה לבטל את המנוי')), true);
+  assert.equal(rows[0].message.interactive.list_reply.id, 'x2m:bill:cancel');
+  assert.equal(rows[0].from, TO);
+  assert.equal(w.calls.length + w.sent.length, 0);
+  assert.ok(w.session.confirm_wait_at, 'the wait stays until the yes');
+  const v = waiting({ menus: menus({ handled: true }), transcript: 'תבטלו לי את המנוי בבקשה' });
+  assert.equal(await v.say({ type: 'audio', audio: { id: 'm1' } }), true);
+  assert.equal(rows.at(-1).text, 'תבטלו לי את המנוי בבקשה');
+  const p = waiting({ menus: menus({ passOn: true }) });
+  assert.equal(await p.say(txt('אני רוצה לבטל את המנוי')), false);
+  const c = waiting({ menus: menus({ handled: true }) });
+  assert.equal(await c.say(txt('תבטלו את התמונה השנייה')), true);
+  assert.equal(c.calls[0].action, 'add'); // the site's content: still an addition, never the menu
+  assert.equal(rows.length, 3);
+});
+
+test('the refund / cancel question is open: its typed or recorded answer is the normal flow\'s — never an addition or the question again (task 15d8f57f)', async () => {
+  const rows = [];
+  const menus = { menusOn: () => true, async handlePaidMenu(a) { rows.push(a); return { handled: true }; } };
+  const lastQ = { ids: new Set(['x2x:yes', 'x2x:no']) };
+  for (const body of ['כן', 'כן, לבטל', 'כן, לבטל ולקבל החזר', 'להמשיך עם האתר', 'רגע, עוד לא']) {
+    const w = waiting({ menus, lastQ });
+    assert.equal(await w.say(txt(body)), false, body);
+    assert.equal(w.calls.length + w.sent.length, 0, body);
+  }
+  const v = waiting({ menus, lastQ, transcript: 'כן, תבטלו' });
+  assert.equal(await v.say({ type: 'audio', audio: { id: 'm1' } }), false);
+  assert.equal(v.calls.length, 0);
+  assert.equal(rows.length, 0);
+  // Another question open (the menu's): an addition as always.
+  const o = waiting({ menus, lastQ: { ids: new Set(['x2m:menu']) } });
+  assert.equal(await o.say(txt('רוצה גם עמוד צור קשר')), true);
+  assert.equal(o.calls[0].action, 'add');
+});
+
+test('Diva is in the chat: a typed cancel sends nothing from here (task 15d8f57f)', async () => {
+  const rows = [];
+  const w = waiting({ standdown: true, menus: { menusOn: () => true, async handlePaidMenu(a) { rows.push(a); return { handled: true }; } } });
+  assert.equal(await w.say(txt('אני רוצה לבטל את המנוי')), false);
+  assert.equal(rows.length + w.sent.length + w.calls.length, 0);
 });

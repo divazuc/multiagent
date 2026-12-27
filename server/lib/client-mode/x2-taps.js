@@ -136,6 +136,12 @@ async function io() {
       return media.transcribeReal(got.bytes);
     },
     notify: (text) => notifyDiva({ kind: KIND.question, text }),
+    // '*' so a table without the columns reads as empty.
+    async session(businessId, phone) {
+      const { data, error } = await supabase.from('x2_sessions').select('*').eq('business_id', businessId).eq('phone', phone).maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
     async saveOut(row) {
       const { error } = await supabase.from('client_messages').insert(row);
       if (error) throw error;
@@ -155,7 +161,15 @@ export async function handleX2Tap({ businessId, from, phone, tap, name = null, c
     if (await out.standdown(from, { businessId })) return null; // Diva is in this chat: on as before
   } catch { /* fails soft: go on */ }
   if (LIST_TAPS[tap]) return listTap(out, { businessId, from, phone, tap, name, messageId }, now);
-  const a = ANSWERS[tap] ?? CLIENT_ANSWERS[tap];
+  let a = ANSWERS[tap] ?? CLIENT_ANSWERS[tap];
+  if (tap === B.confirmStart.id) {
+    // "already started" only when the sketches did start (confirmed_at, x2-confirm.js). The wait closed without it —
+    // the client cancelled ("כן, לבטל ולקבל החזר", task 15d8f57f), or Booster stopped waiting — or the session cannot be
+    // read: nothing is promised; the approved short thanks, and Diva a line.
+    let s = null;
+    try { s = await out.session(businessId, phone); } catch { s = null; }
+    if (!s?.confirmed_at) a = { text: SKETCH_FAILED, tell: 'לחץ/ה "מאושר, נצא לדרך" אחרי שההמתנה לאישור הסיכום נסגרה בלי אישור (ביטול, או שבוסטר כבר לא חיכה). הסקיצות לא התחילו דרך ליזי, ולא נאמר ללקוח שהן בעבודה. לבדוק בליד' };
+  }
   let tell = a.tell;
   let requestId = null;
   if ((tap === B.publish.id || a.notes) && out.readyRequest && contextId) {
