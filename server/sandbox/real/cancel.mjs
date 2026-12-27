@@ -13,8 +13,11 @@
 // before-confirm (task 15d8f57f): Diva's "שולם" → the summary with "מאושר, נצא לדרך" → "אני רוצה לבטל את המנוי" typed while
 // the summary waits (it was recorded as an addition) → the refund question → the yes → recorded once, the wait closed → a late
 // "מאושר, נצא לדרך" starts nothing → the bridge round: x2_refund, the sketch task never queued → "ההחזר בוצע" once.
+// after-confirm (task 4c08b70c): Diva's "שולם" → "מאושר, נצא לדרך" (the sketches start) → "אני רוצה לבטל את המנוי" typed
+// (on live, client mode off, it got "העברתי לדיוה") → the refund question, as the menu's row → the yes → recorded once → the
+// bridge round: x2_refund in Booster.
 //
-//   node sandbox/real/cancel.mjs [--cases button-inside,button-after,morning-inside,morning-after,hand,before-confirm]
+//   node sandbox/real/cancel.mjs [--cases button-inside,button-after,morning-inside,morning-after,hand,before-confirm,after-confirm]
 //   → out/cancel-<case>.json + .md, written after each case
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -22,7 +25,7 @@ import path from 'node:path';
 import { HERE, URLS, readState } from './config.mjs';
 
 const OUT = path.resolve(HERE, '../out');
-const ALL = ['button-inside', 'button-after', 'morning-inside', 'morning-after', 'hand', 'before-confirm'];
+const ALL = ['button-inside', 'button-after', 'morning-inside', 'morning-after', 'hand', 'before-confirm', 'after-confirm'];
 const argv = process.argv.slice(2);
 const CASES = (() => { const i = argv.indexOf('--cases'); return i >= 0 ? argv[i + 1].split(',') : ALL; })();
 const ago = (n) => new Date(Date.now() - n * 864e5).toISOString();
@@ -188,10 +191,49 @@ async function runBefore(c) {
   return finish(c, pre);
 }
 
+async function runAfter(c) {
+  const s = await seedLead({ status: 'x2_checkout', paid: 'none', sync: false });
+  leadId = s.leadId;
+  await setLead({ required_missing: [], materials_completed_at: new Date().toISOString() });
+  if (tables) lizi.psql(`truncate ${tables} cascade;`);
+  await resetMemory();
+  const pre = await dbs();
+  await step('0. דיוה מסמנת "שולם" → הסיכום עם "מאושר, נצא לדרך"', () => boosterStep(() => action('paid')), { expect: (st) => [
+    ...(st.booster?.status === 200 ? [] : [`בוסטר ${st.booster?.status}`]),
+    ...(st.after.lizi?.confirm_wait_at ? [] : ['ליזי לא מחכה לאישור (confirm_wait_at)']),
+  ] });
+  await step('1. "מאושר, נצא לדרך" → הסקיצות מתחילות', () => say(lizi.tap('x2p:go', 'מאושר, נצא לדרך')), { expect: async (st) => {
+    const k = await sketchState();
+    return [...(k.x2_confirmed_at ? [] : ['בבוסטר אין x2_confirmed_at']), ...(st.after.lizi?.confirm_wait_at ? ['ההמתנה לאישור לא נסגרה'] : [])];
+  } });
+  await round(); // the portal gets the client's state after the confirm (inside the 30 days)
+  await resetMemory();
+  console.info(`  [${c}] booster ${JSON.stringify((await dbs()).booster)} · sketch ${JSON.stringify(await sketchState())}`);
+  await step('2. "אני רוצה לבטל את המנוי" אחרי האישור → שאלת ההחזר', () => say(lizi.text('אני רוצה לבטל את המנוי')), { expect: (st) => [
+    ...(st.wa.some((w) => /העברתי לדיוה/.test(w.text)) ? ['"העברתי לדיוה" במקום שאלת ההחזר'] : []),
+    ...(st.wa.flatMap((w) => w.buttons).some((b) => b === 'x2x:yes|כן, לבטל ולקבל החזר') ? [] : ['אין שאלת ההחזר עם "כן, לבטל ולקבל החזר"']),
+    ...(st.tg.length ? [`דיוה קיבלה שורה: ${st.tg.join(' ‖ ').slice(0, 120)}`] : []),
+    ...(Number(st.after.portal?.cancels ?? 0) === 0 ? [] : ['נרשם ביטול לפני ה"כן"']),
+  ] });
+  await step('3. "כן, לבטל ולקבל החזר"', () => say(lizi.tap('x2x:yes', 'כן, לבטל ולקבל החזר')), { expect: (st) => [
+    ...(st.calls.portal.some((x) => /x\/cancel-request 200/.test(x)) ? [] : ['הביטול לא נרשם בפורטל']),
+    ...(Number(st.after.portal?.cancels ?? 0) === 1 ? [] : [`בפורטל ${st.after.portal?.cancels ?? 0} ביטולים`]),
+    ...(st.after.portal?.cancel_kind === 'refund' ? [] : [`בפורטל cancel_kind ${st.after.portal?.cancel_kind}`]),
+    ...(st.wa.some((w) => REFUND_MSG.test(w.text)) ? [] : ['לא יצא נוסח ההחזר']),
+  ] });
+  await step('4. סבב הגשר: בוסטר מושך את הביטול → x2_refund', () => boosterStep(round, 6000), { noAnswerOk: true, expect: (st) => {
+    const b = st.after.booster;
+    return [...none(st), ...(b?.cancel_kind === 'refund' ? [] : [`cancel_kind ${b?.cancel_kind}`]), ...(b?.status === 'x2_refund' ? [] : [`בבוסטר ${b?.status}`]),
+      ...(Number(st.after.portal?.cancels_open ?? 1) === 0 ? [] : ['הביטול בפורטל לא אושר (acked)'])];
+  } });
+  return finish(c, pre);
+}
+
 async function runCase(c) {
   current = c;
   steps = [];
   if (c === 'before-confirm') return runBefore(c);
+  if (c === 'after-confirm') return runAfter(c);
   const [kind, side] = c === 'hand' ? ['hand', 'inside'] : c.split('-');
   const refund = kind !== 'hand' && side === 'inside';
   const days = side === 'inside' ? 10 : 40;

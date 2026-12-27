@@ -77,13 +77,15 @@ export function _setDbForTest(fake) { db = fake; }
 const MEDIA_ONLY = new Set(['image', 'document', 'video']);
 const ASKS_TO_DO = /לבצע\?|לפתוח\?/;
 // A question, not a change: price, time, how — the agent answers it (x2-65), also while the sketch choice waits.
-const ASKS_NOT_NOTES = /כמה|מחיר|עולה|₪|מתי|איך|למה|האם|^\s*מה\s|^\s*מי\s|איפה|דיוה|לבטל|ביטול|החזר/;
+// A wish to cancel is x2-cancel.js wantsToCancel (task 4c08b70c): "תבטלו את התמונה השנייה" is notes, not a question.
+const ASKS_NOT_NOTES = /כמה|מחיר|עולה|₪|מתי|איך|למה|האם|^\s*מה\s|^\s*מי\s|איפה|דיוה|החזר/;
 // "היי", "שלום?", "הי ליזי", "בוקר טוב" — nothing but a greeting (tester 24.12, x2-65 / 74 / 81 / 82).
 // Offering or asking to send materials (logo, photos, texts) — answered by Diva's wording while the sketches are in the works.
 const MATERIALS_OFFER = /(?:לשלוח|אשלח|שולח|שולחת|שולחים|להעביר|אעביר|לצרף|אצרף)[^\n]{0,30}(?:לוגו|תמונ|טקסט|חומר|קבצ|קובץ)/;
 // A bare "continue" from a paying client: "להמשיך", "אני רוצה להמשיך עם האתר", "נמשיך בתהליך".
 const CONTINUE_ONLY = /^\s*(?:אני\s+|אנחנו\s+)?(?:רוצה\s+|רוצים\s+|אשמח\s+|נשמח\s+)?(?:להמשיך|נמשיך|ממשיכים)(?:\s+(?:עם|ב|את)\s*(?:ה?אתר|ה?תהליך|העבודה))?[\s.!?]*$/;
-const MATERIALS_NOT = /כמה|מחיר|עולה|₪|לבטל|ביטול|החזר|דיוה/;
+// A wish to cancel is x2-cancel.js wantsToCancel (task 4c08b70c): "תבטלו את התמונה השנייה" is a material's note.
+const MATERIALS_NOT = /כמה|מחיר|עולה|₪|החזר|דיוה/;
 // From a client who cancelled (served to the period's end): coming back, the subscription, a price or a refund.
 const CANCELLED_ASK = /לחזור|חוזר|חוזרת|מחדש|לחדש|שוב|התחרט|מנוי|לבטל|ביטול|החזר|כמה|מחיר|עולה|עלות|₪|תשלום|חיוב|לשלם/;
 const GREETING_ONLY = /^\s*(?:היי+|הי|שלום|אהלן|הלו+|בוקר טוב|צהריים טובים|ערב טוב)[\s,]*(?:ליזי)?[\s.,!?]*$/;
@@ -471,19 +473,23 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
   const { FIX_TYPE, recordFix } = deps.updates ?? await import('./updates.js');
   // A wish to talk to Diva or a person is never the fix, the notes or the direction (x2-66): the handoff below.
   const wantsPerson = Boolean(message) && (await import('./x2-entry.js')).asksForDiva(message);
-  if (lastOut?.message_type === FIX_TYPE && lastOut.request_id && message && !tapsOnly && !wantsPerson) {
+  // Nor is a wish to cancel the subscription or to get the money back, on the express business (task 4c08b70c): the
+  // menu's cancel question below. The site's own cancels ("תבטלו את התמונה השנייה") stay the fix / the notes.
+  const wantsCancel = Boolean(message) && !tapsOnly && process.env.LIZI_X2 === 'on' && businessId === process.env.LIZI_X2_BUSINESS_ID
+    && (await import('./x2-cancel.js')).wantsToCancel(message);
+  if (lastOut?.message_type === FIX_TYPE && lastOut.request_id && message && !tapsOnly && !wantsPerson && !wantsCancel) {
     await recordFix({ businessId, from, contact, requestId: lastOut.request_id, note: message.slice(0, 4000) });
     return null;
   }
   // Express 2.0: the answer to the sketches' changes question is the notes (or "הכל מושלם") — to Booster.
   const sketch = deps.sketch ?? await import('./x2-sketch.js');
-  if (lastOut?.message_type === sketch.SKETCH_NOTES_TYPE && message && !tapsOnly && !wantsPerson) {
+  if (lastOut?.message_type === sketch.SKETCH_NOTES_TYPE && message && !tapsOnly && !wantsPerson && !wantsCancel) {
     const last = burst.at(-1);
     await sketch.recordSketchNotes({ businessId, from, contact, note: message.slice(0, 2000), messageId: last.wa_message_id ?? `${from}:${last.created_at}` });
     return null;
   }
   // The answer to the extra sketch's direction question (after its payment) is the direction — to Booster.
-  if (lastOut?.message_type === sketch.SKETCH_DIRECTION_TYPE && message && !wantsPerson) {
+  if (lastOut?.message_type === sketch.SKETCH_DIRECTION_TYPE && message && !wantsPerson && !wantsCancel) {
     const last = burst.at(-1);
     await sketch.recordSketchDirection({ businessId, from, contact, note: message.slice(0, 2000), messageId: last.wa_message_id ?? `${from}:${last.created_at}` });
     return null;
@@ -542,7 +548,7 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
   let materials = false;
   if (x2Biz && x2Texts) {
     const asksBack = !!message && !burst.some((r) => r.media?.length)
-      && (/\?\s*$/.test(message) || STATUS_Q.test(message) || MATERIALS_NOT.test(message) || NEXT_CHARGE_ASK.test(message) || asksForDiva(message));
+      && (/\?\s*$/.test(message) || STATUS_Q.test(message) || MATERIALS_NOT.test(message) || wantsCancel || NEXT_CHARGE_ASK.test(message) || asksForDiva(message));
     const asked = lastOut?.message_type === x2Texts.MATERIALS_TYPE && !asksBack;
     if (asked || (mediaOnly && !(openQ ??= await openQuestion(businessId, from, null)))) {
       status ??= await expressStatus(from);
@@ -559,6 +565,23 @@ async function turnOf({ businessId, from, contact, quotedWaId, store, stoodDownP
       const st = await (deps.menus ?? await import('./x2-menus.js')).expressState(from);
       if (st?.status === 'x2_cancelled') boosterOnly = { status: st.status, business: clients[0]?.client_name ?? null, portalKnows: true };
     } catch { /* unknown → the agent, as before */ }
+  }
+  // A wish to cancel the subscription or to get the money back, typed or recorded, at any stage after the confirm (task
+  // 4c08b70c: on live, client mode off, "אני רוצה לבטל את המנוי" got "העברתי לדיוה" — only the menu's row asked): the
+  // menu's "לבטל את המנוי", the same way as before the confirm (x2-confirm.js cancelAsMenu, x2-cancel.js wantsToCancel) —
+  // the refund question inside the 30 days, the cancel question after them or when the refund was used. Not while the
+  // cancel question is open (its answer is cancelTurn's), nor with a wish for Diva (the handoff). Cancelled already, or a
+  // state the menu cannot answer → on as before. The portal does not know the client (Booster's state only) → as before:
+  // nothing is promised, Diva gets a line.
+  if (wantsCancel && !collected && !materials && !wantsPerson && !mediaOnly
+      && (clients.length === 1 ? !boosterOnly : !!boosterOnly && !boosterOnly.portalKnows)) {
+    const q = await questionOf(businessId, from, 'lastQuestionOf');
+    const known = clients.length === 1
+      || await (deps.menus ?? await import('./x2-menus.js')).expressState(from).then((st) => !!st && st.source !== 'booster', () => false);
+    if (!q?.ids?.has?.('x2x:yes') && !q?.ids?.has?.('x2x:no') && known) {
+      const { cancelAsMenu } = await import('./x2-confirm.js');
+      if (await cancelAsMenu({ businessId, from, text: message, contact, menus: deps.menus ?? null, env: process.env })) return 'cancel';
+    }
   }
   // A free question about the refund, no cancel question open (real model round, task 5a76afe3): "אם אבטל עכשיו אני מקבל
   // את הכסף בחזרה?" got "אני לא בטוחה" although Booster sent the date, and "אם אני לא מרוצה אפשר לקבל החזר?" got the

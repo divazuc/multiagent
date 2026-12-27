@@ -28,6 +28,7 @@ import {
 } from './x2-texts.js';
 import { echoText, echoButtons } from './x2-requests.js';
 import { normalizeIlPhone } from '../booster-client.js';
+import { wantsToCancel } from './x2-cancel.js';
 
 export const LIST_TYPE = 'x2_update_list';
 // A list nobody touched for 30 days is not open any more (a new "בקשת עדכון" starts a new one).
@@ -129,6 +130,10 @@ const SHORT_WORDS = /^(?:לקצר את הרשימה|לתקן את הרשימה)$
 const NOISE = /^(?:כן|לא|אוקי|אוקיי|ok|בסדר|תודה|תודה רבה|סבבה|מעולה|רגע|שנייה|היי+|הי|שלום|אהלן|הלו+|בוקר טוב|ערב טוב)(?:[\s,]+(?:תודה|ליזי|רבה))?$/i;
 // Not an update: a cancel, a billing question, the site's status.
 const CANCEL = /מבטל|לבטל|ביטול|תבטל|בטלו|בטלי/;
+// The subscription, the money back (x2-cancel.js wantsToCancel), or the request / the list itself — never the site's own
+// cancels ("תבטלו את התמונה השנייה", "בלי ביטול תורים באתר", "מדיניות הביטולים" are updates, task 4c08b70c).
+const CANCEL_OWN = /בקשה|הבקשה|הרשימה|העדכון|העדכונים|השינוי|השינויים/;
+const cancels = (t) => CANCEL.test(t) && (wantsToCancel(t) || CANCEL_OWN.test(t));
 const BILLING = /חיוב|תשלום|לשלם|שילמתי|חשבונית|קבלה|מנוי|החזר|אשראי|כמה עולה|מחיר|₪/;
 const STATUS = /^(?:היי,?\s*|שלום,?\s*)?(?:מה המצב|מה קורה עם|מה עם)/;
 // A clear question: it starts with מתי / כמה / איך / למה / האם, or ends with "?" and asks for no change.
@@ -136,7 +141,7 @@ const QUESTION_START = /^\s*ו?(?:מתי|כמה|איך|למה|האם)(?:\s|$)/;
 const CHANGE_WORD = /(?:^|[\s,])(?:ל|ת|נ)?(?:שנות|שנו|שני|החליף|חליפו|חליפי|הוסיף|וסיפו|וסיפי|הוריד|ורידו|ורידי|מחוק|מחקו|מחקי|עדכן|עדכנו|עדכני|תקן|תקנו|תקני|הגדיל|גדילו|הקטין|קטינו|שים|שימו|שימי|הזיז|זיזו|העלות|עלו)(?=[\s,.?!]|$)/;
 export function notAnUpdate(text, asksForDiva = () => false) {
   const t = String(text ?? '').trim();
-  if (asksForDiva(t) || CANCEL.test(t) || BILLING.test(t) || STATUS.test(t)) return true;
+  if (asksForDiva(t) || cancels(t) || BILLING.test(t) || STATUS.test(t)) return true;
   if (QUESTION_START.test(t)) return true;
   return /\?\s*$/.test(t) && !CHANGE_WORD.test(t);
 }
