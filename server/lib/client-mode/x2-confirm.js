@@ -220,13 +220,14 @@ async function cancelAsked(businessId, from) {
   } catch { return false; }
 }
 
-// → true when the menu's cancel row answered; false → the normal flow (never throws).
+// → true when the menu's cancel row answered; false → the normal flow (never throws). Also handler.js, after the confirm
+// (task 4c08b70c): the same question at every stage after the payment.
 const CANCEL_ROW = { type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'x2m:bill:cancel', title: 'לבטל את המנוי' } } };
-async function cancelAsMenu({ businessId, from, text }) {
+export async function cancelAsMenu({ businessId, from, text, contact = null, menus: given = null, env = null }) {
   try {
-    const menus = deps.menus ?? await import('./x2-menus.js');
-    if (!menus.menusOn(deps.env ?? process.env)) return false;
-    const r = await menus.handlePaidMenu({ businessId, from, contact: null, message: CANCEL_ROW, text });
+    const menus = given ?? deps.menus ?? await import('./x2-menus.js');
+    if (!menus.menusOn(env ?? deps.env ?? process.env)) return false;
+    const r = await menus.handlePaidMenu({ businessId, from, contact, message: CANCEL_ROW, text });
     return !!r?.handled;
   } catch (e) {
     console.error('[x2-confirm] the cancel question failed — normal flow:', e.message);
