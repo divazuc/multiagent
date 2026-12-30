@@ -12,6 +12,7 @@ import BusinessPreferences from './components/BusinessPreferences.jsx'
 import { createSession, listSessions, loadDBState, advanceSetupStage, markSetupComplete, seedBusinessProfile, clearSessionData, seedFaqStarters, setSessionMode, loadSuggestedFaqCount } from './lib/supabase.js'
 import FaqPanel from './components/FaqModal.jsx'
 import AdminPanel from './components/AdminPanel.jsx'
+import TesterPanel from './components/TesterPanel.jsx'
 
 const AGENT_BASE = import.meta.env.VITE_AGENT_URL ?? ''
 const WEBHOOK_PATH = AGENT_BASE ? `${AGENT_BASE}/wa-inbound` : '/api/agent/wa-inbound'
@@ -30,6 +31,7 @@ export default function App() {
   const [prefsOpen, setPrefsOpen] = useState(false)
   const [rightPanel, setRightPanel] = useState('db') // 'db' | 'runs'
   const [showAdmin, setShowAdmin] = useState(false)
+  const [showTester, setShowTester] = useState(false)
   const [showSessions, setShowSessions] = useState(false)
   const [showRight, setShowRight] = useState(false)
   const [agentOnline, setAgentOnline] = useState(null)
@@ -316,15 +318,19 @@ export default function App() {
           <div className="header-tabs">
             <button
               className={`header-tab admin ${showAdmin ? 'active' : ''}`}
-              onClick={() => setShowAdmin(v => !v)}
+              onClick={() => { setShowTester(false); setShowAdmin(v => !v) }}
             >🛠️ Admin</button>
             <button
-              className={`header-tab ${!showAdmin && rightPanel === 'db' ? 'active' : ''}`}
-              onClick={() => { setShowAdmin(false); setRightPanel('db') }}
+              className={`header-tab tester-tab ${showTester ? 'active' : ''}`}
+              onClick={() => { setShowAdmin(false); setShowTester(v => !v) }}
+            >בוחן ליזי</button>
+            <button
+              className={`header-tab ${!showAdmin && !showTester && rightPanel === 'db' ? 'active' : ''}`}
+              onClick={() => { setShowAdmin(false); setShowTester(false); setRightPanel('db') }}
             >DB</button>
             <button
-              className={`header-tab ${!showAdmin && rightPanel === 'runs' ? 'active' : ''}`}
-              onClick={() => { setShowAdmin(false); setRightPanel('runs') }}
+              className={`header-tab ${!showAdmin && !showTester && rightPanel === 'runs' ? 'active' : ''}`}
+              onClick={() => { setShowAdmin(false); setShowTester(false); setRightPanel('runs') }}
             >Runs</button>
           </div>
           {/* Mobile: toggle right panel */}
@@ -348,7 +354,9 @@ export default function App() {
           onRefresh={refreshSessions}
           className={showSessions ? 'open' : ''}
         />
-        {showAdmin
+        {showTester
+          ? <TesterPanel />
+          : showAdmin
           ? <AdminPanel />
           : prefsOpen && activeSession?.business_id && dbState.profile
           ? (
@@ -428,7 +436,7 @@ export default function App() {
             />
           )
         }
-        {!showAdmin && <div className={`panel panel-right ${showRight ? 'open' : ''}`}>
+        {!showAdmin && !showTester && <div className={`panel panel-right ${showRight ? 'open' : ''}`}>
           {rightPanel === 'runs'
             ? <RunsPanel activeSession={activeSession} />
             : <DBInspector dbState={dbState} onRefresh={() => refreshDB(activeSession?.session_id)} />
